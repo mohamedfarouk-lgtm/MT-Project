@@ -1,0 +1,22 @@
+# --- Secrets: never commit (keys come from environment variables; OAuth files live in ~/mt-secrets) ---
+credentials.json
+token*.json
+*.env
+.env*
+mt-secrets/
+*.pem
+*.key
+
+# --- Generated / OS / editor files ---
+__pycache__/
+*.pyc
+.DS_Store
+__MACOSX/
+node_modules/
+Thumbs.db
+
+# --- Validator data ---
+# Reports written by validate_mt.py runs
+tools/mt-validation/data/temp/
+# The 65 MB real MT package is too big for Git; keep it on Drive (the two small packages in issue/ are enough for the tests)
+tools/mt-validation/data/input/212124826357_mt.zip

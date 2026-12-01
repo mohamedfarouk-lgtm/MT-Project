@@ -1,0 +1,12 @@
+requests
+urllib3
+python-dotenv
+
+# PDF page count (Step 13) — PyPDF2 is also accepted at runtime if installed instead
+pypdf
+
+# Google Sheets (skipping_validations permissions)
+google-api-python-client
+google-auth
+google-auth-httplib2
+google-auth-oauthlib

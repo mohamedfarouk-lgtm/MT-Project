@@ -1,0 +1,35 @@
+# MT Packages Creation
+
+Builds Nagwa MT packages from a writer's Google Slides deck in the Session Authoring Tool (beta), then validates the exported package with the quality team's rules.
+
+**Start here:** [`claude/PROCESS-LOG.md`](claude/PROCESS-LOG.md) (history, decisions, rules, next steps) and [`claude/CASE-CHECKLIST.md`](claude/CASE-CHECKLIST.md) (every package case and its status). Claude sessions: read both first, update them when you finish.
+
+## Layout
+| Folder | What |
+|---|---|
+| `tools/deck-to-mt/extension/` | **Deck → MT Chrome extension** (install: its `README.md`) |
+| `tools/deck-to-mt/extension-tests/` | Node tests for the extension's preview / question formatting |
+| `tools/deck-to-mt/deck-writer/` | Apps Script that writes real question IDs back into a deck (one-time deployment) |
+| `tools/deck-to-mt/comments-api/` | Read-only Apps Script that returns a deck's picture comments |
+| `tools/deck-to-mt/mtvalidate-tests/` | Compares the extension's validator with the Python one |
+| `tools/mt-validation/` | Quality team's Python MT validator (reference) |
+| `tools/deck-to-mt/deck2mt.js`, `Deck-to-MT-install-v*.html` | Old bookmark (v1.8, frozen) |
+
+## Set up on a new PC
+1. Install Git, Node.js, Chrome (and Python + `pip install pypdf requests` for the validator tests).
+2. `git clone <this repository>` and open Claude Code in the folder.
+3. Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → `tools/deck-to-mt/extension`.
+4. Optional, for the validator comparison: copy `212124826357_mt.zip` from Drive into `tools/mt-validation/data/input/` (too big for Git).
+
+## Daily use of Git
+- Before you start: `git pull`
+- After a change: `git add -A`, `git commit -m "what changed"`, `git push`
+- Never commit keys, tokens or `credentials.json` (`.gitignore` blocks the usual names; keys go in environment variables, OAuth files in `~/mt-secrets`).
+
+## Checks
+```
+node tools/deck-to-mt/extension-tests/test-preview.js tools/deck-to-mt/extension/engine.js
+node tools/deck-to-mt/extension-tests/test-question-text.js tools/deck-to-mt/extension/engine.js
+node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
+powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
+```

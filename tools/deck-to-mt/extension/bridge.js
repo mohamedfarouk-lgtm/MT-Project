@@ -1,0 +1,40 @@
+/* Deck → MT extension — bridge (isolated content script on the Session Authoring Tool)
+ * The engine runs in the page (it must, to drive the Questions tool frame). It asks for a deck
+ * download with window.postMessage; this relays to the background worker and posts the bytes back.
+ * Only deck-export requests are relayed (the background checks the URL shape too).
+ */
+(() => {
+  if (window.__d2mBridgeInstalled) return;
+  window.__d2mBridgeInstalled = true;
+  const send = m => new Promise(res => chrome.runtime.sendMessage(m, res));
+  // Deck writer calls (only to an Apps Script web app URL; the background checks it and the request shape too)
+  window.addEventListener('message', async e => {
+    if (e.source !== window || !e.data || e.data.__d2m !== 'writer-call') return;
+    const { id, url, payload } = e.data;
+    let res;
+    try { res = await send({ type: 'writer-call', url, payload }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
+    window.postMessage({ __d2m: 'writer-call-result', id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
+  });
+  window.addEventListener('message', async e => {
+    if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch') return;
+    const { id, url } = e.data;
+    const answer = x => window.postMessage({ __d2m: 'deck-fetch-result', id, ...x }, location.origin);
+    try {
+      const head = await send({ type: 'deck-fetch', url });
+      if (!head || !head.ok) return answer({ ok: false, status: head && head.status, error: head && head.error });
+      const out = new Uint8Array(head.size);
+      let off = 0;
+      for (let i = 0; ; i++) {
+        const c = await send({ type: 'deck-chunk', token: head.token, i });
+        if (!c || !c.ok) return answer({ ok: false, error: (c && c.error) || 'chunk failed' });
+        const bin = atob(c.b64);
+        for (let k = 0; k < bin.length; k++) out[off + k] = bin.charCodeAt(k);
+        off += bin.length;
+        if (c.last) break;
+      }
+      answer({ ok: true, bytes: out.buffer });
+    } catch (err) { answer({ ok: false, error: String(err && err.message || err) }); }
+  });
+  // tell the engine the bridge is there
+  document.documentElement.dataset.d2mBridge = '1';
+})();

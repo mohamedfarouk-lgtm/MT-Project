@@ -1,0 +1,18 @@
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const start = src.indexOf('    function questionTextHtml(text) {');
+const end = src.indexOf('\n    }\n', start) + 6;
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const questionTextHtml = new Function('esc', src.slice(start, end) + '\nreturn questionTextHtml;')(esc);
+const mcq = 'type: mcq\nlanguage: en\n\n@STEM\nChoose the correct answer.\nWhy did Zeina decide the school playground needed to be improved?\n\n@CHOICES\n-It was too loud for studying.\n-It was filled with old toys.\n*It was empty, gray, and students threw trash on the ground.\n-It needed more shade from the sun.';
+const frq = 'type: frq\nlanguage: en\n\n@STEM\nHow did Zeina show honesty?\n\n@ANSWER\nShe admitted openly that she did not know how to grow plants.\n@GRAPHIC_NOTE Pictogram ID: 563108023125 @ALTTEXT a plant';
+const a = questionTextHtml(mcq), b = questionTextHtml(frq);
+console.log(a.replace(/></g, '>\n<')); console.log('---'); console.log(b.replace(/></g, '>\n<'));
+let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
+ok('4 lettered choices', (a.match(/class="qch/g) || []).length === 4 && a.includes('<b>D</b>'));
+ok('correct choice is C and marked', /class="qch ok"><b>C<\/b><span>It was empty/.test(a));
+ok('language line hidden', !/language/i.test(a));
+ok('stem shown without a STEM label', a.includes('Why did Zeina decide') && !/>stem</.test(a));
+ok('answer shown', /qline ans">She admitted/.test(b));
+ok('image note shown', /qimg">Image: Pictogram ID: 563108023125/.test(b));
+process.exit(fail ? 1 : 0);

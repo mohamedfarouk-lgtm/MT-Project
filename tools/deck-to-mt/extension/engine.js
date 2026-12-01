@@ -1,0 +1,1449 @@
+/* Deck → MT  (v1.9 Chrome extension, English single sessions)
+ * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
+ * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
+ * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
+ * v1.9: Chrome extension (runs in the page exactly like the bookmark). Decks shared only inside Nagwa are read with your
+ *       Google sign-in (through the extension). After Export the MT package is downloaded and validated (mtvalidate.js);
+ *       "Validate an MT zip…" checks any package file.
+ * v1.9.1: a checkpoint (Continue / Stop) after every live step: start, reserve IDs, send to QMS, publish, add sections,
+ *       build slides, add questions, save order & notes, Graphic, Export. Stopping says what state the session is in.
+ * v1.9.2: Term 0 check before anything changes (the Session tool accepts Term 0 only for Grade 11/12 or Foundation):
+ *       Foundation sessions get their untyped sections added as foundation; otherwise the run stops with an explanation.
+ * v1.9.3: each section's term in QMS (deck sections AND Temp question-source sections) is checked against the session before
+ *       anything changes; Final Revision sessions add untyped sections as revision; a failed "add section" names the section
+ *       and shows its QMS term/grade.
+ * v1.9.4: "Term 0" refusal with neither session nor section Term 0: shows the draft's settings, then (checkpoint) re-opens
+ *       the draft with the session's own details and retries once; if that fails, writes a report for the tool's maintainers.
+ * v1.9.5: the draft is opened WITH the session's details (title from the session details or the deck's title slide) and any
+ *       draft's empty title (and a term reading 0) is filled; before Export, a missing title is set automatically (checkpoint),
+ *       trying each way the tool may store it and checking export readiness after each. A session already built from this deck
+ *       is finished (title, Export, validation) instead of refused.
+ * v1.9.6: runs on the BETA tools (beta-content-tools.nagwa.com); the Session and Questions tool calls follow the page's host.
+ * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
+ *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
+ * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
+ *       each step checks first so nothing is done twice; Send to QMS is never repeated automatically). New question IDs are
+ *       remembered (a re-run reuses them) and written back into the deck through the Deck writer (dry check → checkpoint →
+ *       write → re-read to confirm). One "Preview all slides" page at the Export checkpoint; after Export the whole session
+ *       PDF (title → Thank You) opens in a tab. Per-slide preview links removed.
+ * v1.10.1: "Preview all slides" looks like a PDF viewer (pages, page counter, zoom) and shows the questions themselves:
+ *       the rendered question from its QMS package (Questions update tool) when available, else the deck's question text
+ *       (stem, lettered choices with the correct one marked, answer, image notes).
+ * v1.10.2: question pages show the deck's text immediately (no waiting on QMS; rendered versions replace it within 8 s if
+ *       available); question IDs read under several field names; deck order used if the session list gives no questions.
+ * v1.8: multi-part questions (BASE.1 … BASE.n, one slide per part) become one question; line breaks inside a paragraph are kept.
+ * v1.7: a slide with only question_id + question_role is an existing question.
+ * v1.6: picture IDs are read from the deck's comments by the script itself (no comments page to run).
+ */
+(async () => {
+  'use strict';
+  const HOST = location.host;
+
+  /* ---------- QMS helper mode ---------- */
+  if (HOST === 'qms.nagwa.com') {
+    const boxes = [...document.querySelectorAll('input.checkbox__input')];
+    if (!boxes.length) { alert('Deck → MT: open the QMS job page (Jobs → Job details → the questions list) first.'); return; }
+    boxes.forEach(b => { if (!b.checked) b.click(); });
+    const btn = document.querySelector('button.btn.btn-green');
+    if (btn) { btn.scrollIntoView({ block: 'center', inline: 'center' }); btn.style.outline = '4px solid #f59e0b'; }
+    alert(`Deck → MT: selected ${boxes.filter(b => b.checked).length} question(s).\nCheck the list, then press "${btn ? btn.innerText.trim() : 'Publish'}" yourself.\nThen go back to the Session tool and press Continue.`);
+    return;
+  }
+  if (HOST !== 'beta-content-tools.nagwa.com' || !location.pathname.startsWith('/session-authoring-tool')) {
+    alert('Deck → MT: open the Session Authoring Tool (beta-content-tools.nagwa.com/session-authoring-tool/) and click the extension there.');
+    return;
+  }
+  if (document.getElementById('d2m-panel')) { document.getElementById('d2m-panel').style.display = 'flex'; return; }
+
+  /* ---------- small helpers ---------- */
+  const SAT = '/session-authoring-tool/api', QAT = '/questions-authoring-tool/api';
+  // Read-only Google Apps Script that returns each picture's comments (see tools/deck-to-mt/comments-api/). Can be overridden with localStorage 'd2m-api-url'.
+  const COMMENTS_API = 'https://script.google.com/macros/s/AKfycbwEAT9gefi7Y9TAQ6qPuIY053OGiYApxZ_ASECCDZTWvt7cCptmqP9fCVYbsE2V61O0mg/exec';
+  const commentsApi = () => { try { return localStorage.getItem('d2m-api-url') || COMMENTS_API; } catch (e) { return COMMENTS_API; } };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const texEsc = s => String(s).replace(/\\/g, '\\textbackslash{}').replace(/([&%$#_{}])/g, '\\$1').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}');
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random().toString(16).slice(2) + Date.now());
+  async function api(path, body, base = SAT) {
+    const r = await fetch(base + path, body === undefined ? { credentials: 'include' } :
+      { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false || j.success === false) {
+      const msg = (j && (j.error || j.detail || (j.errorInfo && j.errorInfo.code))) || ('HTTP ' + r.status);
+      const e = new Error(`${path}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`); e.payload = j; e.status = r.status; throw e;
+    }
+    return j;
+  }
+  const getSession = async id => (await api(`/new-session?session_id=${id}`)).session;
+  // The server sometimes times out (502/503/504), e.g. while compiling a slide. Retry, waiting longer each time.
+  // Only for calls that are safe to repeat; `done()` can check whether a timed-out call actually went through.
+  const BUSY = s => s === 502 || s === 503 || s === 504;
+  async function apiPatient(path, body, what, done) {
+    const waits = [10, 20, 40, 60];
+    for (let k = 0; ; k++) {
+      try { return await api(path, body); }
+      catch (e) {
+        if (!BUSY(e.status) || k >= waits.length) throw e;
+        if (done && await done().catch(() => false)) return { recovered: true };
+        const l = document.getElementById('d2m-log');
+        const d = document.createElement('div'); d.className = 'd2m-line warn';
+        d.textContent = `${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`;
+        if (l) { l.appendChild(d); l.scrollTop = l.scrollHeight; }
+        await sleep(waits[k] * 1000);
+        if (done && await done().catch(() => false)) return { recovered: true };
+      }
+    }
+  }
+
+  /* ---------- panel ---------- */
+  const VERSION = 'v1.10.2 · beta';
+  if (!document.getElementById('d2m-style')) {
+    const st = document.createElement('style'); st.id = 'd2m-style';
+    st.textContent = `
+#d2m-panel{--bg:#f7f6f3;--surface:#fff;--text:#2b2f36;--muted:#6b7280;--line:#e5e2dc;--accent:#3f6e9e;--accent-text:#fff;
+  --ok:#2f7a52;--ok-bg:#edf6f0;--warn:#8a5a12;--warn-bg:#fbf4e4;--err:#a8432f;--err-bg:#fbeeea;--cp-bg:#eef3f8;--cp-line:#c7d6e6;
+  position:fixed;top:14px;right:14px;width:500px;max-width:calc(100vw - 28px);max-height:calc(100vh - 28px);z-index:2147483647;
+  display:flex;flex-direction:column;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 12px 36px rgba(30,35,45,.18);font:13.5px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+@media (prefers-color-scheme:dark){#d2m-panel{--bg:#1e2126;--surface:#262a31;--text:#e3e5e9;--muted:#9aa1ab;--line:#353a42;--accent:#7ba6d6;--accent-text:#14171b;
+  --ok:#8fd0ab;--ok-bg:#1f3128;--warn:#e6bf7a;--warn-bg:#352d1d;--err:#f0a493;--err-bg:#3a2522;--cp-bg:#232c37;--cp-line:#3a4b5f}}
+#d2m-panel *{box-sizing:border-box}
+#d2m-panel .d2m-head{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
+#d2m-panel .d2m-title{font-weight:650;font-size:15px;flex:1;letter-spacing:.1px}
+#d2m-panel .d2m-pill{font-size:11.5px;font-weight:500;color:var(--muted);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin-left:6px}
+#d2m-panel .d2m-icon{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px}
+#d2m-panel .d2m-icon:hover{background:var(--bg);color:var(--text)}
+#d2m-panel .d2m-form{padding:12px 16px;display:grid;gap:8px;background:var(--surface);border-bottom:1px solid var(--line)}
+#d2m-panel .d2m-label{font-size:12.5px;color:var(--muted);display:grid;gap:4px}
+#d2m-panel input[type=text],#d2m-panel input:not([type]){width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+#d2m-panel input:focus{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
+#d2m-panel .d2m-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#d2m-panel .d2m-check{font-size:12.5px;color:var(--muted);display:flex;gap:6px;align-items:center;cursor:pointer}
+#d2m-panel .d2m-btn{font:inherit;font-size:13px;padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);cursor:pointer}
+#d2m-panel .d2m-btn:hover{border-color:var(--accent)}
+#d2m-panel .d2m-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-text);font-weight:600}
+#d2m-panel .d2m-btn.primary:hover{filter:brightness(1.07)}
+#d2m-panel .d2m-log{padding:12px 16px;overflow:auto;flex:1;min-height:140px}
+#d2m-panel .d2m-line{margin:4px 0;padding:2px 0;overflow-wrap:anywhere}
+#d2m-panel .d2m-line.ok,#d2m-panel .d2m-line.warn,#d2m-panel .d2m-line.err{padding:6px 10px;border-radius:8px;border-left:3px solid}
+#d2m-panel .d2m-line.ok{color:var(--ok);background:var(--ok-bg)}
+#d2m-panel .d2m-line.warn{color:var(--warn);background:var(--warn-bg)}
+#d2m-panel .d2m-line.err{color:var(--err);background:var(--err-bg)}
+#d2m-panel .d2m-line.h{font-weight:650;margin-top:12px}
+#d2m-panel .d2m-cp{border:1px solid var(--cp-line);background:var(--cp-bg);border-radius:10px;padding:10px 12px;margin-top:8px}
+#d2m-panel .d2m-cp b{display:block;margin-bottom:2px}
+#d2m-panel .d2m-actions{padding:12px 16px;border-top:1px solid var(--line);background:var(--surface);display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+#d2m-panel .d2m-actions:empty{display:none}
+#d2m-panel a{color:var(--accent)}
+#d2m-panel code,#d2m-panel .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12px}
+#d2m-panel pre,#d2m-panel textarea{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px}
+#d2m-panel.min .d2m-form,#d2m-panel.min .d2m-log,#d2m-panel.min .d2m-actions{display:none}`;
+    document.head.appendChild(st);
+  }
+  const P = document.createElement('div');
+  P.id = 'd2m-panel';
+  P.innerHTML = `
+  <div class="d2m-head">
+    <div class="d2m-title">Deck → MT<span class="d2m-pill">${VERSION}</span></div>
+    <button id="d2m-fold" class="d2m-icon" title="Collapse / expand">▾</button>
+    <button id="d2m-min" class="d2m-icon" title="Hide (click the extension icon to show it again)">×</button>
+  </div>
+  <div class="d2m-form">
+    <label class="d2m-label">Google Slides link <input id="d2m-url" placeholder="https://docs.google.com/presentation/d/…"></label>
+    <div class="d2m-label">The deck can be shared inside Nagwa or as “Anyone with the link”. Picture IDs are read from the deck's comments.</div>
+    <div class="d2m-row">
+      <button id="d2m-read" class="d2m-btn primary">Read deck</button>
+      <label class="d2m-check"><input type="checkbox" id="d2m-dry"> Dry run (change nothing)</label>
+      <span style="flex:1"></span>
+      <button id="d2m-val" class="d2m-btn" title="Check an exported {id}_mt.zip with the quality team's rules">Validate an MT zip…</button>
+      <input type="file" id="d2m-val-file" accept=".zip" hidden>
+    </div>
+  </div>
+  <div id="d2m-log" class="d2m-log"></div>
+  <div id="d2m-actions" class="d2m-actions"></div>`;
+  document.body.appendChild(P);
+  const $ = id => P.querySelector('#' + id);
+  $('d2m-min').onclick = () => { P.style.display = 'none'; };
+  $('d2m-fold').onclick = () => { P.classList.toggle('min'); $('d2m-fold').textContent = P.classList.contains('min') ? '▸' : '▾'; };
+  const logEl = $('d2m-log');
+  function log(html, kind) {
+    const d = document.createElement('div');
+    d.className = 'd2m-line' + (kind ? ' ' + kind : '');
+    d.innerHTML = html; logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight; return d;
+  }
+  function ask(label, extra = [], stopLabel = 'Stop') { // returns a promise resolved by Continue / Stop
+    const a = $('d2m-actions'); a.innerHTML = '';
+    return new Promise(res => {
+      const go = document.createElement('button'); go.textContent = label; go.className = 'd2m-btn primary';
+      const stop = document.createElement('button'); stop.textContent = stopLabel; stop.className = 'd2m-btn';
+      go.onclick = () => { a.innerHTML = ''; res(true); }; stop.onclick = () => { a.innerHTML = ''; res(false); };
+      extra.forEach(x => a.appendChild(x)); a.appendChild(stop); a.appendChild(go);
+    });
+  }
+  const btn = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.className = 'd2m-btn'; b.onclick = fn; return b; };
+  // Checkpoint between steps: says what was done and what comes next; Continue or Stop.
+  let stepNo = 0;
+  async function checkpoint(done, next, label, ifStopped, extra = []) {
+    stepNo++;
+    const box = log(`<div class="d2m-cp"><b>Checkpoint ${stepNo}</b>
+      ${done ? `<div>✔ Done: ${done}</div>` : ''}<div>➜ Next: ${next}</div></div>`);
+    box.scrollIntoView({ block: 'nearest' });
+    const go = await ask(`Continue: ${label}`, extra);
+    if (!go) log(`Stopped at checkpoint ${stepNo}. ${ifStopped}`, 'warn');
+    return go;
+  }
+  // Run a step; if it fails, show the error with Retry / Stop. Retry runs the same step again with everything
+  // done so far kept (e.g. publish the questions in QMS, then press Retry). `fn` must be safe to repeat.
+  class Stopped extends Error {}
+  async function attempt(label, fn, hint = '') {
+    for (;;) {
+      try { return await fn(); }
+      catch (e) {
+        if (e instanceof Stopped) throw e;
+        console.error(e);
+        log(`<b>${esc(label)} failed:</b> ${esc(e.message)}${hint ? `<br><span style="opacity:.85">${hint}</span>` : ''}<br>Fix the problem, then press <b>Retry</b>: the work done so far is kept.`, 'err');
+        // a link the person must open (opened from their click, so the browser doesn't block it)
+        const extra = e.openUrl ? [btn(e.openLabel || 'Open', () => window.open(e.openUrl, '_blank'))] : [];
+        if (!await ask(`Retry: ${label}`, extra)) throw new Stopped(`Stopped at “${label}”. The work done before it is kept.`);
+        log(`Retrying: ${esc(label)}…`);
+      }
+    }
+  }
+  const RESTART = ' To build it again from the start, use Clear Draft in the Session tool first.';
+
+  /* ---------- 1. read the deck (PowerPoint export) ---------- */
+  async function unzip(buf) {
+    const dv = new DataView(buf.buffer); let e = -1;
+    for (let i = buf.length - 22; i >= 0; i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error('The deck export is not a valid file. Is the deck shared as “Anyone with the link”?');
+    const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const files = {};
+    for (let k = 0; k < n; k++) {
+      const meth = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), ln = dv.getUint16(p + 28, true), ex = dv.getUint16(p + 30, true), cm = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(buf.slice(p + 46, p + 46 + ln));
+      files[name] = async () => { const l2 = dv.getUint16(lo + 26, true), e2 = dv.getUint16(lo + 28, true); const d = buf.slice(lo + 30 + l2 + e2, lo + 30 + l2 + e2 + cs);
+        return meth === 0 ? new TextDecoder().decode(d) : await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(); };
+      p += 46 + ln + ex + cm;
+    }
+    return files;
+  }
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  const A = 'http://schemas.openxmlformats.org/drawingml/2006/main', PNS = 'http://schemas.openxmlformats.org/presentationml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  function paraOf(pEl) { // -> {text, html, tex, bullet}
+    let text = '', html = '', tex = '';
+    for (const r of [...pEl.children].filter(c => c.namespaceURI === A && (c.localName === 'r' || c.localName === 'br'))) {
+      if (r.localName === 'br') { text += '\n'; html += '<br>'; tex += '\\newline '; continue; } // a line break inside a paragraph
+      const t = (r.getElementsByTagNameNS(A, 't')[0] || {}).textContent || '';
+      const pr = r.getElementsByTagNameNS(A, 'rPr')[0]; const b = pr && pr.getAttribute('b') === '1', i = pr && pr.getAttribute('i') === '1';
+      text += t; let h = esc(t), x = texEsc(t);
+      if (t.trim()) { if (b) { h = `<strong>${h}</strong>`; x = `\\textbf{${x}}`; } if (i) { h = `<em>${h}</em>`; x = `\\textit{${x}}`; } }
+      html += h; tex += x;
+    }
+    const ppr = pEl.getElementsByTagNameNS(A, 'pPr')[0];
+    const bu = ppr && (ppr.getElementsByTagNameNS(A, 'buChar')[0] || ppr.getElementsByTagNameNS(A, 'buAutoNum')[0]);
+    let bullet = null;
+    if (/^\s*[•·▪◦]\s*/.test(text)) { bullet = 'ul'; text = text.replace(/^\s*[•·▪◦]\s*/, ''); html = html.replace(/[•·▪◦]\s*/, ''); tex = tex.replace(/[•·▪◦]\s*/, ''); }
+    else if (/^\s*\d+[.)]\s+/.test(text)) { bullet = 'ol'; text = text.replace(/^\s*\d+[.)]\s+/, ''); html = html.replace(/\d+[.)]\s+/, ''); tex = tex.replace(/\d+[.)]\s+/, ''); }
+    else if (bu) bullet = bu.localName === 'buAutoNum' ? 'ol' : 'ul';
+    return { text: text.trim(), html: html.trim(), tex: tex.trim(), bullet };
+  }
+  const deckIdOf = url => { const m = url.match(/\/presentation\/d\/([\w-]{20,})/); if (!m) throw new Error('That is not a Google Slides link.'); return m[1]; };
+  // Through the extension (your Google sign-in: decks shared inside Nagwa work); else a public download (bookmark behaviour).
+  function bridgeFetch(url) {
+    return new Promise((resolve, reject) => {
+      const id = uuid();
+      const on = e => {
+        if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch-result' || e.data.id !== id) return;
+        window.removeEventListener('message', on); clearTimeout(t);
+        e.data.ok ? resolve(new Uint8Array(e.data.bytes)) : reject(Object.assign(new Error(e.data.error || 'HTTP ' + e.data.status), { status: e.data.status }));
+      };
+      const t = setTimeout(() => { window.removeEventListener('message', on); reject(new Error('timed out')); }, 180000);
+      window.addEventListener('message', on);
+      window.postMessage({ __d2m: 'deck-fetch', id, url }, location.origin);
+    });
+  }
+  // Generic request to the extension (through bridge.js → background.js); resolves with the background's answer.
+  function bridgeCall(type, data, timeout = 180000) {
+    return new Promise((resolve, reject) => {
+      const id = uuid();
+      const on = e => {
+        if (e.source !== window || !e.data || e.data.__d2m !== type + '-result' || e.data.id !== id) return;
+        window.removeEventListener('message', on); clearTimeout(t); resolve(e.data);
+      };
+      const t = setTimeout(() => { window.removeEventListener('message', on); reject(new Error('timed out')); }, timeout);
+      window.addEventListener('message', on);
+      window.postMessage({ __d2m: type, id, ...data }, location.origin);
+    });
+  }
+  // "Deck writer": a small Apps Script web app that runs as the person using it (their own edit rights on the deck) and
+  // only replaces question_id values (tools/deck-to-mt/deck-writer/). Set once per browser, or fill DECK_WRITER_URL.
+  const DECK_WRITER_URL = '';
+  const deckWriterUrl = () => { try { return localStorage.getItem('d2m-writer-url') || DECK_WRITER_URL; } catch (e) { return DECK_WRITER_URL; } };
+  async function callWriter(writerUrl, payload) {
+    if (!document.documentElement.dataset.d2mBridge) throw new Error('the extension is not connected to this page; reload the page and click the extension icon');
+    const r = await bridgeCall('writer-call', { url: writerUrl, payload });
+    if (r.needsAuth) throw Object.assign(new Error('the Deck writer needs your permission once. Press “Allow the Deck writer”, choose your Nagwa account and press Allow in that tab, close it, then press Retry.'),
+      { openUrl: writerUrl, openLabel: 'Allow the Deck writer' });
+    if (!r.ok) throw new Error(r.error || ('HTTP ' + r.status));
+    if (r.data && r.data.error) throw new Error(r.data.error);
+    return r.data;
+  }
+  async function fetchDeckExport(deckId) {
+    const url = `https://docs.google.com/presentation/d/${deckId}/export/pptx`;
+    let bridgeErr = null;
+    if (document.documentElement.dataset.d2mBridge) {
+      try { return await bridgeFetch(url); } catch (e) { bridgeErr = e; }
+    }
+    const r = await fetch(url, { credentials: 'omit' }).catch(() => null);
+    if (r && r.ok) return new Uint8Array(await r.arrayBuffer());
+    throw new Error(bridgeErr
+      ? `Could not download the deck with your Google account (${bridgeErr.message}). Check that you can open it in Google Slides with the account signed in to this browser.`
+      : `Could not download the deck (HTTP ${r ? r.status : 'network error'}). Share it as “Anyone with the link”.`);
+  }
+  async function readDeck(url) {
+    const deckId = deckIdOf(url);
+    const z = await unzip(await fetchDeckExport(deckId));
+    if (!z['ppt/presentation.xml']) throw new Error('Could not read the deck. Share it as “Anyone with the link”.');
+    const pres = xml(await z['ppt/presentation.xml']()), rels = xml(await z['ppt/_rels/presentation.xml.rels']());
+    const target = {}; for (const rel of rels.getElementsByTagName('Relationship')) target[rel.getAttribute('Id')] = rel.getAttribute('Target');
+    const order = [...pres.getElementsByTagNameNS(PNS, 'sldId')].map(s => 'ppt/' + target[s.getAttributeNS(R, 'id')]);
+    const slides = [];
+    for (const [idx, path] of order.entries()) {
+      const doc = xml(await z[path]()); const shapes = []; let images = 0, tables = [], pics = [], blocks = [];
+      const tree = doc.getElementsByTagNameNS(PNS, 'spTree')[0];
+      const yOf = el => { const off = el.getElementsByTagNameNS(A, 'off')[0]; return off ? +off.getAttribute('y') || 0 : 0; };
+      const geo = el => { const off = el.getElementsByTagNameNS(A, 'off')[0], ext = el.getElementsByTagNameNS(A, 'ext')[0];
+        return { x: off ? +off.getAttribute('x') || 0 : 0, y: off ? +off.getAttribute('y') || 0 : 0, w: ext ? +ext.getAttribute('cx') || 0 : 0, h: ext ? +ext.getAttribute('cy') || 0 : 0 }; };
+      for (const el of tree.children) {
+        if (el.localName === 'sp') { const ps = [...el.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text); if (ps.length) { shapes.push(ps); blocks.push({ type: 'text', ps, y: yOf(el) }); } }
+        else if (el.localName === 'pic') {
+          images++;
+          const nv = el.getElementsByTagNameNS(PNS, 'cNvPr')[0];
+          const src = [nv && nv.getAttribute('descr'), nv && nv.getAttribute('title')].filter(Boolean).join(' | ');
+          const pic = { src, ...geo(el) }; pics.push(pic); blocks.push({ type: 'image', pic, y: pic.y });
+        }
+        else if (el.localName === 'graphicFrame' && el.getElementsByTagNameNS(A, 'tbl')[0]) {
+          const tbl = el.getElementsByTagNameNS(A, 'tbl')[0];
+          const ws = [...tbl.getElementsByTagNameNS(A, 'gridCol')].map(g => +g.getAttribute('w') || 1);
+          const rows = [...tbl.getElementsByTagNameNS(A, 'tr')].map(tr => [...tr.getElementsByTagNameNS(A, 'tc')].map(tc => [...tc.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text)));
+          const t = { ws, rows }; tables.push(t); blocks.push({ type: 'table', t, y: yOf(el) });
+        } else if (el.localName === 'grpSp') images++; // grouped drawings are not rebuilt
+      }
+      blocks.sort((a, b) => a.y - b.y);
+      // notes
+      let notes = '';
+      const relPath = path.replace('slides/', 'slides/_rels/') + '.rels';
+      if (z[relPath]) {
+        const rd = xml(await z[relPath]()); const nr = [...rd.getElementsByTagName('Relationship')].find(x => /notesSlide$/.test(x.getAttribute('Type')));
+        if (nr) { const np = 'ppt/' + nr.getAttribute('Target').replace('../', ''); if (z[np]) {
+          const nd = xml(await z[np]());
+          for (const sp of nd.getElementsByTagNameNS(PNS, 'sp')) { const ph = sp.getElementsByTagNameNS(PNS, 'ph')[0]; if (ph && ph.getAttribute('type') === 'sldNum') continue; if (ph && ph.getAttribute('type') === 'sldImg') continue;
+            const t = [...sp.getElementsByTagNameNS(A, 'p')].map(p => paraOf(p).text).filter(Boolean).join('\n'); if (t) notes += (notes ? '\n' : '') + t; }
+        } }
+      }
+      // teacher notes go in without the "Engagement:" tag
+      notes = notes.split('\n').map(l => l.replace(/^\s*engagement\s*:\s*/i, '')).join('\n').trim();
+      slides.push({ n: idx + 1, shapes, tables, images, pics, blocks, groups: images - pics.length, notes });
+    }
+    return slides;
+  }
+
+  /* ---------- 1b. picture IDs from the deck's comments ---------- */
+  // The PowerPoint export has no comments, so a small read-only Google Apps Script returns, for every picture, the comments written on it.
+  // A picture in the export is paired with the script's picture by position and size (EMU); it must pair with exactly one.
+  async function fetchComments(url) {
+    const r = await fetch(`${commentsApi()}?deck=${encodeURIComponent(url)}`, { credentials: 'omit' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    return j;
+  }
+  function applyComments(slides, apiData) {
+    const near = (a, b) => Math.abs(a - b) <= 2000, isG = c => /^\s*graphics?\b/i.test(c);
+    const rep = { used: 0, conflicts: [], stale: 0, removed: apiData.commentsOnRemovedSlides || 0, loose: [], unpaired: 0 };
+    if ((apiData.slides || []).length !== slides.length) { rep.mismatch = true; return rep; }
+    slides.forEach((s, i) => {
+      const as = apiData.slides[i];
+      for (const p of s.pics) {
+        const m = as.pictures.filter(q => near(q.x, p.x) && near(q.y, p.y) && near(q.w, p.w) && near(q.h, p.h));
+        if (m.length !== 1) { rep.unpaired++; continue; }
+        if (imgSource(p.src)) continue; // the alt text already says where the picture comes from
+        const good = m[0].comments.filter(c => imgSource(c));
+        if (!good.length) continue;
+        p.src = good[0]; rep.used++;
+        if (new Set(good.map(c => (imgSource(c).id || imgSource(c).link))).size > 1) rep.conflicts.push(`slide ${s.n}`);
+      }
+      rep.stale += (as.staleTargets || []).filter(isG).length;
+      (as.slideComments || []).filter(isG).forEach(c => rep.loose.push(`slide ${s.n}: “${c.slice(0, 50)}”`));
+    });
+    return rep;
+  }
+
+  /* ---------- 2. understand the deck ---------- */
+  const kv = (lines, key) => { const l = lines.find(x => x.toLowerCase().startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : null; };
+  // Where an image comes from: a Nagwa ID (placed directly) or a link (sent to Graphic). Same rules as the Questions tool.
+  function imgSource(text) {
+    const s = String(text || '');
+    let m = s.match(/content\.nagwa\.com\/pictograms\/info\/(\d{12})/i) || s.match(/images\.nagwa\.com\/pictogram\/(\d{12})\.svg/i) || s.match(/pictogram(?:\s*id)?\s*[:=]\s*(\d{12})/i);
+    if (m) return { kind: 'pictogram', id: m[1] };
+    m = s.match(/content\.nagwa\.com\/images\/info\/(\d{12})/i) || s.match(/images\.nagwa\.com\/(\d{12})\.(?:jpg|jpeg|png)/i) || s.match(/(?:^|[^\w])image(?:\s*id)?\s*[:=]\s*(\d{12})/i);
+    if (m) return { kind: 'image', id: m[1] };
+    const link = (s.match(/https?:\/\/[^\s|"'<>]+/i) || [])[0];
+    if (link) return { kind: 'link', link, note: s.replace(link, '').replace(/^\s*graphics?\s*/i, '').replace(/\s*\|\s*/g, ' ').trim() };
+    m = s.match(/(?:^|\D)(\d{12})(?:\D|$)/);
+    if (m) return { kind: 'auto', id: m[1] };
+    return null;
+  }
+  const normTags = t => t.replace(/@(GRAPHIC_NOTE|ALTTEXT)\s*:\s*/g, '@$1 ');
+
+  function plan(slides) {
+    const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [] };
+    let sec = null;
+    for (const s of slides) {
+      const lines = s.shapes.flat().flatMap(p => p.text.split('\n')).map(x => x.trim()).filter(Boolean);
+      const ms = kv(lines, 'metasession_id'); if (ms && !out.metasessionId) { out.metasessionId = ms; out.title = kv(lines, 'slide_title') || ''; }
+      const st = kv(lines, 'slide_title'), secId = kv(lines, 'section_id'), qid = kv(lines, 'question_id');
+      if (secId) {
+        const given = (kv(lines, 'section_type') || '').trim().toLowerCase();
+        const type = given === 'full curriculum' ? 'regular' : given === 'final revision' ? 'revision' : (given || 'regular');
+        sec = { sectionId: secId.replace(/\D/g, ''), title: kv(lines, 'section_title') || '', type, typeGiven: !!given }; out.sections.push(sec); continue;
+      }
+      if (qid) {
+        // multi-part question: one slide per part, ids BASE.1 … BASE.n (the base is one question)
+        const mp = qid.match(/^(.+?)\.(\d{1,2})$/), base = mp ? mp[1] : qid, part = mp ? +mp[2] : null;
+        const role = (kv(lines, 'question_role') || 'practice').toLowerCase();
+        const typeIdx = lines.findIndex(x => /^type\s*:/i.test(x));
+        const firstTag = lines.findIndex(x => /^@(STATEMENT|STEM|PART)\b/i.test(x));
+        const hasText = typeIdx >= 0 || (part !== null && firstTag >= 0);
+        const prev = part !== null ? out.items.find(x => x.kind === 'q' && x.base === base) : null;
+        if (prev) { // a later part of a question already planned: add its text (or just its notes)
+          if (s.notes) prev.notes = (prev.notes ? prev.notes + '\n' : '') + s.notes;
+          prev.parts = (prev.parts || 1) + 1; prev.slides.push(s.n);
+          if (hasText && prev.text) {
+            const at = typeIdx >= 0 ? typeIdx : firstTag;
+            const body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n');
+            prev.text += '\n\n@PART\n' + body.replace(/^\n+/, '');
+            const nn = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
+            prev.graphicNotes += nn.length; prev.idImages += nn.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length; prev.toGraphic = prev.graphicNotes - prev.idImages;
+          }
+          continue;
+        }
+        if (!hasText && /^\d{12}$/.test(base)) {
+          // existing question: the slide only has question_id and question_role (and maybe a picture); the question already lives in QMS
+          out.items.push({ kind: 'q', n: s.n, base, slides: [s.n], id: base, tmp: null, role, text: '', notes: s.notes, sec, graphicNotes: 0, idImages: 0, toGraphic: 0, images: 0 });
+          continue;
+        }
+        if (!hasText) { out.warnings.push(`Slide ${s.n}: new question ${qid} has no “type:” line (a new question needs its full text), skipped.`); continue; }
+        // rebuild the question text with blank lines before each @TAG, as the Questions tool expects (part 1 of a multi-part question starts at its @STATEMENT)
+        const at = firstTag >= 0 && (typeIdx < 0 || firstTag < typeIdx) ? firstTag : typeIdx;
+        const body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+        const notes = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
+        const withId = notes.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length;
+        const isId = part === null && /^\d{12}$/.test(qid);
+        const q = { kind: 'q', n: s.n, base, slides: [s.n], id: isId ? qid : null, tmp: isId ? null : base, role, text: body, notes: s.notes, sec,
+          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0 };
+        // a picture on a question slide is only a preview; the question's image comes from its @GRAPHIC_NOTE
+        if (s.images && !notes.length && !q.id) { q.images = s.images; out.warnings.push(`Slide ${s.n}: new question ${qid} shows a picture but has no @GRAPHIC_NOTE, so its image would be lost.`); }
+        out.items.push(q);
+        continue;
+      }
+      if (st) {
+        const t = st.toLowerCase();
+        if (t === 'recap') { const strip = ps => ps.filter(p => !/^(slide_title|slide_id)\s*:/i.test(p.text));
+          const shapes = s.shapes.map(strip).filter(ps => ps.length);
+          const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: strip(b.ps) } : b).filter(b => b.type !== 'text' || b.ps.length);
+          for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
+          out.items.push({ kind: 's', n: s.n, recap: true, shapes, blocks, tables: s.tables, notes: s.notes, images: s.images, sec: null }); }
+        else if (/^(table of contents|thank you!?)$/.test(t) || kv(lines, 'metasession_id')) out.skipped.push(`Slide ${s.n} (${st}): made by Export.`);
+        else out.warnings.push(`Slide ${s.n}: unknown special slide “${st}”, skipped.`);
+        continue;
+      }
+      if (lines.some(l => /^slide_id\s*:/i.test(l))) {
+        const shapes = s.shapes.map(ps => ps.filter(p => !/^slide_id\s*:/i.test(p.text))).filter(ps => ps.length);
+        if (!sec) { out.warnings.push(`Slide ${s.n}: explanation slide before any section, skipped.`); continue; }
+        const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: b.ps.filter(p => !/^slide_id\s*:/i.test(p.text)) } : b).filter(b => b.type !== 'text' || b.ps.length);
+        for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
+        out.items.push({ kind: 's', n: s.n, recap: false, shapes, blocks, tables: s.tables, notes: s.notes, images: s.images, sec });
+        if (s.groups) out.warnings.push(`Slide ${s.n}: has ${s.groups} grouped drawing(s) that the script cannot rebuild. Add them in the tool afterwards.`);
+        continue;
+      }
+      out.skipped.push(`Slide ${s.n}: no slide_id / question_id, skipped.`);
+    }
+    return out;
+  }
+
+  /* ---------- 3. widget slide builder ---------- */
+  // item.blocks are in slide order (top to bottom). imgs maps each image block to what was prepared for it:
+  //   { kind: 'asset', src, filename, metadata }  or  { kind: 'placeholder', id, link, note, alt }
+  function buildSlide(item, sectionTitle, meta, imgs = new Map()) {
+    const widgets = []; let y = 8, z = 1; const tex = [];
+    let blocks = (item.blocks || item.shapes.map(ps => ({ type: 'text', ps })).concat(item.tables.map(t => ({ type: 'table', t })))).slice();
+    const W = (type, content, h) => { widgets.push({ id: uuid(), type, position: { x: 8, y, width: 84, height: h }, angle: 0, zIndex: z++, locked: false, visible: true, style: {}, content }); y += h + 4; };
+    let html = '', txt = [];
+    const flush = () => { if (html) { W('text', { kind: 'text', html }, 16); tex.push(txt.join('\n\n')); html = ''; txt = []; } };
+    // first single-line text block followed by more content = a subtitle (the heading bar always shows the section title)
+    const firstText = blocks.findIndex(b => b.type === 'text');
+    if (!item.recap && firstText === 0 && blocks.length > 1 && blocks[0].ps.length === 1 && !blocks[0].ps[0].bullet) {
+      const pre = new RegExp('^' + sectionTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i');
+      const text = blocks[0].ps[0].text.replace(pre, '');
+      html += `<p><strong>${esc(text)}</strong></p>`; txt.push(`\\textbf{${texEsc(text)}}`);
+      blocks = blocks.slice(1);
+    }
+    for (const b of blocks) {
+      if (b.type === 'text') {
+        let list = null, h = '', x = '';
+        const close = () => { if (list) { h += `</${list}>`; x += `\n\\end{${list === 'ul' ? 'itemize' : 'enumerate'}}`; list = null; } };
+        for (const p of b.ps) {
+          if (p.bullet) { if (list !== p.bullet) { close(); list = p.bullet; h += `<${list}>`; x += `\n\\begin{${list === 'ul' ? 'itemize' : 'enumerate'}}`; }
+            h += `<li>${p.html}</li>`; x += `\n\\item${list === 'ul' ? '[\\bullet]' : ''} ${p.tex}`; }
+          else { close(); h += `<p>${p.html}</p>`; x += `\n\n${p.tex}`; }
+        }
+        close(); html += h; txt.push(x.trim());
+      } else if (b.type === 'table') {
+        flush();
+        const t = b.t; const tot = t.ws.reduce((a, c) => a + c, 0); const ws = t.ws.map(w => Math.round(w / tot * 10000)); ws[ws.length - 1] = 10000 - ws.slice(0, -1).reduce((a, c) => a + c, 0);
+        const cg = ws.map(w => `<col style="width: ${(w / 100).toFixed(4)}%">`).join('');
+        const cell = ps => ps.map(p => p.html).join('<br>') || '<br>';
+        const rowsH = t.rows.map((r, i) => '<tr>' + r.map(c => `<td style="vertical-align: middle" data-cell-id="tc_${uuid()}">${i === 0 ? `<strong>${cell(c)}</strong>` : cell(c)}</td>`).join('') + '</tr>').join('');
+        W('table', { kind: 'table', html: `<table data-source-col-order="tex"><colgroup>${cg}</colgroup><tbody>${rowsH}</tbody></table>` }, 40);
+        const n = ws.length, base = `(\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth))`;
+        const spec = ws.slice(0, -1).map(w => `>{\\raggedright\\arraybackslash}m{\\dimexpr${base}*${w}/10000\\relax}`);
+        spec.push(`>{\\raggedright\\arraybackslash}m{\\dimexpr\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth)${ws.slice(0, -1).map(w => `-\\dimexpr${base}*${w}/10000\\relax`).join('')}\\relax}`);
+        const rowsT = t.rows.map((r, i) => r.map(c => { const v = c.map(p => p.tex).join(' \\newline ') || '\\strut'; return i === 0 && c.length ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\\n\\hline').join('\n');
+        tex.push(`\\vspace*{10pt}\n\n\\par\\vskip0pt\n{\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{|${spec.join('|')}|}\n\\hline\n${rowsT}\n\\end{tabular}}`);
+      } else if (b.type === 'image') {
+        flush();
+        const im = imgs.get(b);
+        if (!im) continue;
+        const base = { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true };
+        if (im.kind === 'asset') {
+          W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, widthValue: 60, altText: im.metadata.altText || '', ...im.metadata } }, 40);
+          tex.push(`\\begin{center}\n  \\includegraphics[width=0.600\\linewidth]{${im.filename}}\n\\end{center}`);
+        } else {
+          W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, widthValue: 40, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, 30);
+          tex.push(`\\begin{center}\n  \\fbox{\\parbox{0.400\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
+        }
+      }
+    }
+    flush();
+    const heading = item.recap ? 'Recap' : sectionTitle;
+    const body = tex.join('\n\n');
+    const doc = `\\documentclass[Session_Slide, nagwalang = ${meta.language || 'en'}, numerals = european, directions = ltr, nagwagrade = high]{nagwa}\n\n\\begin{document}\n    \\metasessionID{${meta.id}}\n    \\sessioncountry{${meta.country || 'eg'}}\n    \\subject{${texEsc(meta.subject || '')}}\n    \\languageofinstruction{${meta.language || 'en'}}\n    \\grade{${meta.grade || ''}}\n    \\term{${meta.term ?? ''}}\n    \\sessiontitle{${texEsc(meta.title || '')}}\n    \\slidestandalone{${texEsc(heading)}}{\n\n${body}\n\n    }\n\\end{document}`;
+    return { widgetCanvas: { version: 1, canvasAspect: '16:9', widgets, exportMode: 'flow', layoutKind: 'column' }, tex: doc, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap };
+  }
+
+  /* ---------- 3b. images ---------- */
+  const placeholderId = () => { const u = (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : r & 3 | 8).toString(16); })); return 'imgq_' + u; };
+  // Look an ID up in Nagwa's library. 'auto' tries image first, then pictogram.
+  async function resolveAsset(src) {
+    const kinds = src.kind === 'auto' ? ['image', 'pictogram'] : [src.kind];
+    for (const k of kinds) {
+      const r = await api('/content-assets/resolve', { sourceType: k, sourceId: src.id }).catch(() => null);
+      if (r && r.ok && r.asset) return { kind: k, asset: r.asset };
+    }
+    return null;
+  }
+  // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
+  async function prepareImages(item, sid, slideId) {
+    const imgs = new Map(); let placeholders = 0;
+    for (const b of (item.blocks || []).filter(x => x.type === 'image')) {
+      const src = b.source;
+      if (src && src.kind !== 'link') {
+        const res = b.resolved || await resolveAsset(src);
+        if (!res) throw new Error(`Slide ${item.n}: ${src.kind === 'auto' ? 'ID' : src.kind + ' ID'} ${src.id} was not found in Nagwa's library.`);
+        const add = await api('/new-session/slides/assets/add-from-content', { sessionId: sid, slideId, sourceType: res.kind, sourceId: src.id, resolvedContentHash: res.asset.contentHash, altText: '' });
+        imgs.set(b, { kind: 'asset', src: add.src, filename: add.filename, metadata: add.metadata || {} });
+      } else if (src && src.kind === 'link') {
+        imgs.set(b, { kind: 'placeholder', id: placeholderId(), link: src.link, note: src.note || `Image from slide ${item.n} of the deck`, alt: '' });
+        placeholders++;
+      }
+    }
+    return { imgs, placeholders };
+  }
+  async function sendToGraphic(sid) {
+    const sess = await getSession(sid);
+    const r = await fetch(SAT + '/new-session/images/send-to-graphic', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid, expectedRevision: sess.revision, idempotencyKey: 'd2m-graphic-' + uuid(), stream: true }) });
+    const ct = r.headers.get('content-type') || '';
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Send to Graphic: ' + (j.error || (j.detail && (j.detail.error || j.detail)) || r.status)); }
+    if (!/ndjson|jsonl/.test(ct)) return r.json();
+    const text = await r.text(); let result = null;
+    for (const line of text.split('\n')) { if (!line.trim()) continue; let o; try { o = JSON.parse(line); } catch (e) { continue; }
+      if (o.type === 'error') throw new Error('Send to Graphic: ' + (o.error || 'failed'));
+      if (o.type === 'result') result = o.result || {}; }
+    if (!result) throw new Error('Send to Graphic did not return a result.');
+    return result;
+  }
+
+  /* ---------- 4. Questions Authoring Tool in a hidden frame ---------- */
+  async function qatFrame() {
+    const f = document.createElement('iframe'); f.src = '/questions-authoring-tool/'; f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1200px;height:900px;';
+    document.body.appendChild(f); await new Promise(r => f.onload = r);
+    const w = f.contentWindow, d = () => f.contentDocument;
+    for (let i = 0; i < 40 && !d().getElementById('questionInput-editor'); i++) await sleep(250);
+    await sleep(800); const no = d().getElementById('restore-no-btn'); if (no && no.offsetParent) no.click();
+    return { f, w, d };
+  }
+  const dismissRestore = async d => { const no = d.getElementById('restore-no-btn'); if (no && no.offsetParent) { no.click(); await sleep(400); return true; } return false; };
+  async function qatPrepare(fr, sectionId, text) {
+    const d = fr.d(); await dismissRestore(d);
+    const ed = d.getElementById('questionInput-editor'); ed.focus(); d.execCommand('selectAll');
+    const dt0 = new DataTransfer(); dt0.setData('text/plain', ' '); ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt0, bubbles: true, cancelable: true }));
+    await sleep(300); await dismissRestore(d);
+    const inp = d.getElementById('mainSectionIdInput');
+    inp.value = sectionId; inp.dispatchEvent(new Event('input', { bubbles: true }));
+    d.getElementById('fetchSectionBtn').click();
+    const metaBox = () => (d.getElementById('sectionMetadataDisplay') || {}).innerText || '';
+    for (let i = 0; i < 40 && !/\S/.test(metaBox()); i++) await sleep(250);
+    await sleep(500);
+    if (await dismissRestore(d)) { inp.value = sectionId; inp.dispatchEvent(new Event('input', { bubbles: true })); d.getElementById('fetchSectionBtn').click(); await sleep(2500); }
+    if (!/\S/.test(metaBox())) throw new Error(`The Questions tool could not load section ${sectionId}.`);
+    // English questions are written left to right (the editor starts in RTL)
+    const setLtr = () => { const b = d.querySelector('button[data-action="ltr"]'); if (b) b.click(); ed.style.direction = 'ltr'; ed.style.textAlign = 'left'; };
+    setLtr();
+    ed.focus(); d.execCommand('selectAll');
+    const dt = new DataTransfer(); dt.setData('text/plain', text); ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await sleep(500); setLtr();
+    if (getComputedStyle(ed).direction !== 'ltr') throw new Error('The Questions tool editor would not switch to left-to-right.');
+    d.getElementById('smart-analyze-btn').click(); await sleep(2500);
+    const chips = [...d.querySelectorAll('.preview-summary-chip')].map(c => c.innerText.trim());
+    const cards = d.querySelectorAll('.question-card-head').length;
+    const errors = +((chips.find(c => /error|خطأ|أخطاء/.test(c)) || '0').match(/\d+/) || [0])[0];
+    return { cards, errors, chips };
+  }
+  // Tick "Existing assets (ID)" for questions whose @GRAPHIC_NOTE has a Pictogram/Image ID, so the tool fetches the image and skips Graphic.
+  async function qatResolveIds(fr, list) {
+    const d = fr.d(); const failed = [];
+    const boxes = () => [...d.querySelectorAll('.resolve-assets-checkbox')];
+    for (const [i, q] of list.entries()) {
+      if (!q.idImages) continue;
+      const cb = boxes()[i]; if (!cb) { failed.push(q); continue; }
+      if (!cb.checked) cb.click();
+      let ok = false;
+      for (let k = 0; k < 50; k++) { await sleep(400); const c = boxes()[i]; if (!c || !c.checked) break; if (k > 4 && !/Fetching images by ID|جاري جلب الصور/.test(d.body.innerText)) { ok = true; break; } }
+      const c = boxes()[i]; if (!ok || !c || !c.checked) failed.push(q);
+    }
+    return failed;
+  }
+  async function qatCreateJson(fr) {
+    const d = fr.d(); await dismissRestore(d); d.getElementById('convert-json-btn').click();
+    let ids = [];
+    for (let i = 0; i < 40; i++) { await sleep(400); if (await dismissRestore(d)) d.getElementById('convert-json-btn').click(); const m = d.getElementById('jsonOutputModal'); const t = m ? m.innerText : ''; ids = [...t.matchAll(/"question_id"\s*:\s*"(\d{12})"/g)].map(x => x[1]); if (ids.length) break; }
+    const c = d.getElementById('json-modal-close-btn'); if (c) c.click();
+    return [...new Set(ids)];
+  }
+  async function qatSend(fr) {
+    const w = fr.w, d = fr.d(); let jobId = null, posted = false, answered = false; const orig = w.fetch;
+    // `posted` is set BEFORE the request goes out, so we always know whether a job may have been created.
+    w.fetch = async function (u, o) {
+      const isJob = String(u).endsWith('/qms-jobs') && o && o.method === 'POST';
+      if (isJob) posted = true;
+      try { const r = await orig.apply(this, arguments); if (isJob) { try { const j = await r.clone().json(); jobId = j.job_id || jobId; } catch (e) {} } return r; }
+      finally { if (isJob) answered = true; }
+    };
+    d.getElementById('sendToQmsBtn').click();
+    for (let i = 0; i < 60 && !posted; i++) await sleep(500);               // did the click send anything?
+    for (let i = 0; i < 360 && posted && !answered; i++) await sleep(500);  // wait for the tool's answer (up to 3 min)
+    w.fetch = orig;
+    if (!posted) throw Object.assign(new Error('Send to QMS did not start (the button sent nothing). Open the Questions tool to see why.'), { notPosted: true });
+    if (!jobId) throw new Error('the questions were sent, but no QMS job ID came back, so they may or may not be in QMS. Look at the QMS Jobs page before doing anything else.');
+    let job;
+    for (let i = 0; i < 120; i++) { await sleep(2500); const j = await api(`/qms-jobs/${jobId}`, undefined, QAT); job = j.job; if (!j.pending && job && /completed|failed/.test(job.job_status)) break; }
+    return { jobId, job };
+  }
+
+  /* ---------- 5. validate an MT package (quality team's rules, mtvalidate.js) ---------- */
+  // API checks (season, section API, Rule 40/60, question API) need data from the signed-in tools;
+  // that adapter is not written yet, so they show as skipped (like validate_mt.py --no-api).
+  const MTV_API = null;
+  async function validatePackage(bytes, sessionId) {
+    if (!window.MTValidate) { log('The validator is not loaded. Reload the page and click the extension again.', 'err'); return null; }
+    const line = log('Validating the MT package…');
+    const r = await window.MTValidate.validateMtZip(bytes, { sessionId, api: MTV_API });
+    line.remove();
+    const rows = window.MTValidate.issueRows(r);
+    log(`Validation of ${esc(r.session_id || 'package')}: ${r.status === 'valid' ? 'VALID' : `INVALID, ${rows.length} issue(s)`} · PDF pages ${r.expected_pages ?? '?'} expected / ${r.actual_pages ?? '?'} found`, r.status === 'valid' ? 'ok' : 'err');
+    for (const [name, errs] of r.steps) {
+      if (errs.length === 1 && errs[0] === '(skipped)') continue;
+      const real = errs.filter(e => e !== '(skipped)');
+      if (!real.length) continue;
+      log(`${esc(name)}:`, 'h');
+      for (const e of real) log(`• ${esc(e)}${window.MTValidate.isAutoFixableIssue(e) ? ' <span class="d2m-pill">auto-fixable</span>' : ''}`, 'err');
+    }
+    const skipped = r.steps.filter(([, e]) => e.length === 1 && e[0] === '(skipped)').map(([n]) => n.replace(/ - .*/, ''));
+    if (skipped.length) log(`Not checked yet (need the API connection, next version): season, ${skipped.join(', ')}, Rule 40/60.`);
+    if (rows.length) {
+      const q = v => `"${String(v).replace(/"/g, '""')}"`;
+      const csv = 'stage,category,auto_fixable,message,suggested_action\n' + rows.map(x => [x.stage, x.category, x.auto_fixable ? 'yes' : 'no', x.message, x.suggested_action].map(q).join(',')).join('\n');
+      log(`<a download="${esc(r.session_id || 'mt')}_validation.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent('﻿' + csv)}">Download the issues (CSV)</a>`);
+    }
+    return r;
+  }
+  $('d2m-val').onclick = () => $('d2m-val-file').click();
+  $('d2m-val-file').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    logEl.innerHTML = '';
+    const m = f.name.match(/(\d{12})/);
+    try { await validatePackage(new Uint8Array(await f.arrayBuffer()), m ? m[1] : ''); }
+    catch (err) { log(esc(err.message), 'err'); console.error(err); }
+  };
+
+  /* ---------- main flow ---------- */
+  $('d2m-read').onclick = () => run().catch(e => {
+    if (e instanceof Stopped) { log(esc(e.message), 'warn'); return; }
+    log(esc(e.message), 'err'); console.error(e);
+  });
+  async function run() {
+    logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0;
+    const dry = $('d2m-dry').checked, url = $('d2m-url').value.trim();
+    // both tools have their own sign-in; check before doing anything
+    const signedIn = async (path) => (await fetch(path, { credentials: 'include' })).status !== 401;
+    const satOk = await signedIn(`${SAT}/auth/session`), qatOk = await signedIn(`${QAT}/session-tags`);
+    if (!satOk || !qatOk) {
+      const which = [!satOk && '<a target="_blank" href="/session-authoring-tool/">Session Authoring Tool</a>', !qatOk && '<a target="_blank" href="/questions-authoring-tool/">Questions Authoring Tool</a>'].filter(Boolean).join(' and ');
+      log(`You're not signed in to the ${which}. Open it, sign in with your Nagwa account, then press Read deck again.`, 'err');
+      return;
+    }
+    log('Reading the deck…');
+    const slides = await readDeck(url);
+    // picture IDs: from alt text, else from the comment written on that picture
+    if (slides.some(s => s.pics.length)) {
+      try {
+        const rep = applyComments(slides, await fetchComments(url));
+        if (rep.mismatch) log('The comments service saw a different number of slides than the PowerPoint export, so comments were not used. Read the deck again in a minute.', 'warn');
+        else {
+          log(`Picture IDs from comments: ${rep.used} picture(s).` + (rep.unpaired ? ` ${rep.unpaired} picture(s) could not be matched to their comments.` : ''), rep.used ? 'ok' : undefined);
+          if (rep.conflicts.length) log(`More than one different ID is written on pictures in ${rep.conflicts.join(', ')}. The first one was used; check them.`, 'warn');
+          if (rep.stale || rep.removed) log(`Ignored ${rep.stale} “Graphics” comment(s) on pictures that were deleted or replaced, and ${rep.removed} comment(s) on slides no longer in the deck.`);
+          if (rep.loose.length) log(`“Graphics” comment(s) on a slide but not on a picture, ignored: ${esc(rep.loose.slice(0, 5).join('; '))}${rep.loose.length > 5 ? '…' : ''}. Put the comment on the picture itself.`, 'warn');
+        }
+      } catch (e) { log(`Could not read the deck's comments (${esc(e.message)}). Pictures without an ID or link in their alt text will be missing.`, 'warn'); }
+    }
+    const pl = plan(slides);
+    const sid = pl.metasessionId;
+    if (!/^\d{12}$/.test(sid || '')) throw new Error('No 12-digit metasession_id found on the title slide.');
+    const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
+    const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
+    if (admin.language && admin.language !== 'en') pl.warnings.push(`Session language is “${admin.language}”. This version is built and tested for English sessions.`);
+    const qs = pl.items.filter(i => i.kind === 'q'), sl = pl.items.filter(i => i.kind === 's');
+    // Never create a question twice:
+    // 1) questions this browser already sent to QMS for this deck + session reuse their real IDs;
+    let remembered = {};
+    try { remembered = JSON.parse(localStorage.getItem(`d2m-ids:${sid}:${deckIdOf(url)}`) || '{}'); } catch (e) { remembered = {}; }
+    for (const q of qs) if (!q.id && q.tmp && remembered[q.tmp]) { q.id = remembered[q.tmp].id; q.fromMemory = remembered[q.tmp]; }
+    const reused = qs.filter(q => q.fromMemory);
+    if (reused.length) log(`${reused.length} question(s) were already sent to QMS by an earlier run, so they are reused, not created again: ${reused.map(q => `<span class="mono">${esc(q.tmp)}</span> → <b class="mono">${q.id}</b>`).join(' · ')}.`, 'ok');
+    // 2) a multi-part question whose 12-digit base already exists in QMS (e.g. after its ID was written back into the deck) is used as is.
+    for (const q of qs) {
+      if (q.id || !q.tmp || !/^\d{12}$/.test(q.tmp)) continue;
+      const pq = await api(`/fetch-parent-question/${q.tmp}`, undefined, QAT).catch(() => null);
+      if (pq && pq.section_id) { q.id = q.tmp; q.tmp = null; log(`Slide ${q.n}: question ${q.id} has its full text in the deck but already exists in QMS, so it is used as is (not created again).`, 'warn'); }
+    }
+    const newQs = qs.filter(q => !q.id), oldQs = qs.filter(q => q.id);
+    // Session type and term: the Session tool accepts Term 0 only for Grade 11, Grade 12 or Foundation sessions.
+    const str = v => (v === null || v === undefined ? '' : String(v).trim());
+    // a QMS section's term / grade (term_code is like "t1")
+    const secTerm = d => { if (!d) return ''; let t = d.term_code ?? d.term_id ?? d.term; if (t && typeof t === 'object') t = t.id ?? t.code; return str(t).replace(/^t/i, ''); };
+    const secGrade = d => { if (!d) return ''; let g = d.grade_id ?? d.grade; if (g && typeof g === 'object') g = g.id ?? g.name; return str(g); };
+    const courseType = str(admin.course_type || admin.metasession_type || admin.session_type);
+    const termS = str(admin.term), gradeN = parseInt(str(admin.grade).replace(/\D/g, ''), 10);
+    const isFoundation = /foundation/i.test(courseType) || (pl.sections.length > 0 && pl.sections.every(s => s.type === 'foundation'));
+    log(`${esc(admin.metasession_title || sid)} (${sid}) · ${esc(admin.subject || '')} · Grade ${esc(str(admin.grade))} · Term ${esc(termS || '?')} · ${esc(courseType || 'session type not given by the tool')}`, 'h');
+    let termBlock = false;
+    // Final Revision session: its sections are revision sections (the quality team's rule); untyped ones are added as revision
+    if (/revision/i.test(courseType)) {
+      const set = pl.sections.filter(s => !s.typeGiven);
+      set.forEach(s => { s.type = 'revision'; });
+      if (set.length) log(`Final Revision session: ${set.length} section(s) with no section_type will be added as revision.`, 'warn');
+      const odd = pl.sections.filter(s => s.typeGiven && s.type !== 'revision');
+      if (odd.length) log(`Final Revision session, but the deck marks section(s) ${odd.map(s => `${s.sectionId} as “${esc(s.type)}”`).join(', ')}. The MT validation expects revision sections in a revision session; check section_type on those slides.`, 'warn');
+    }
+    if (termS === '0' && gradeN !== 11 && gradeN !== 12) {
+      if (isFoundation) {
+        const set = pl.sections.filter(s => !s.typeGiven);
+        set.forEach(s => { s.type = 'foundation'; });
+        const wrong = pl.sections.filter(s => s.typeGiven && s.type !== 'foundation');
+        if (set.length) log(`Foundation session (Term 0): ${set.length} section(s) with no section_type will be added as foundation.`, 'warn');
+        if (wrong.length) { termBlock = true; log(`This is a Foundation session (Term 0, Grade ${esc(str(admin.grade))}), but the deck marks section(s) ${wrong.map(s => `${s.sectionId} as “${esc(s.type)}”`).join(', ')}. The Session tool only accepts foundation sections here. Fix section_type on those section slides, then read the deck again.`, 'err'); }
+      } else {
+        termBlock = true;
+        log(`This session is Grade ${esc(str(admin.grade))} with Term 0${courseType ? ` and type “${esc(courseType)}”` : ''}. The Session tool accepts Term 0 only for Grade 11, Grade 12 or Foundation sessions, so it would refuse to add the sections. Nothing was changed.<br>• If this is a <b>Foundation</b> session: add <code>section_type: foundation</code> on each section slide of the deck, then read the deck again.<br>• If it is a <b>regular</b> session: its term is wrong in the session's details (it should be 1 or 2). Ask whoever manages the session details to correct it, then try again.`, 'err');
+      }
+    }
+    log(`Sections: ${pl.sections.map(s => `${s.sectionId} “${esc(s.title)}” (${s.type})`).join(', ') || 'none'}`);
+    log(`${slides.length} slides → ${sl.length} explanation slide(s) to build, ${qs.length} question(s): ${newQs.length} new, ${oldQs.length} existing. Teacher notes on ${pl.items.filter(i => i.notes).length} item(s).`);
+    pl.skipped.forEach(s => log(esc(s)));
+    pl.warnings.forEach(w => log(esc(w), 'warn'));
+    if (!pl.sections.length) throw new Error('No section slide (section_id:) found.');
+
+    // existing questions: where do they live?
+    log('Checking existing questions in QMS…');
+    const classIds = new Set(pl.sections.map(s => s.sectionId)); const temp = new Map(); const blocked = [];
+    const secInfo = {};
+    for (const s of pl.sections) { try { secInfo[s.sectionId] = (await api(`/fetch-section/${s.sectionId}`, undefined, QAT)).data; } catch (e) { throw new Error(`Section ${s.sectionId} could not be read from QMS (${e.message}).`); } }
+    for (const q of oldQs) {
+      if ((secInfo[q.sec.sectionId].question_ids || []).includes(q.id)) { q.source = q.sec.sectionId; continue; }
+      const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
+      if ((!pq || !pq.section_id) && q.fromMemory) { q.source = q.sec.sectionId; log(`${q.id} (slide ${q.n}) was sent to QMS earlier (job ${esc(q.fromMemory.jobId || '?')}) but is not visible yet. If it isn't published, publish it in QMS; adding it to the session will wait for that (with Retry).`, 'warn'); continue; }
+      if (!pq || !pq.section_id) { blocked.push(`${q.id} (slide ${q.n}): not found in QMS.`); q.blocked = true; continue; }
+      if (pq.subject_id && secInfo[q.sec.sectionId].subject_id && pq.subject_id !== secInfo[q.sec.sectionId].subject_id) { blocked.push(`${q.id} (slide ${q.n}): it is a ${pq.subject} Grade ${pq.grade} question, so the session will refuse it.`); q.blocked = true; continue; }
+      q.source = pq.section_id; if (!classIds.has(pq.section_id)) temp.set(pq.section_id, true);
+    }
+    if (temp.size) log(`${temp.size} other section(s) will be added as Temp (question sources): ${[...temp.keys()].join(', ')}`);
+
+    // Section terms: the Session tool refuses a Term 0 section in a session below Grade 11 unless the session is Foundation.
+    for (const t of temp.keys()) if (!secInfo[t]) secInfo[t] = await api(`/fetch-section/${t}`, undefined, QAT).then(r => r.data).catch(() => null);
+    const termIssues = [], termNotes = [];
+    for (const [id, d] of Object.entries(secInfo)) {
+      const st = secTerm(d); if (!st) continue;
+      const isTemp = !pl.sections.some(s => s.sectionId === id);
+      const what = isTemp ? `Temp section ${id} (source of question(s) ${oldQs.filter(q => q.source === id).map(q => `${q.id} on slide ${q.n}`).join(', ')})` : `Section ${id} “${esc(d.section_title || '')}”`;
+      if (st === '0' && termS !== '0' && gradeN !== 11 && gradeN !== 12 && !isFoundation) termIssues.push(`${what} is <b>Term 0</b> in QMS (grade ${esc(secGrade(d) || '?')}).`);
+      else if (termS && st !== termS) termNotes.push(`${what} is Term ${esc(st)} in QMS; the session is Term ${esc(termS)}.`);
+    }
+    termNotes.forEach(t => log(t, 'warn'));
+    if (termIssues.length) {
+      termIssues.forEach(t => log(t, 'err'));
+      log(`The Session tool refuses Term 0 sections in a Grade ${esc(str(admin.grade))} Term ${esc(termS)} session (only Grade 11, Grade 12 or Foundation sessions take them), so the build would stop at “add sections”. Nothing was changed. Fix: use this term's section on the section slide, or for Temp sections use questions from this term's sections (or re-create those questions in this session's section).`, 'err');
+      blocked.push('term 0 sections');
+    }
+    blocked.forEach(b => log(esc(b), 'err'));
+    if (blocked.length) log('Fix those questions in the deck (or re-create them in this section) and read the deck again. The script will not skip them silently.', 'err');
+    if (newQs.some(q => q.images)) log('Add a @GRAPHIC_NOTE (Pictogram ID, Image ID or link) to the new questions above, then read the deck again.', 'err');
+
+    // images: every slide image needs an ID or a link (from its alt text, or from the comment written on it)
+    const slideImgs = sl.flatMap(s => (s.blocks || []).filter(b => b.type === 'image').map(b => ({ s, b })));
+    if (slideImgs.length || qs.some(q => q.graphicNotes)) {
+      log('Checking images…');
+      const missing = [];
+      for (const { s, b } of slideImgs) if (b.source && b.source.kind !== 'link') { b.resolved = await resolveAsset(b.source); if (!b.resolved) missing.push(`slide ${s.n} (${b.source.id})`); }
+      const byKind = k => slideImgs.filter(x => x.b.source && (k === 'link' ? x.b.source.kind === 'link' : x.b.source.kind !== 'link')).length;
+      log(`Slide images: ${byKind('id')} from Nagwa's library, ${byKind('link')} for Graphic (link), ${pl.noSource.length} with no source. New questions with images: ${newQs.filter(q => q.idImages).length} by ID, ${newQs.filter(q => q.toGraphic).length} for Graphic.`);
+      if (missing.length) { log(`These IDs were not found in Nagwa's library: ${missing.join(', ')}.`, 'err'); blocked.push('missing image IDs'); }
+      if (pl.noSource.length) {
+        log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: <ID or link>” as a comment on each picture, then read the deck again.`, 'err');
+        blocked.push('images without a source');
+      }
+    }
+    if (dry) {
+      if (newQs.length) {
+        log(`Dry run: checking the ${newQs.length} new question(s) with the Questions tool's Preview (no IDs reserved, nothing sent)…`, 'h');
+        const fr = await qatFrame();
+        try {
+          const bySec = new Map(); newQs.forEach(q => { const k = q.sec.sectionId; if (!bySec.has(k)) bySec.set(k, []); bySec.get(k).push(q); });
+          for (const [secId, list] of bySec) { const pv = await qatPrepare(fr, secId, list.map(q => q.text).join('\n---\n'));
+            log(`Section ${secId}: Preview found ${pv.cards} of ${list.length} question(s), ${pv.errors} with errors.`, pv.cards === list.length && !pv.errors ? 'ok' : 'err');
+            const bad = await qatResolveIds(fr, list);
+            if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.tmp).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} question(s).`, bad.length ? 'err' : 'ok'); }
+        } finally { fr.f.remove(); }
+      }
+      log('Dry run: building one slide preview to check the layout…', 'h');
+      const s0 = sl.find(s => s.tables.length) || sl[0];
+      if (s0) {
+        // the server only compiles a slide whose section is already in the session; a dry run must not add it
+        const cur = await getSession(sid).catch(() => null);
+        const inSession = cur && (cur.sections || []).some(x => s0.sec && x.sectionId === s0.sec.sectionId);
+        if (!inSession) log('Slide preview skipped: this session doesn\'t have its sections yet, and a dry run doesn\'t add them. The real run adds the sections first, then builds and previews every slide.', 'warn');
+        else {
+          try {
+            const ew = await api('/new-session/slide-widget/ensure-workspace', { sessionId: sid, slideId: null });
+            const p = buildSlide(s0, s0.sec ? s0.sec.title || secInfo[s0.sec.sectionId].section_title : '', meta);
+            const c = await api('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], previewOnly: true, editorKind: 'widget' });
+            log(`Preview of slide ${s0.n}: <a target="_blank" href="${SAT}/asset?path=${encodeURIComponent(c.previewPngPath)}">open</a>`, 'ok');
+          } catch (e) { log(`Slide preview could not be built (${esc(e.message)}). This doesn't block the real run.`, 'warn'); }
+        }
+      }
+      log('Dry run finished. Nothing was sent, published or added.', 'ok'); window.__d2m = { pl, meta }; return;
+    }
+    if (blocked.length || termBlock || newQs.some(q => q.images)) return;
+    if (!await checkpoint('read the deck and checked the plan (nothing changed yet).',
+      `open session ${sid} and check that it is empty, then ${newQs.length ? `prepare the ${newQs.length} new question(s) in the Questions tool` : 'build the session'}.`,
+      'start', 'Nothing was changed.')) return;
+    const pendingGraphics = new Set();
+
+    // Open the draft WITH the session's details (an empty one made the tool assume Term 0 and leave the title blank).
+    // The tool's own key names are not documented, so the title is sent under the likely names; unknown keys are ignored by the tool.
+    const T = str(admin.metasession_title) || pl.title || '';
+    const draftMeta = { ...admin, ...(T ? { metasession_title: T, title: T, sessionTitle: T, session_title: T } : {}) };
+    await api('/new-session/open', { sessionId: sid, metadata: draftMeta });
+    await fillDraftDetails('when opening');
+    let sess = await getSession(sid);
+    if ((sess.items || []).length) {
+      // Already built (e.g. an earlier run stopped before Export)? Then finish it instead of rebuilding.
+      const inSess = new Set(sess.items.filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
+      const deckQs = qs.filter(q => q.id && !q.blocked).map(q => q.id);
+      const slidesIn = sess.items.filter(x => x.kind === 'slide').length;
+      const slideItems = sess.items.filter(x => x.kind === 'slide');
+      const deckSet = new Set(deckQs), foreign = [...inSess].filter(id => id && !deckSet.has(id));
+      // Built (fully or part-way) from this deck by an earlier run: slides are built in deck order (their relative order
+      // stays the same after the order save), so the session's slides are the deck's first N explanation slides.
+      // Every later step checks first, so continuing does only what is missing (slides, questions, order & notes, title, Export).
+      if (newQs.length || slidesIn > sl.length || foreign.length)
+        throw new Error(`Session ${sid} already has ${sess.items.length} item(s), and they don't match this deck (${slidesIn} slide(s) for ${sl.length} in the deck${foreign.length ? `; questions not in this deck: ${foreign.slice(0, 5).join(', ')}` : ''}${newQs.length ? `; the deck still has ${newQs.length} new question(s)` : ''}). Use Clear Draft in the tool first, or pick another session.`);
+      const qIn = deckQs.filter(id => inSess.has(id)).length;
+      if (!await checkpoint(`found session ${sid} already ${qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built'} from this deck: ${slidesIn} of ${sl.length} slide(s), ${qIn} of ${deckQs.length} question(s).`,
+        'continue it: build only the missing slides, add only the missing questions, save the order and teacher notes, set the title, then Export. Nothing is done twice.',
+        'continue this session', 'Nothing was changed.')) return;
+      sl.slice(0, slidesIn).forEach((s, k) => { s.slideId = slideItems[k].slideId; });
+    }
+
+    // new questions → QMS
+    const idMap = [];
+    if (newQs.length) {
+      const bySec = new Map(); newQs.forEach(q => { const k = q.sec.sectionId; if (!bySec.has(k)) bySec.set(k, []); bySec.get(k).push(q); });
+      const fr = await qatFrame();
+      try {
+        for (const [secId, list] of bySec) {
+          log(`Preparing ${list.length} new question(s) for section ${secId}…`, 'h');
+          const text = list.map(q => q.text).join('\n---\n');
+          const pv = await attempt(`Preview the new questions of section ${secId}`, async () => {
+            const pv = await qatPrepare(fr, secId, text);
+            if (pv.cards !== list.length || pv.errors) throw new Error(`The Questions tool previewed ${pv.cards} of ${list.length} question(s) with ${pv.errors} error(s). Open the Questions tool, paste them in to see the problem.`);
+            const badImg = await qatResolveIds(fr, list);
+            if (badImg.length) throw new Error(`The Questions tool could not fetch the image by ID for: ${badImg.map(q => q.tmp).join(', ')}. Check the IDs in their @GRAPHIC_NOTE.`);
+            return pv;
+          }, 'If it is a sign-in or loading problem, sign in to the Questions tool in another tab, then Retry. If the question text itself is wrong, fix the deck and read it again.');
+          if (list.some(q => q.toGraphic)) log(`${list.filter(q => q.toGraphic).length} of these question(s) have an image link, so they go to Graphic and will wait in QMS as Pending Graphics.`, 'warn');
+          if (!await checkpoint(`the Questions tool previewed ${pv.cards} of ${list.length} new question(s) for section ${secId} with 0 errors.`,
+            'Create JSON: this reserves real QMS IDs for these questions (nothing is sent to QMS yet).',
+            'reserve IDs', `Nothing was sent to QMS and no IDs were reserved for section ${secId}.${idMap.length ? ' Questions of earlier sections are already in QMS.' : ''}`)) return;
+          const ids = await attempt('Create JSON (reserve QMS IDs)', async () => {
+            const ids = await qatCreateJson(fr);
+            if (ids.length !== list.length) throw new Error(`Create JSON returned ${ids.length} ID(s) for ${list.length} question(s).`);
+            return ids;
+          });
+          list.forEach((q, i) => { q.id = ids[i]; q.source = secId; idMap.push([q.tmp, ids[i], q.n]); });
+          log(list.map((q, i) => `<span class="mono">${esc(q.tmp)}</span> → <b class="mono">${ids[i]}</b>`).join(' · '));
+          if (!await checkpoint(`reserved QMS IDs for ${list.length} question(s) (listed above).`,
+            `send ${list.length} question(s) to QMS. They arrive unpublished; you publish them yourself in QMS.`,
+            `send ${list.length} to QMS`, 'Nothing was sent to QMS. The reserved IDs stay unused.')) return;
+          // Sending is never repeated automatically (a second send could duplicate questions in QMS).
+          // Retry is offered only when the job was never created (no job ID came back).
+          const { jobId, job } = await attempt(`Send ${list.length} question(s) to QMS`, async () => {
+            try { return await qatSend(fr); }
+            catch (e) { if (e.notPosted) throw e; throw new Stopped(`Send to QMS stopped: ${e.message} The questions may already be in QMS, so the extension will not send them again by itself. Reading the deck again is safe only after checking QMS.`); }
+          }, 'The Send button did not send anything, so Retry cannot create duplicates.');
+          const st = (job.job_status_payload || job.file_status_payload || {}).questions || [];
+          const bad = st.filter(x => x.status !== 'passed' && x.status !== 'pending_graphics');
+          if (bad.length) throw new Error(`QMS job ${jobId}: ${bad.length} question(s) did not pass: ${bad.map(b => b.id + ' ' + (b.status) + (b.error ? ' (' + b.error + ')' : '')).join('; ')}`);
+          st.filter(x => x.status === 'pending_graphics').forEach(x => pendingGraphics.add(x.id));
+          // remember them: a later run of this deck reuses these IDs instead of creating the questions again
+          rememberIds(list.map(q => [q.tmp, q.id]), jobId);
+          log(`QMS job ${jobId}: ${st.filter(x => x.status === 'passed').length} passed` + (pendingGraphics.size ? `, ${st.filter(x => x.status === 'pending_graphics').length} waiting for Graphic (they can be published once Graphic finishes).` : '.'), 'ok');
+          // put the real IDs back into the deck, on the slides where the temporary IDs were
+          await writeIdsToDeck(url, list.map(q => [q.tmp, q.id]));
+          const open = btn('Open the QMS job', () => window.open(`https://qms.nagwa.com/questions/${jobId}`, '_blank'));
+          log('Publish now: open the QMS job, click the extension icon there (it ticks every question), press Publish, then come back and press Continue.');
+          if (!await ask('I published them — Continue', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
+        }
+      } finally { fr.f.remove(); }
+      const csv = 'deck_placeholder,qms_id,slide\n' + idMap.map(r => r.join(',')).join('\n');
+      log(`New IDs: <a download="${sid}_new_question_ids.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(csv)}">download the ID map (CSV)</a>.`, 'ok');
+    }
+
+    // sections
+    if (!await checkpoint(newQs.length ? `${newQs.length} new question(s) are in QMS and published.` : 'all questions already exist in QMS.',
+      `add ${pl.sections.length} section(s) to the session${temp.size ? ` and ${temp.size} Temp section(s) for questions from other sections` : ''}.`,
+      'add sections', `The session was not changed.${newQs.length ? ' The new questions stay in QMS.' : ''}`)) return;
+    log('Building the session…', 'h');
+    sess = await getSession(sid);
+    const have = new Set((sess.sections || []).map(s => s.sectionId));
+    // say which section failed and what QMS says about it
+    // the draft's own settings (everything except the big lists), for diagnosis
+    function draftSettings(s) { return Object.fromEntries(Object.entries(s || {}).filter(([k]) => !/^(items|slideRefs|sections|slides|questions)$/.test(k))); }
+    const addSection = async (id, sectionType) => {
+      const body = () => ({ sessionId: sid, sectionId: id, expectedRevision: sess.revision, ...(sectionType ? { sectionType } : {}) });
+      sess = await getSession(sid);
+      const sent1 = body();
+      try { await api('/new-session/sections/add-from-qms', sent1); return; }
+      catch (e) {
+        const d = secInfo[id] || {};
+        const what = `Adding section ${id}${sectionType ? ` as ${sectionType}` : ''} failed: ${e.message} (QMS says: term ${secTerm(d) || '?'}, grade ${secGrade(d) || '?'}, type ${d.section_type || '?'}; session: Grade ${str(admin.grade)}, Term ${termS || '?'}, ${courseType || 'type ?'}). Sections added before it: ${[...have].join(', ') || 'none'}.`;
+        if (!/term\s*0/i.test(e.message)) throw new Error(what);
+        // Term 0 although neither the section nor the session is Term 0: look at what the session draft holds
+        log(esc(what), 'err');
+        const draft1 = draftSettings(await getSession(sid).catch(() => ({})));
+        log(`What the session draft holds now (read only):<pre style="white-space:pre-wrap;font-size:11px;padding:6px;max-height:180px;overflow:auto">${esc(JSON.stringify(draft1, null, 1))}</pre>`);
+        log(`The session's details from the tool (used to fill the draft):<pre style="white-space:pre-wrap;font-size:11px;padding:6px;max-height:140px;overflow:auto">${esc(JSON.stringify(admin, null, 1))}</pre>`);
+        if (!await checkpoint(`found the cause to try: the draft was opened with empty details, so its term may be 0.`,
+          `re-open the session draft with the session's own details (grade ${esc(str(admin.grade))}, term ${esc(termS)}, ${esc(courseType || 'type')}) and add section ${id} again, once.`,
+          'retry with session details', `Section ${id} was not added. The draft settings above show what the Session tool holds.`)) throw new Stopped(`Stopped. Section ${id} was not added.`);
+        let e2 = null;
+        try {
+          await api('/new-session/open', { sessionId: sid, metadata: admin });
+          sess = await getSession(sid);
+          await api('/new-session/sections/add-from-qms', body());
+          log(`Section ${id} added after re-opening the draft with the session's details. (Remember for next version: open the draft with the details from the start.)`, 'ok');
+          return;
+        } catch (err) { e2 = err; }
+        const draft2 = draftSettings(await getSession(sid).catch(() => ({})));
+        const report = [
+          `Session Authoring Tool: add-from-qms refuses a section with "Term 0" although neither the session nor the section is Term 0.`,
+          `Session ${sid} (metasession): Grade ${str(admin.grade)}, Term ${termS}, ${courseType}.`,
+          `Section ${id}: QMS term ${secTerm(d) || '?'}, section_type ${d.section_type || '(none)'}.`,
+          `1) POST /new-session/open {sessionId, metadata:{}} then POST /new-session/sections/add-from-qms ${JSON.stringify(sent1)} -> ${e.message}`,
+          `2) POST /new-session/open {sessionId, metadata: <adminMetadata from /session-metadata>} then add-from-qms again -> ${e2.message}`,
+          `Draft settings after step 1: ${JSON.stringify(draft1)}`,
+          `Draft settings after step 2: ${JSON.stringify(draft2)}`,
+          `adminMetadata: ${JSON.stringify(admin)}`,
+        ].join('\n');
+        log(`The retry failed too (${esc(e2.message)}), so the cause is inside the Session tool or this session's stored settings, not in the deck. Copy this report for the Session tool's maintainers:<textarea readonly style="width:100%;box-sizing:border-box;height:150px;font:11px monospace;margin-top:4px">${esc(report)}</textarea>`, 'err');
+        throw new Error(`Section ${id} could not be added (see the report above). Nothing else was changed.`);
+      }
+    };
+    // each section is one retryable step; on Retry, a section that went in meanwhile is not added twice
+    const sectionIn = async id => ((await getSession(sid)).sections || []).some(x => x.sectionId === id);
+    const addOnce = (id, type) => attempt(`Add section ${id}`, async () => { if (await sectionIn(id)) return; await addSection(id, type); });
+    for (const s of pl.sections) {
+      if (!have.has(s.sectionId)) { await addOnce(s.sectionId, s.type && s.type !== 'regular' ? s.type : null); have.add(s.sectionId); }
+      else await attempt(`Refresh section ${s.sectionId}`, async () => { sess = await getSession(sid); await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId: s.sectionId, expectedRevision: sess.revision, apply: true }); });
+    }
+    for (const t of temp.keys()) if (!have.has(t)) { await addOnce(t, 'temp'); have.add(t); }
+    log(`Sections ready (${have.size}).`, 'ok');
+
+    // slides
+    if (!await checkpoint(`${have.size} section(s) are in the session.`,
+      `build and add ${sl.length} explanation slide(s) (text, tables${sl.some(s => (s.blocks || []).some(b => b.type === 'image')) ? ', images' : ''}).`,
+      'build slides', 'The sections are in the session; no slides were built.' + RESTART)) return;
+    sess = await getSession(sid);
+    const titles = Object.fromEntries((sess.sections || []).map(s => [s.sectionId, s.title]));
+    let placeholders = 0;
+    for (const [i, s] of sl.entries()) {
+      if (s.slideId) { // built by an earlier run that stopped part-way
+        placeholders += (s.blocks || []).filter(b => b.type === 'image' && b.source && b.source.kind === 'link').length;
+        log(`Slide ${s.n} (${i + 1}/${sl.length}): already built earlier as ${s.slideId}.`);
+        continue;
+      }
+      const line = log(`Slide ${s.n} (${i + 1}/${sl.length}): compiling…`);
+      let ew = null, ph = 0; // kept across retries: a slide that was saved before the error is not built again
+      const inSession = async () => !!ew && ((await getSession(sid)).items || []).some(x => x.kind === 'slide' && x.slideId === ew.slideId);
+      await attempt(`Build slide ${s.n}`, async () => {
+        if (await inSession()) return;
+        ew = await apiPatient('/new-session/slide-widget/ensure-workspace', { sessionId: sid, slideId: null }, `Slide ${s.n}`);
+        const prep = await prepareImages(s, sid, ew.slideId); ph = prep.placeholders;
+        const p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs);
+        const c = await apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
+        if (c && c.previewPngPath) s.preview = c.previewPngPath;
+        await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
+      });
+      placeholders += ph;
+      s.slideId = ew.slideId; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓ <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
+    }
+
+    // questions, in deck order, anchored after the item before them
+    const useQs = qs.filter(q => !q.blocked);
+    if (!await checkpoint(`${sl.length} slide(s) built and added.`,
+      `add ${useQs.length} question(s) to the session in deck order.`,
+      'add questions', 'Sections and slides are in the session; no questions were added.' + RESTART)) return;
+    let prev = null, run = null; const runs = [];
+    for (const it of pl.items) {
+      if (it.kind === 's') { prev = it.recap ? null : { kind: 'slide', slideId: it.slideId, sec: it.sec && it.sec.sectionId }; run = null; continue; }
+      if (it.blocked) continue;
+      const anchor = prev && prev.sec === it.sec.sectionId ? (prev.kind === 'slide' ? { kind: 'after', after: { kind: 'slide', slideId: prev.slideId } } : { kind: 'after', after: { kind: 'question', questionId: prev.questionId, role: prev.role } }) : { kind: 'start' };
+      if (!run || run.sec !== it.sec.sectionId) { run = { sec: it.sec.sectionId, anchor, qs: [] }; runs.push(run); }
+      run.qs.push(it); prev = { kind: 'q', questionId: it.id, role: it.role, sec: it.sec.sectionId };
+    }
+    const questionsInSession = async () => new Set(((await getSession(sid)).items || []).filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
+    for (const r of runs) {
+      // one retryable step per run; on Retry only the questions not yet in the session are added (the exact order is set later)
+      await attempt(`Add ${r.qs.length} question(s) to section ${r.sec}`, async () => {
+        const inS = await questionsInSession();
+        let todo = r.qs.filter(q => !q.later && !inS.has(q.id));
+        if (!todo.length) return;
+        const body = qsList => ({ sessionId: sid, expectedRevision: sess.revision, operation: 'add_ordered', questions: qsList.map((q, i) => ({ questionId: q.id, sectionId: r.sec, sourceSectionId: q.source || r.sec, role: q.role, sourceOrder: i })), insertBoundaryBySection: { [r.sec]: r.anchor } });
+        sess = await getSession(sid);
+        let res;
+        try { res = await api('/new-session/questions/add-batch', body(todo)); }
+        catch (e) {
+          if (!todo.some(q => pendingGraphics.has(q.id))) throw e;
+          todo.filter(q => pendingGraphics.has(q.id)).forEach(q => { q.later = true; });
+          log(`The session wouldn't take questions that are still waiting for Graphic (${todo.filter(q => q.later).map(q => q.id).join(', ')}). Add them after Graphic finishes.`, 'warn');
+          todo = todo.filter(q => !q.later);
+          if (!todo.length) return;
+          sess = await getSession(sid);
+          res = await api('/new-session/questions/add-batch', body(todo));
+        }
+        if ((res.addedCount || 0) !== todo.length) throw new Error(`Only ${res.addedCount || 0} of ${todo.length} question(s) were added (${todo.map(q => q.id).join(', ')}).`);
+      }, newQs.length ? 'If the new questions are not published in QMS yet, publish them now (open the QMS job, click the extension icon there, press Publish), then press Retry.' : '');
+    }
+    log(`${useQs.length} question(s) placed.`, 'ok');
+
+    // exact order + teacher notes in one save
+    if (!await checkpoint(`${useQs.length} question(s) placed.`,
+      `put every item in the exact deck order and save the teacher notes (${pl.items.filter(i => i.notes && !i.blocked).length} item(s) have notes).`,
+      'save order & notes', 'Slides and questions are in the session, but the order may differ from the deck and teacher notes were not saved.' + RESTART)) return;
+    const key = x => x.kind === 'slide' ? 's:' + x.slideId : 'q:' + x.questionId;
+    const want = pl.items.filter(i => !i.blocked && !i.later).map(i => i.kind === 's' ? 's:' + i.slideId : 'q:' + i.id);
+    const notes = {};
+    await attempt('Save the order and teacher notes', async () => { // the same save every time: safe to repeat
+      sess = await getSession(sid);
+      const byKey = new Map(sess.items.map(x => [key(x), x]));
+      const ordered = want.map(k => byKey.get(k)).filter(Boolean); const rest = sess.items.filter(x => !want.includes(key(x)));
+      const recapIdx = ordered.findIndex(x => x.inRecapZone); // keep recap items after class items
+      sess.items = recapIdx >= 0 ? [...ordered.filter(x => !x.inRecapZone), ...rest, ...ordered.filter(x => x.inRecapZone)] : [...ordered, ...rest];
+      for (const it of pl.items) if (it.notes && !it.blocked) {
+        if (it.kind === 's' && sess.slideRefs[it.slideId]) { sess.slideRefs[it.slideId].teacherNote = it.notes; notes[it.slideId] = it.notes; }
+        if (it.kind === 'q') { const ref = Object.values(sess.slideRefs || {}).find(r => r.questionId === it.id || String(r.questionId || '').startsWith(it.id)); if (ref) ref.teacherNote = it.notes; notes[it.id] = it.notes; }
+      }
+      await api('/new-session/save', { sessionId: sid, session: sess });
+    });
+    sess = await getSession(sid);
+    const got = sess.items.map(key).filter(k => want.includes(k));
+    const okOrder = got.join() === want.filter(k => got.includes(k)).join() && got.length === want.length;
+    log(okOrder ? `Order matches the deck (${got.length} items). Teacher notes saved: ${Object.keys(notes).length}.` : `Order check failed: ${got.length}/${want.length} items in place. Check the session in the tool before exporting.`, okOrder ? 'ok' : 'err');
+
+    // Graphic
+    if (placeholders) {
+      log(`${placeholders} Image Placeholder(s) were made from image links.`, 'h');
+      if (!await checkpoint('the session is built: order and teacher notes saved.',
+        `send the session to Graphic for the ${placeholders} image placeholder(s).`,
+        'send to Graphic', 'The session is built but was not sent to Graphic. Use “Graphic” in the tool when you are ready.')) return;
+      const g = await sendToGraphic(sid);
+      log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
+    }
+    const later = pl.items.filter(i => i.later).length;
+    if (placeholders || pendingGraphics.size) {
+      log('Stopped before Export because some images are waiting for Graphic.', 'h');
+      log(`When Graphic is done: ${pendingGraphics.size ? `publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', ' : ''}${placeholders ? 'press “Graphic → Fetch images” in the Session tool, ' : ''}then Export from the tool.`);
+      window.__d2m = { pl, meta, idMap }; return;
+    }
+
+    return exportAndValidate(notes, idMap);
+
+    /* ----- session details (title, term, grade, type) in the tool's draft ----- */
+    // The tool's key names are discovered from the draft itself: any title/term/grade/type field that is empty gets the session's value.
+    function detailHomes(s) { return [s, s.metadata, s.sessionMetadata, s.meta, s.details, s.info, s.settings].filter(o => o && typeof o === 'object' && !Array.isArray(o)); }
+    function findDetail(s, which) {
+      const re = { title: /^(session_?title|title|metasession_?title|session_?name)$/i, term: /^(term|term_?id|term_?code|session_?term)$/i,
+        grade: /^(grade|grade_?id|session_?grade)$/i, type: /^(course_?type|metasession_?type|session_?type)$/i }[which];
+      for (const o of detailHomes(s)) for (const k of Object.keys(o)) if (re.test(k) && (o[k] === null || o[k] === undefined || typeof o[k] !== 'object')) return { o, k };
+      return null;
+    }
+    async function fillDraftDetails(when) {
+      // Only the title (when empty) and the term (when it reads 0 but the session isn't Term 0). Grade/type are left alone:
+      // the tool may store them as IDs or codes, and a wrong value could break the build in a new way.
+      const want = { title: T, term: termS };
+      const s = await getSession(sid); const changed = [];
+      for (const which of ['title', 'term']) {
+        if (!want[which]) continue;
+        const f = findDetail(s, which); if (!f) continue;
+        const cur = str(f.o[f.k]);
+        if (which === 'title' && cur) continue;
+        if (which === 'term' && !(cur === '0' && want.term !== '0')) continue;
+        f.o[f.k] = typeof f.o[f.k] === 'number' && /^\d+$/.test(want[which]) ? +want[which] : want[which];
+        changed.push(`${which} “${want[which]}”`);
+      }
+      if (!changed.length) return 0;
+      try { await api('/new-session/save', { sessionId: sid, session: s }); log(`Session details filled in ${when}: ${esc(changed.join(', '))}.`, 'ok'); }
+      catch (e) { log(`Could not fill the session details ${when} (${esc(e.message)}); continuing.`, 'warn'); return 0; }
+      return changed.length;
+    }
+    // export-readiness; a refusal (HTTP error) is returned as a problem instead of stopping the run
+    async function readiness() {
+      try { const rd = await api(`/new-session/export-readiness?session_id=${sid}`); return { rd, problem: (rd.blockers || []).map(b => b.message || JSON.stringify(b)).join(' ') }; }
+      catch (e) { return { rd: null, problem: e.message, payload: e.payload }; }
+    }
+    // The tool says the title is missing: fill it, trying the ways the tool may store it, and check after each.
+    async function ensureTitle(r) {
+      if (!/title/i.test(r.problem || '')) return r;
+      if (!T) { log('The session has no title in its details and the deck\'s first slide has no slide_title, so there is nothing to fill it with. Add “slide_title: …” on the title slide.', 'err'); return r; }
+      if (!await checkpoint('the session is built.', `the Session tool says the session has no title. Set it to “${esc(T)}” (the session's title), then check again.`,
+        'set the title', 'The session is built but has no title, so it can\'t be exported yet.')) return null;
+      const attempts = [
+        ['filling the draft\'s empty title field', () => fillDraftDetails('before Export')],
+        ['re-opening the draft with the session\'s details', () => api('/new-session/open', { sessionId: sid, metadata: draftMeta })],
+      ];
+      // last resort: add the title under each likely key (top level and under metadata), one at a time, undoing it if it doesn't help
+      for (const key of ['title', 'sessionTitle', 'session_title', 'metasession_title', 'name'])
+        for (const where of ['metadata', 'top'])
+          attempts.push([`saving the title as ${where === 'top' ? '' : 'metadata.'}${key}`, async () => {
+            const s = await getSession(sid);
+            const o = where === 'top' ? s : (s.metadata && typeof s.metadata === 'object' ? s.metadata : null);
+            if (!o || str(o[key])) return 'skip';
+            o[key] = T; await api('/new-session/save', { sessionId: sid, session: s });
+            return async () => { const s2 = await getSession(sid); const o2 = where === 'top' ? s2 : s2.metadata; if (o2 && o2[key] === T) { delete o2[key]; await api('/new-session/save', { sessionId: sid, session: s2 }).catch(() => {}); } };
+          }]);
+      for (const [label, fn] of attempts) {
+        let undo = null;
+        try { const res = await fn(); if (res === 'skip') continue; if (typeof res === 'function') undo = res; }
+        catch (e) { log(`Title: ${esc(label)} failed (${esc(e.message)}).`, 'warn'); continue; }
+        const again = await readiness();
+        if (!/title/i.test(again.problem || '')) { log(`Session title set to “${esc(T)}” (${esc(label)}).`, 'ok'); return again; }
+        if (undo) await undo();
+      }
+      const s = await getSession(sid).catch(() => ({}));
+      log(`The Session tool still says the title is missing after every way the script knows. Copy this for the Session tool's maintainers:<textarea readonly style="width:100%;box-sizing:border-box;height:120px;font:11px monospace;margin-top:4px">${esc(`export-readiness for ${sid}: ${r.problem}\nPayload: ${JSON.stringify(r.payload || null)}\nDraft settings: ${JSON.stringify(draftSettings(s))}`)}</textarea>`, 'err');
+      return r;
+    }
+
+    /* ----- preview: the whole session as a PDF-style document ----- */
+    // One page per slide, in session order, from the title slide to the Thank You slide.
+    // Explanation slides: their compiled image. Questions: the rendered question from its QMS package when the
+    // Questions update tool gives it, otherwise the question's text from the deck. Title / contents / thank-you:
+    // drawn in the same page style (the tool makes the real ones at Export).
+    const qPdfCache = new Map();
+    async function questionPdfUrl(base) {
+      if (qPdfCache.has(base)) return qPdfCache.get(base);
+      const p = (async () => {
+        const blobOf = u8 => URL.createObjectURL(new Blob([u8], { type: 'application/pdf' }));
+        const fromB64 = s => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+        const fromZip = async u8 => {
+          if (!window.MTValidate) return null;
+          const z = window.MTValidate._.openZip(u8);
+          const pdfs = z.namelist().filter(n => /\.pdf$/i.test(n) && !/_fig\d*\.pdf$/i.test(n));
+          const pick = pdfs.find(n => n.split('/').pop() === `${base}.pdf`) || pdfs[0];
+          return pick ? blobOf(await z.read(pick)) : null;
+        };
+        const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 8000); // never hang the preview
+        const r = await fetch(`/questions-update-clone-convert-tool/api/questions/package/${base}`, { credentials: 'include', signal: ctl.signal }).finally(() => clearTimeout(timer));
+        if (!r.ok) return null;
+        const u8 = new Uint8Array(await r.arrayBuffer());
+        if (u8[0] === 0x25 && u8[1] === 0x50 && u8[2] === 0x44 && u8[3] === 0x46) return blobOf(u8);   // %PDF
+        if (u8[0] === 0x50 && u8[1] === 0x4b) return fromZip(u8);                                       // a zip package
+        let j; try { j = JSON.parse(new TextDecoder().decode(u8)); } catch (e) { return null; }
+        let found = null;                                                                                // a PDF or zip inside JSON
+        const walk = (v, depth) => {
+          if (found || depth > 7 || v === null || v === undefined) return;
+          if (typeof v === 'string') { if (v.startsWith('JVBER')) found = { pdf: v }; else if (v.startsWith('UEsDB') && v.length > 200) found = { zip: v }; return; }
+          if (typeof v === 'object') for (const k of Object.keys(v)) walk(v[k], depth + 1);
+        };
+        walk(j, 0);
+        if (found && found.pdf) return blobOf(fromB64(found.pdf));
+        if (found && found.zip) return fromZip(fromB64(found.zip));
+        return null;
+      })().catch(() => null);
+      qPdfCache.set(base, p);
+      return p;
+    }
+    // Deck question text → a readable question page: stem, lettered choices (correct one marked), answer, image notes.
+    function questionTextHtml(text) {
+      let out = '', tag = '', letter = 0;
+      for (const raw of String(text || '').split('\n')) {
+        const l = raw.trim(); if (!l) continue;
+        let m = l.match(/^type\s*:\s*(.*)$/i);
+        if (m) { out += `<div class="qtype">${esc(m[1].toUpperCase())}</div>`; continue; }
+        if (/^(question_id|question_role|slide_id|slide_title|language)\s*:/i.test(l)) continue;
+        m = l.match(/^@([A-Z_]+)\s*:?\s*(.*)$/);
+        if (m) {
+          tag = m[1]; letter = 0;
+          if (tag === 'ALTTEXT') continue;
+          if (/GRAPHIC_NOTE/.test(tag)) { out += `<div class="qimg">Image: ${esc(m[2].replace(/\s*@ALTTEXT\b.*$/, ''))}</div>`; continue; }
+          if (tag !== 'STEM') out += `<div class="qtag">${esc(tag.replace(/_/g, ' ').toLowerCase())}</div>`;
+          if (m[2]) out += `<div class="qline">${esc(m[2])}</div>`;
+          continue;
+        }
+        if (tag === 'ALTTEXT') continue;
+        m = /CHOICE/.test(tag) && l.match(/^([*-])\s*(.*)$/);
+        if (m) {
+          const ok = m[1] === '*', L = String.fromCharCode(65 + letter++);
+          out += `<div class="qch${ok ? ' ok' : ''}"><b>${L}</b><span>${esc(m[2])}</span>${ok ? '<em>correct</em>' : ''}</div>`;
+          continue;
+        }
+        out += `<div class="qline${tag === 'ANSWER' ? ' ans' : ''}">${esc(l)}</div>`;
+      }
+      return out;
+    }
+    async function previewSession() {
+      const w = window.open('', '_blank');
+      if (!w) { log('The browser blocked the preview window. Allow pop-ups for this site, then press the button again.', 'warn'); return; }
+      const doc = w.document;
+      doc.open();
+      doc.write(`<!doctype html><meta charset="utf-8"><title>Preview · ${esc(T || sid)}</title><style>
+        *{box-sizing:border-box}
+        body{margin:0;background:#525659;font:14px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;color:#222}
+        .bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:52px;padding:0 18px;background:#323639;color:#f1f1f1;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+        .bar .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+        .bar .t span{font-weight:400;color:#b8bcc2;margin-left:8px}
+        .bar .pg{color:#e8e8e8;font-variant-numeric:tabular-nums}
+        .bar button{background:transparent;color:#f1f1f1;border:0;border-radius:50%;width:32px;height:32px;font-size:18px;cursor:pointer}
+        .bar button.txt{width:auto;border-radius:6px;font-size:13px;padding:0 10px}
+        .bar button:hover{background:#4a4e52}
+        .bar .zv{min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
+        .status{color:#d9dbde;text-align:center;font-size:12.5px;padding:8px 0 0}
+        main{--w:min(1100px,92vw);padding:18px 0 48px}
+        .page{width:var(--w);margin:0 auto 22px}
+        .sheet{position:relative;width:100%;aspect-ratio:16/9;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.45);overflow:hidden}
+        .sheet img{width:100%;height:100%;object-fit:contain;display:block}
+        .sheet iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+        .cap{color:#c9ccd0;font-size:12px;text-align:center;margin-top:6px}
+        .drawn{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:6%;text-align:center}
+        .drawn h1{font-size:calc(var(--w) * .045);margin:0;color:#1d3557}
+        .drawn h2{font-size:calc(var(--w) * .032);margin:0 0 3%;color:#1d3557}
+        .drawn ol{font-size:calc(var(--w) * .022);text-align:left;margin:0}
+        .qs{height:100%;display:flex;flex-direction:column}
+        .qs .head{background:#1d3557;color:#fff;padding:1.6% 3%;font-weight:600;font-size:calc(var(--w) * .02);display:flex;justify-content:space-between}
+        .qs .head span{font-weight:400;opacity:.8;font-family:ui-monospace,Consolas,monospace;font-size:.8em}
+        .qs .body{flex:1;overflow:hidden;padding:2.2% 3.5%;font-size:calc(var(--w) * .0165);line-height:1.45}
+        .qtag{font-size:.72em;text-transform:uppercase;letter-spacing:.06em;color:#7a8190;margin-top:.7em}
+        .qtype{display:inline-block;font-size:.72em;background:#eef2f7;color:#1d3557;border-radius:4px;padding:0 .5em;margin-bottom:.3em}
+        .qimg{margin:.4em 0;padding:.35em .6em;border:1px dashed #b9c2cf;border-radius:4px;color:#5a6474;font-size:.85em}
+        .qline{white-space:pre-wrap}
+        .qline.ans{color:#2f6b47}
+        .qch{display:flex;gap:.6em;align-items:baseline;margin:.25em 0;padding:.25em .6em;border:1px solid #e3e6eb;border-radius:6px}
+        .qch b{color:#1d3557;min-width:1.2em}
+        .qch.ok{border-color:#9ccbb0;background:#f1f8f3}
+        .qch em{margin-left:auto;font-style:normal;font-size:.7em;color:#2f6b47;text-transform:uppercase;letter-spacing:.05em}
+        .loading{display:flex;align-items:center;justify-content:center;height:100%;color:#8a909a}
+      </style>
+      <div class="bar"><div class="t">${esc(T || 'Session')}<span>${sid}</span></div>
+        <div class="pg">Page <span id="cur">1</span> / <span id="tot">…</span></div>
+        <button id="zo" title="Zoom out">−</button><span class="zv" id="zv">100%</span><button id="zi" title="Zoom in">+</button>
+        <button id="zf" class="txt" title="Fit to width">Fit</button></div>
+      <div class="status" id="status">Loading the session…</div><main id="pages"></main>`);
+      doc.close();
+      const W = id => doc.getElementById(id);
+      const s = await getSession(sid).catch(() => null);
+      if (!s) { W('status').textContent = 'Could not read the session.'; return; }
+      const bySlide = new Map(sl.filter(x => x.slideId).map(x => [x.slideId, x]));
+      const imgOf = id => { const x = bySlide.get(id); const p = (x && x.preview) || `data/new_sessions/${sid}/slides/${id}/${id}_preview.png`; return `${location.origin}${SAT}/asset?path=${encodeURIComponent(p)}`; };
+      const sectionTitles = (s.sections || []).filter(x => !/temp/i.test(String(x.sectionType || x.type || ''))).map(x => x.title).filter(Boolean);
+      const roleName = r => ({ example: 'Example', interactive_example: 'Interactive Example', practice: 'Practice' })[String(r || '').toLowerCase()] || 'Question';
+      const pages = [];
+      pages.push({ html: `<div class="drawn"><h1>${esc(T || 'Session title')}</h1></div>`, cap: 'Title slide (drawn by the tool at Export)' });
+      pages.push({ html: `<div class="drawn"><h2>Table of Contents</h2><ol>${(sectionTitles.length ? sectionTitles : pl.sections.map(x => x.title)).map(t => `<li>${esc(t)}</li>`).join('')}</ol></div>`, cap: 'Contents (drawn by the tool at Export)' });
+      const qPages = [];
+      // a question page shows the deck's question text straight away; a rendered version replaces it if QMS provides one
+      const qBody = (role, id, qi) => `<div class="qs"><div class="head">${esc(role)}<span>${esc(id)}</span></div><div class="body">${qi && qi.text ? questionTextHtml(qi.text) : '<div class="loading">The deck has no text for this question (it only gives its ID). Its rendered version is loaded from QMS if available; the exported PDF always shows it.</div>'}</div></div>`;
+      const addQ = (id, role0, qi) => {
+        const base = String(id).split('.')[0], role = roleName(role0 || (qi && qi.role));
+        const pg = { html: qBody(role, id, qi), cap: `${role} · ${id}${qi ? ` · deck slide ${qi.n}` : ''}`, q: { base, id, role, qi } };
+        pages.push(pg); qPages.push(pg);
+      };
+      // the session's own list, in session order (the question ID field name is not documented, so several are accepted)
+      const qidOf = it => it.questionId ?? it.question_id ?? it.questionID ?? it.qid ?? (it.question && (it.question.id ?? it.question.questionId)) ?? it.id;
+      const items = s.items || [];
+      const sessionQs = items.filter(it => it.kind !== 'slide' && /^\d{12}/.test(String(qidOf(it) || '')));
+      if (sessionQs.length) {
+        for (const it of items) {
+          if (it.kind === 'slide') {
+            const x = bySlide.get(it.slideId);
+            pages.push({ html: `<img loading="lazy" src="${imgOf(it.slideId)}" alt="">`, cap: `${it.inRecapZone ? 'Recap' : 'Explanation'}${x ? ` · deck slide ${x.n}` : ''}` });
+          } else {
+            const id = String(qidOf(it) || ''); if (!/^\d{12}/.test(id)) continue;
+            addQ(id, it.role, qs.find(z => z.id === id.split('.')[0]));
+          }
+        }
+      } else {
+        // the session's list gave no questions: show the deck's order instead (explanation slides + questions)
+        for (const it of pl.items) {
+          if (it.blocked) continue;
+          if (it.kind === 's') { if (it.slideId) pages.push({ html: `<img loading="lazy" src="${imgOf(it.slideId)}" alt="">`, cap: `${it.recap ? 'Recap' : 'Explanation'} · deck slide ${it.n}` }); }
+          else addQ(it.id || it.tmp || '?', it.role, it);
+        }
+      }
+      pages.push({ html: `<div class="drawn"><h1>Thank You!</h1></div>`, cap: 'Thank You slide (drawn by the tool at Export)' });
+      W('tot').textContent = pages.length;
+      W('pages').innerHTML = pages.map((p, i) => `<section class="page" data-n="${i + 1}"><div class="sheet" id="sheet-${i}">${p.html}</div><div class="cap">${i + 1} · ${esc(p.cap)}</div></section>`).join('');
+      pages.forEach((p, i) => { p.el = W(`sheet-${i}`); });
+      // page counter + zoom
+      const io = new w.IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) W('cur').textContent = e.target.dataset.n; }), { threshold: 0.55 });
+      doc.querySelectorAll('.page').forEach(el => io.observe(el));
+      let zoom = 1; const setZoom = z => { zoom = Math.min(2, Math.max(0.4, z)); W('pages').style.setProperty('--w', `min(${Math.round(1100 * zoom)}px, ${Math.round(92 * zoom)}vw)`); W('zv').textContent = Math.round(zoom * 100) + '%'; };
+      W('zi').onclick = () => setZoom(zoom + 0.15); W('zo').onclick = () => setZoom(zoom - 0.15);
+      W('zf').onclick = () => { W('pages').style.setProperty('--w', '96vw'); W('zv').textContent = 'Fit'; };
+      // upgrade question pages to the rendered question from QMS where available (each request gives up after 8 s)
+      const withText = qPages.filter(p => p.q.qi && p.q.qi.text).length;
+      let done = 0, rendered = 0;
+      const status = () => { W('status').textContent = `${pages.length} pages · ${qPages.length} question(s)${sessionQs.length ? '' : ' (in deck order: the session list gave none)'}: ${withText} shown from the deck's text` + (done < qPages.length ? ` · looking for rendered versions ${done} / ${qPages.length}…` : ` · ${rendered} replaced by the rendered question from QMS.`); };
+      status();
+      const queue = qPages.slice();
+      const worker = async () => {
+        for (let pg; (pg = queue.shift());) {
+          const urlPdf = /^\d{12}$/.test(pg.q.base) ? await questionPdfUrl(pg.q.base) : null;
+          if (urlPdf) { pg.el.innerHTML = `<iframe src="${urlPdf}#toolbar=0&navpanes=0&scrollbar=0&view=Fit" title="${esc(pg.q.id)}"></iframe>`; rendered++; }
+          done++; status();
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (!rendered && qPages.length) console.info('[Deck → MT] no rendered questions from the Questions update tool; first item of the session list:', items.find(it => it.kind !== 'slide'));
+    }
+    async function openSessionPdf() {
+      const w = window.open('', '_blank');
+      if (!w) { log('The browser blocked the preview window. Allow pop-ups for this site, then press the button again.', 'warn'); return; }
+      w.document.write('<p style="font:15px system-ui;padding:24px;color:#555">Loading the session PDF…</p>');
+      try {
+        const r = await fetch(`${SAT}/session/download-pdf?sessionId=${sid}&t=${Date.now()}`, { credentials: 'include' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        w.location.href = URL.createObjectURL(new Blob([await r.blob()], { type: 'application/pdf' }));
+      } catch (e) { w.close(); log(`Could not open the session PDF (${esc(e.message)}). Use “Download PDF” above.`, 'warn'); }
+    }
+
+    /* ----- new question IDs: remembered, and written back into the deck ----- */
+    function rememberIds(pairs, jobId) {
+      try {
+        const k = `d2m-ids:${sid}:${deckIdOf(url)}`, m = JSON.parse(localStorage.getItem(k) || '{}');
+        for (const [tmp, id] of pairs) m[tmp] = { id, jobId, at: new Date().toISOString() };
+        localStorage.setItem(k, JSON.stringify(m));
+      } catch (e) { /* storage blocked: the deck write-back and CSV still record them */ }
+    }
+    async function writeIdsToDeck(deckUrl, pairs) {
+      const writer = deckWriterUrl();
+      if (!writer) {
+        log('The real question IDs were <b>not</b> written into the deck: the “Deck writer” is not set up in this browser yet (one-time step, see the extension README). The IDs are kept, and the CSV below lists them.', 'warn');
+        const set = btn('Set up the Deck writer…', () => { const u = (prompt('Paste the Deck writer web app URL (…/exec):', '') || '').trim(); if (/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) { try { localStorage.setItem('d2m-writer-url', u); } catch (e) {} log('Deck writer saved. It will be used from the next questions on (or press Read deck again).', 'ok'); } else if (u) log('That is not an Apps Script web app URL (it must end with /exec).', 'err'); });
+        log('', ''); $('d2m-log').lastChild.appendChild(set);
+        return;
+      }
+      const deck = deckIdOf(deckUrl);
+      try {
+        const dry = await attempt('Check where the IDs go in the deck', () => callWriter(writer, { action: 'replace-question-ids', deck, pairs, dry: true }),
+          'If a Google sign-in tab opened, allow the Deck writer there (once), then press Retry. You need edit access to the deck.');
+        const found = pairs.map(([tmp, id]) => ({ tmp, id, slides: (dry.results[tmp] || {}).slides || [] }));
+        const missing = found.filter(f => !f.slides.length);
+        if (!await checkpoint(`checked the deck: ${found.filter(f => f.slides.length).map(f => `<span class="mono">${esc(f.tmp)}</span> on slide ${f.slides.join(', ')}`).join(' · ') || 'none found'}.${missing.length ? ` Not found: ${missing.map(f => esc(f.tmp)).join(', ')}.` : ''}`,
+          `write the ${found.length - missing.length} real question ID(s) into the deck, replacing the temporary IDs on those slides (nothing else in the deck changes).`,
+          'write IDs into the deck', 'The deck was not changed. The CSV lists the new IDs.')) return;
+        const done = await attempt('Write the IDs into the deck', () => callWriter(writer, { action: 'replace-question-ids', deck, pairs }), 'Check that you can edit the deck, then press Retry.');
+        // check it really happened: read the deck again
+        const slides = await readDeck(deckUrl);
+        const text = new Map(slides.map(s => [s.n, s.shapes.flat().map(p => p.text).join('\n')]));
+        const ok = [], bad = [];
+        for (const f of found) for (const n of ((done.results[f.tmp] || {}).slides || [])) (new RegExp(`question_id\\s*:\\s*${f.id}(\\.\\d+)?\\b`, 'i').test(text.get(n) || '') ? ok : bad).push(`slide ${n}`);
+        log(`Question IDs written into the deck: ${ok.length} slide(s) checked${bad.length ? `, but ${bad.join(', ')} still show(s) the old ID` : ''}.`, bad.length ? 'warn' : 'ok');
+      } catch (e) {
+        if (e instanceof Stopped) { log('The IDs were not written into the deck. The CSV lists them.', 'warn'); return; }
+        log(`The IDs could not be written into the deck (${esc(e.message)}). The CSV lists them.`, 'warn');
+      }
+    }
+
+    async function exportAndValidate(notes, idMap) {
+    // export readiness (title fixed automatically; any blocker can be fixed in the tool, then Retry)
+    const rd = await attempt('Check export readiness', async () => {
+      const r = await ensureTitle(await readiness());
+      if (!r) throw new Stopped('Stopped before Export. The session is built.');
+      if (!r.rd) throw new Error(`the Session tool refused: ${r.problem}${r.payload ? ` (details: ${JSON.stringify(r.payload).slice(0, 400)})` : ''}`);
+      const ux = r.rd.uxSummary || {};
+      log(`Ready to export: ${ux.compileSlides || 0} slide(s) to compile, ${ux.questionsReferenced || 0} question(s), ${(r.rd.blockers || []).length} blocker(s).`, 'h');
+      (r.rd.validationWarnings || []).forEach(w => log('Session tool (warning, Export still allowed): ' + esc(w.message || JSON.stringify(w)), 'warn'));
+      if ((r.rd.blockers || []).length) throw new Error('Session tool blocker(s): ' + r.rd.blockers.map(b => b.message || JSON.stringify(b)).join(' · '));
+      return r.rd;
+    }, 'Fix it in the Session tool (another tab), then press Retry.');
+    const pv = btn('Preview all slides', () => previewSession());
+    if (!await checkpoint('the session is built and ready to export (no blockers).',
+      'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.',
+      'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;
+    const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
+    const ex = await attempt('Start Export', () => api('/new-session/export', { sessionId: sid, idempotencyKey: exportKey, teacherNotes: notes }));
+    const line = log('Exporting…');
+    const st = await attempt('Follow the Export', async () => {
+      let st;
+      for (let i = 0; i < 360; i++) { await sleep(5000); st = await api(`/session/finalize-status?jobId=${ex.jobId}&operationId=${ex.operationId}`); line.textContent = `Exporting… ${st.phase || st.state} ${st.completed || 0}/${st.total || 0}`; if (st.done) break; }
+      return st;
+    });
+    if (!st || st.state !== 'completed') throw new Error(`Export ended as “${st && st.state}”${st && st.errorCode ? ' (' + st.errorCode + ')' : ''}. Open Export in the tool for details.`);
+    line.textContent = 'Export finished and published.';
+    log(`<a href="${SAT}/session/download-mt?sessionId=${sid}&t=${Date.now()}" download="${sid}_mt.zip">Download MT package</a> · <a href="${SAT}/session/download-pdf?sessionId=${sid}&t=${Date.now()}" download>Download PDF</a>`, 'ok');
+    log('The whole session, from the title slide to the Thank You slide, is in the exported PDF:', 'h');
+    $('d2m-actions').innerHTML = '';
+    $('d2m-actions').appendChild(btn('Preview the whole session (PDF)', () => openSessionPdf()));
+    window.__d2m = { pl, meta, idMap };
+
+    // validate the exported package
+    log('Checking the MT package with the quality team\'s rules…', 'h');
+    try {
+      const mr = await fetch(`${SAT}/session/download-mt?sessionId=${sid}&t=${Date.now()}`, { credentials: 'include' });
+      if (!mr.ok) throw new Error('HTTP ' + mr.status);
+      window.__d2m.validation = await validatePackage(new Uint8Array(await mr.arrayBuffer()), sid);
+    } catch (e) { log(`Could not download the MT package to validate it (${esc(e.message)}). Download it and use “Validate an MT zip…”.`, 'warn'); }
+    }
+  }
+})();
