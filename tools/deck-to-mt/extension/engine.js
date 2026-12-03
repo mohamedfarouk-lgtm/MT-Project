@@ -54,6 +54,8 @@
  *       new IDs), sent first as one update job (update tool, your email), published after asking (as moves), and checked in QMS
  *       before Export. The build runs meanwhile. Same fingerprint → not sent twice. In Full Curriculum the update also carries the
  *       move into the slide's section. MMT doesn't know the tag yet: its lines about it on update slides are not counted.
+ * v1.15.1: MMT deck check: lines about new questions' temporary IDs (new01…) are not counted (MMT reads only 12-digit IDs);
+ *       "Session duration is missing" is not counted (deck and package checks): not needed.
  * v1.13.4: sections: the signed-in Questions tool gives no question list, so questions are checked one by one against QMS (no false "NOT in section.question_ids").
  * v1.13.3: grade / subject IDs passed to MMT too (confirmed the same IDs as QMS), so sections are compared with the session.
  * v1.13.2: Questions tool answers (type per part in content.parts, language_code / country_code) translated for MMT's question checks.
@@ -137,7 +139,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.15 · beta';
+  const VERSION = 'v1.15.1 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1002,6 +1004,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   let deckMoveSections = null;
   // slides of questions marked question_status: update (MMT doesn't know that tag yet, commit 16e44a9 of 2026-12-03 neither)
   let deckUpdateSlides = null;
+  // slides of new questions (temporary IDs like new01, created in QMS by the run)
+  let deckNewSlides = null;
+  // MMT asks for a session duration the session details don't give; not needed for our packages (Merhan, 2026-12-03)
+  const NO_DURATION = e => /^Session duration is missing from the Metasession API response/.test(String(e));
   async function mmtSectionLists(errs, moveInto = null) {
     const out = [], moved = [];
     for (const e of errs) {
@@ -1075,6 +1081,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const n0 = r.csvErrors.length; r.csvErrors = r.csvErrors.filter(e => !tagLine(e));
       if (n0 !== r.csvErrors.length) log(`The MMT rules don't know the question_status tag yet: ${n0 - r.csvErrors.length} line(s) about it on update slide(s) ${[...deckUpdateSlides].join(', ')} are not counted.`, 'warn');
     }
+    if (deckNewSlides && deckNewSlides.size) {  // MMT reads only 12-digit question_ids, so a new question's temporary ID (new01…) looks missing
+      const tmpLine = e => { const m = /^(?:Slide (\d+): (?:question_role '[^']*' found but no question_id\.|No slide_id, question_id, video_id, or activity_id )|Invalid format for question_id '[^']*' on slide (\d+)\.)/.exec(String(e)); return !!m && deckNewSlides.has(+(m[1] || m[2])); };
+      const n0 = r.csvErrors.length; r.csvErrors = r.csvErrors.filter(e => !tmpLine(e));
+      if (n0 !== r.csvErrors.length) log(`The MMT rules only read 12-digit question IDs: ${n0 - r.csvErrors.length} line(s) about the temporary IDs of new questions (slides ${[...deckNewSlides].join(', ')}) are not counted. New questions are checked by the Questions tool's Preview instead.`, 'warn');
+    }
+    r.metasessionErrors = r.metasessionErrors.filter(e => !NO_DURATION(e));
     r.sectionErrors = await mmtSectionLists(r.sectionErrors, deckMoveSections); r.missingQuestionErrors = await mmtSectionLists(r.missingQuestionErrors, deckMoveSections);
     r.passed = ['pptxErrors', 'csvErrors', 'metasessionErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors'].every(k => !r[k].length);
     const groups = [['Deck / slides', r.pptxErrors], ['Slide rows', r.csvErrors], ['Session details', r.metasessionErrors],
@@ -1106,6 +1118,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const steps = [];
         for (const [name, errs] of (r.steps || [])) { const fixed = await mmtSectionLists(errs); if (fixed.length) steps.push([name, fixed]); }
         r.steps = steps; r.errors = await mmtSectionLists(r.errors || []);
+        if (!r.errors.length) r.status = 'valid';
+      }
+      if (r.errors && r.errors.some(NO_DURATION)) {
+        r.errors = r.errors.filter(e => !NO_DURATION(e)); r.steps = (r.steps || []).map(([n, errs]) => [n, errs.filter(e => !NO_DURATION(e))]).filter(([, errs]) => errs.length);
         if (!r.errors.length) r.status = 'valid';
       }
     }
@@ -1200,6 +1216,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     // the deck against the MMT tool's rules, before anything changes
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
+    deckNewSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.tmp).flatMap(i => i.slides));
     const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
     if (deckCheck && !deckCheck.passed && !dry &&
       !await checkpoint('Deck checked with the MMT rules: issues found (above).', 'build anyway, or stop and fix the deck first', 'build anyway', 'Nothing was changed. Fix the deck, then press Read deck again.')) return;

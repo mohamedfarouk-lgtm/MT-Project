@@ -36,6 +36,7 @@ node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Co
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension          # whole run on a simulated Session tool (needs: cd tools/deck-to-mt/mmt && npm ci)
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry
 DECK=deck-more.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # + picture by Pictogram ID, two-part question
+DECK=deck-new.pptx MMT_SHAPES=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # new question with a temporary ID: not counted by the MMT deck check
 node tools/deck-to-mt/extension-tests/test-background.js tools/deck-to-mt/extension   # deck download (Nagwa-only decks: each signed-in Google account)
 node tools/deck-to-mt/userscript/build.js                                                   # rebuild the team's script after any extension change
 node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/userscript/deck-to-mt.user.js

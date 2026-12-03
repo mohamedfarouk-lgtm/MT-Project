@@ -240,6 +240,9 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   if (stopped) console.log(`pressed Stop; calls after it: ${out.callsAfterStop.length ? out.callsAfterStop.join(' | ') : 'none'}; status pill: ${out.status}`);
   console.log(`${dry ? 'dry run' : 'live run'}: ${calls.length} calls, ${checkpoints.length} checkpoints, ${log.length} log lines${failed ? `, STOPPED AT "${failed}"` : ''}`);
   if (out.userscript) console.log('userscript: ' + JSON.stringify(out.userscript));
-  console.log('last log lines:\n  ' + log.slice(-4).join('\n  '));
-  process.exit(failed ? 1 : 0);
+  console.log('last log lines:\n  ' + log.slice(-(+process.env.LOGN || 4)).join('\n  '));
+  // deck-new.pptx (with MMT_SHAPES=1): the new question's temporary ID (new01) and the missing session duration must not be counted
+  const tmpIssue = process.env.DECK === 'deck-new.pptx' && log.find(l => /^• (Slide 9: (question_role .* found but no question_id|No slide_id)|Session duration is missing)/.test(l));
+  if (tmpIssue) console.log(`FAIL counted as an issue: ${tmpIssue}`);
+  process.exit(failed || tmpIssue ? 1 : 0);
 })();

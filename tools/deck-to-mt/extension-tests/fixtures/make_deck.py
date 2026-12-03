@@ -1,12 +1,14 @@
 """Makes deck.pptx, the small Google-Slides-style deck used by test-run.js (needs python-pptx; the .pptx files are committed).
    python3 make_deck.py           → deck.pptx
    python3 make_deck.py --more    → deck-more.pptx (adds a Pictogram-ID picture and an existing two-part question).
-   python3 make_deck.py --update  → deck-update.pptx (two existing questions marked question_status: update, with their new text)."""
+   python3 make_deck.py --update  → deck-update.pptx (two existing questions marked question_status: update, with their new text).
+   python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01)."""
 from pptx import Presentation
 from pptx.util import Inches
 import sys, io, base64
 MORE = "--more" in sys.argv
 UPD = "--update" in sys.argv
+NEW = "--new" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -41,7 +43,9 @@ if MORE:  # deck-more.pptx: a picture placed from a Pictogram ID, and an existin
     pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
     slide(["question_id: 888899990000.1", "question_role: practice"])
     slide(["question_id: 888899990000.2", "question_role: practice"])
+if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-digit IDs)
+    slide(["question_id: new01", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Which shape is round?", "@CHOICES", "*A circle", "-A cube", "-A square"])
 slide(["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck.pptx"))
