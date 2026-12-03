@@ -54,6 +54,12 @@
  *       new IDs), sent first as one update job (update tool, your email), published after asking (as moves), and checked in QMS
  *       before Export. The build runs meanwhile. Same fingerprint → not sent twice. In Full Curriculum the update also carries the
  *       move into the slide's section. MMT doesn't know the tag yet: its lines about it on update slides are not counted.
+ * v1.16: pictures for the graphics team: an ID or link followed by `graphics_team: <edits>` (alt text or @GRAPHIC_NOTE) goes to
+ *       Graphic with the edits as its note; the panel says before building that the session needs Graphic (which slides); questions
+ *       with such a picture keep "Existing assets" unticked; the session tag the Questions tool asks for is the deck's name. Teacher notes: the "Blanks:" line goes second.
+ * v1.15.3: a 12-digit ID in a picture's alt text is used even when the library lookup doesn't find it (no longer stops the run):
+ *       placed directly, or if the Session tool refuses, an Image Placeholder linked to images.nagwa.com goes to Graphic. The lookup's
+ *       reason is shown.
  * v1.15.2: picture IDs are read from each picture's alt text (through the comments API: the export drops alt text); comments
  *       only when the alt text has no ID or link. Before, the alt text was never read, so comments (sometimes outdated) were used.
  * v1.15.1: MMT deck check: lines about new questions' temporary IDs (new01…) are not counted (MMT reads only 12-digit IDs);
@@ -141,7 +147,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.15.2 · beta';
+  const VERSION = 'v1.16 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -439,6 +445,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       ? `Could not download the deck with your Google sign-in (${bridgeErr.message}). Check that you can open it in Google Slides with your Nagwa account, and that this account is signed in to Chrome.`
       : `Could not download the deck (HTTP ${r ? r.status : 'network error'}). Reload the Session tool tab and ${HOW} again; if it still fails, check that the deck is shared inside Nagwa or with you.`);
   }
+  // Teacher notes: without the "Engagement:" tag; the "Blanks: <answers>" line (answers to the blanks the tutor elicits on the
+  // slide) keeps its tag and goes on the second line, right after the engagement text (v1.16).
+  function teacherNotes(text) {
+    const ls = String(text || '').split('\n').map(l => l.replace(/^\s*engagement\s*:\s*/i, '').trim()).filter(Boolean);
+    const isBlank = l => /^blanks?\s*:/i.test(l), blanks = ls.filter(isBlank), rest = ls.filter(l => !isBlank(l));
+    return (rest.length ? [rest[0], ...blanks, ...rest.slice(1)] : blanks).join('\n');
+  }
   async function readDeck(url) {
     const deckId = deckIdOf(url);
     const pptx = await fetchDeckExport(deckId);
@@ -481,8 +494,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
             const t = [...sp.getElementsByTagNameNS(A, 'p')].map(p => paraOf(p).text).filter(Boolean).join('\n'); if (t) notes += (notes ? '\n' : '') + t; }
         } }
       }
-      // teacher notes go in without the "Engagement:" tag
-      notes = notes.split('\n').map(l => l.replace(/^\s*engagement\s*:\s*/i, '')).join('\n').trim();
+      notes = teacherNotes(notes);
       slides.push({ n: idx + 1, shapes, tables, images, pics, blocks, groups: images - pics.length, notes });
     }
     // kept for the MMT deck validation: the file itself and the deck's title (MMT checks the name, e.g. EG_G04_T1_English_S21_Regular)
@@ -528,8 +540,18 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   /* ---------- 2. understand the deck ---------- */
   const kv = (lines, key) => { const l = lines.find(x => x.toLowerCase().startsWith(key + ':')); return l ? l.slice(key.length + 1).trim() : null; };
   // Where an image comes from: a Nagwa ID (placed directly) or a link (sent to Graphic). Same rules as the Questions tool.
+  // `graphics_team: <edits>` after an ID or link = the writer wants the graphics team to change the picture (v1.16): it goes to
+  // Graphic as a placeholder linked to that picture, with the edits as its note (and a question's "Existing assets" stays unticked).
   function imgSource(text) {
     const s = String(text || '');
+    const gt = s.match(/graphics_team\s*:\s*([\s\S]*)$/i);
+    if (gt) {
+      const before = s.slice(0, gt.index), edits = gt[1].trim();
+      const link = (before.match(/https?:\/\/[^\s|"'<>]+/i) || [])[0], id = (before.match(/(?:^|\D)(\d{12})(?:\D|$)/) || [])[1];
+      const isImage = !link && /image(?:\s*id)?\s*[:=]|images\/info\//i.test(before) && !/pictogram/i.test(before), label = isImage ? 'Image ID' : /pictogram/i.test(before) ? 'Pictogram ID' : 'ID';
+      if (link) return { kind: 'link', link, note: edits, edit: true };
+      if (id) return { kind: 'link', link: isImage ? `https://content.nagwa.com/images/info/${id}` : `https://images.nagwa.com/pictogram/${id}.svg`, id, note: `${label}: ${id}. ${edits}`, edit: true };
+    }
     let m = s.match(/content\.nagwa\.com\/pictograms\/info\/(\d{12})/i) || s.match(/images\.nagwa\.com\/pictogram\/(\d{12})\.svg/i) || s.match(/pictogram(?:\s*id)?\s*[:=]\s*(\d{12})/i);
     if (m) return { kind: 'pictogram', id: m[1] };
     m = s.match(/content\.nagwa\.com\/images\/info\/(\d{12})/i) || s.match(/images\.nagwa\.com\/(\d{12})\.(?:jpg|jpeg|png)/i) || s.match(/(?:^|[^\w])image(?:\s*id)?\s*[:=]\s*(\d{12})/i);
@@ -685,14 +707,32 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 
   /* ---------- 3b. images ---------- */
   const placeholderId = () => { const u = (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : r & 3 | 8).toString(16); })); return 'imgq_' + u; };
-  // Look an ID up in Nagwa's library. 'auto' tries image first, then pictogram.
+  // Look an ID up in Nagwa's library. 'auto' tries image first, then pictogram. Not found → null, with the tool's reason in src.why.
   async function resolveAsset(src) {
-    const kinds = src.kind === 'auto' ? ['image', 'pictogram'] : [src.kind];
+    const kinds = src.kind === 'auto' ? ['image', 'pictogram'] : [src.kind], why = [];
     for (const k of kinds) {
-      const r = await api('/content-assets/resolve', { sourceType: k, sourceId: src.id }).catch(() => null);
+      const r = await api('/content-assets/resolve', { sourceType: k, sourceId: src.id }).catch(e => { why.push(`${k}: ${e.status === 200 ? 'not found' : e.message.replace(/^\/content-assets\/resolve: /, '')}`); return null; });
       if (r && r.ok && r.asset) return { kind: k, asset: r.asset };
+      if (r) why.push(`${k}: not found`);
     }
+    src.why = why.join('; ');
     return null;
+  }
+  // An ID the lookup doesn't know (v1.15.3: a 12-digit ID in the alt text is enough): place it directly without the lookup's hash;
+  // if the Session tool refuses that too, an Image Placeholder linked to the picture goes to Graphic, so the picture is never dropped.
+  async function addUnresolved(item, b, sid, slideId) {
+    const src = b.source, errs = [];
+    for (const k of src.kind === 'auto' ? ['pictogram', 'image'] : [src.kind]) {
+      try {
+        const add = await api('/new-session/slides/assets/add-from-content', { sessionId: sid, slideId, sourceType: k, sourceId: src.id, altText: '' });
+        if (add && add.src) { log(`Slide ${item.n}: ${k} ${src.id} placed directly (the library lookup didn't find it: ${esc(src.why || '?')}).`, 'warn'); return { kind: 'asset', src: add.src, filename: add.filename, metadata: add.metadata || {} }; }
+        errs.push(`${k}: no picture returned`);
+      } catch (e) { if (e instanceof Stopped) throw e; errs.push(`${k}: ${e.message.replace(/^\/new-session\/slides\/assets\/add-from-content: /, '')}`); }
+    }
+    const link = `https://images.nagwa.com/${src.kind === 'image' ? '' : 'pictogram/'}${src.id}${src.kind === 'image' ? '.png' : '.svg'}`;
+    log(`Slide ${item.n}: ${src.id} could not be placed (${esc(errs.join('; '))}), so it goes to Graphic as a placeholder linked to <span class="mono">${esc(link)}</span>.`, 'warn');
+    b.toGraphic = true;
+    return { kind: 'placeholder', id: placeholderId(), link, note: `${src.kind === 'image' ? 'Image' : 'Pictogram'} ID: ${src.id} (slide ${item.n} of the deck)`, alt: '' };
   }
   // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
   async function prepareImages(item, sid, slideId) {
@@ -701,7 +741,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const src = b.source;
       if (src && src.kind !== 'link') {
         const res = b.resolved || await resolveAsset(src);
-        if (!res) throw new Error(`Slide ${item.n}: ${src.kind === 'auto' ? 'ID' : src.kind + ' ID'} ${src.id} was not found in Nagwa's library.`);
+        if (!res) { const im = await addUnresolved(item, b, sid, slideId); imgs.set(b, im); if (im.kind === 'placeholder') placeholders++; continue; }
         const add = await api('/new-session/slides/assets/add-from-content', { sessionId: sid, slideId, sourceType: res.kind, sourceId: src.id, resolvedContentHash: res.asset.contentHash, altText: '' });
         imgs.set(b, { kind: 'asset', src: add.src, filename: add.filename, metadata: add.metadata || {} });
       } else if (src && src.kind === 'link') {
@@ -772,7 +812,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const d = fr.d(); const failed = [];
     const boxes = () => [...d.querySelectorAll('.resolve-assets-checkbox')];
     for (const [i, q] of list.entries()) {
-      if (!q.idImages) continue;
+      if (!q.idImages || q.toGraphic) continue;  // a picture for the graphics team: the whole question goes to Graphic, box left unticked
       const cb = boxes()[i]; if (!cb) { failed.push(q); continue; }
       if (!cb.checked) cb.click();
       let ok = false;
@@ -814,8 +854,31 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     await walk(new Uint8Array(await blob.arrayBuffer()), 0);
     return out;
   }
-  async function qatSend(fr) {
+  // The Questions tool asks for a session tag before sending questions whose pictures go to the graphics team (v1.16): after
+  // uploading them to Drive, before the QMS job, its "Add N question(s) to the Graphics sheet" form (promptForSessionTags, read
+  // 2026-12-03): one .session-tag-input per language, "Add to sheet" (.session-tag-confirm), "Skip"; the tag must be in the
+  // sessions sheet (its /session-tags list); a tag for another grade than the section turns the button into "Add anyway".
+  // We give the deck's name (e.g. EG_G02_T1_Connect Plus_S07_Final Revision), press Add (and Add anyway once: it is this
+  // session's own tag), and never press Skip (the pictures would then miss the Graphics sheet). st keeps the state across calls.
+  function qatSessionTag(d, tag, st) {
+    const m = d.querySelector('.session-tag-modal');
+    if (!m) return st;
+    const btn = m.querySelector('.session-tag-confirm'), err = (m.querySelector('.session-tag-error') || {}).textContent || '';
+    if (!st.filled) {
+      for (const i of m.querySelectorAll('.session-tag-input')) if (!i.value || i.dataset.lang === 'Original') {
+        i.value = tag; i.dispatchEvent(new (d.defaultView.Event)('input', { bubbles: true }));  // the frame's own Event
+      }
+      st.filled = true;
+      if (btn && !btn.disabled) { btn.click(); st.clicks = 1; } else { st.missing = err || 'the form could not load the sessions sheet'; m.remove(); }
+      return st;
+    }
+    if (/not in the sessions sheet|مش موجود/i.test(err) || (btn && btn.disabled)) { st.missing = err.trim() || 'the form could not load the sessions sheet'; m.remove(); return st; }  // removed, never skipped: Skip would send without the Graphics sheet
+    if (/different grade|لصف تاني/i.test(err) && st.clicks === 1 && btn) { btn.click(); st.clicks = 2; st.anyway = err.trim(); }
+    return st;
+  }
+  async function qatSend(fr, tag = '') {
     const w = fr.w, d = fr.d(); let jobId = null, posted = false, answered = false; const orig = w.fetch;
+    const st = {};
     // `posted` is set BEFORE the request goes out, so we always know whether a job may have been created.
     w.fetch = async function (u, o) {
       const isJob = String(u).endsWith('/qms-jobs') && o && o.method === 'POST';
@@ -824,10 +887,20 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       finally { if (isJob) answered = true; }
     };
     d.getElementById('sendToQmsBtn').click();
-    for (let i = 0; i < 60 && !posted; i++) await sleep(500);               // did the click send anything?
-    for (let i = 0; i < 360 && posted && !answered; i++) await sleep(500);  // wait for the tool's answer (up to 3 min)
-    w.fetch = orig;
-    if (!posted) throw Object.assign(new Error('Send to QMS did not start (the button sent nothing). Open the Questions tool to see why.'), { notPosted: true });
+    try {
+      // did the click send anything? With pictures for the graphics team the tool first uploads them to Drive and asks for the
+      // session tag, which can take minutes: wait long enough that a late send is never mistaken for "nothing sent".
+      for (let i = 0; i < (tag ? 1200 : 60) && !posted; i++) {
+        await sleep(500);
+        if (tag && !posted) qatSessionTag(fr.d(), tag, st);
+        if (st.missing) break;
+      }
+      for (let i = 0; i < 360 && posted && !answered; i++) await sleep(500);  // wait for the tool's answer (up to 3 min)
+    } finally { w.fetch = orig; }
+    if (st.missing && !posted) throw Object.assign(new Error(`The Questions tool asked for the session tag and did not accept “${tag}”: ${st.missing} Nothing was sent (its form was closed without sending). Check that the deck's name is the session's tag in the sessions sheet.`), { notPosted: true });
+    if (st.filled) log(`Session tag “${esc(tag)}” given to the Questions tool for the Graphics sheet.`);
+    if (st.anyway) log(`The Questions tool noted: “${esc(st.anyway)}”. “Add anyway” was pressed, since this is the session's own tag.`, 'warn');
+    if (!posted) throw Object.assign(new Error(`Send to QMS did not start (the button sent nothing)${st.filled ? ' after the session tag was given' : ''}. Open the Questions tool to see why.`), { notPosted: true });
     if (!jobId) throw new Error('the questions were sent, but no QMS job ID came back, so they may or may not be in QMS. Look at the QMS Jobs page before doing anything else.');
     let job;
     for (let i = 0; i < 120; i++) { await sleep(2500); const j = await api(`/qms-jobs/${jobId}`, undefined, QAT); job = j.job; if (!j.pending && job && /completed|failed/.test(job.job_status)) break; }
@@ -1354,10 +1427,21 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (slideImgs.length || qs.some(q => q.graphicNotes)) {
       log('Checking images…');
       const missing = [];
-      for (const { s, b } of slideImgs) if (b.source && b.source.kind !== 'link') { b.resolved = await resolveAsset(b.source); if (!b.resolved) missing.push(`slide ${s.n} (${b.source.id})`); }
+      for (const { s, b } of slideImgs) if (b.source && b.source.kind !== 'link') { b.resolved = await resolveAsset(b.source); if (!b.resolved) missing.push(`slide ${s.n} (${b.source.id}${b.source.why ? `: ${esc(b.source.why)}` : ''})`); }
       const byKind = k => slideImgs.filter(x => x.b.source && (k === 'link' ? x.b.source.kind === 'link' : x.b.source.kind !== 'link')).length;
-      log(`Slide images: ${byKind('id')} from Nagwa's library, ${byKind('link')} for Graphic (link), ${pl.noSource.length} with no source. New questions with images: ${newQs.filter(q => q.idImages).length} by ID, ${newQs.filter(q => q.toGraphic).length} for Graphic.`);
-      if (missing.length) { log(`These IDs were not found in Nagwa's library: ${missing.join(', ')}.`, 'err'); blocked.push('missing image IDs'); }
+      log(`Slide images: ${byKind('id')} by ID, ${byKind('link')} for Graphic (link or graphics_team note), ${pl.noSource.length} with no source. New questions with images: ${newQs.filter(q => q.idImages).length} by ID, ${newQs.filter(q => q.toGraphic).length} for Graphic.`);
+      const gSlides = [...new Set(slideImgs.filter(x => x.b.source && x.b.source.kind === 'link').map(x => x.s.n))];
+      if (gSlides.length) log(`This session must be sent to Graphic after building: ${gSlides.length} slide(s) have pictures that need the graphics team (slide${gSlides.length > 1 ? 's' : ''} ${gSlides.join(', ')}). The run sends it after building (it asks first) and stops before Export.`, 'warn');
+      const gQs = newQs.filter(q => q.toGraphic);
+      if (gQs.length) {
+        log(`${gQs.length} new question(s) have pictures that need the graphics team (link or graphics_team note): ${gQs.map(q => `${esc(q.tmp || q.id)} (slide ${q.n})`).join(', ')}. “Existing assets” is left unticked for them; they wait in QMS as Pending Graphics.`, 'warn');
+        // the Questions tool will ask for the session tag (the deck's name) and only accepts one from the sessions sheet
+        const tags = await api('/session-tags', undefined, QAT).then(j => j.tags || null).catch(() => null);
+        if (!tags) log(`Not checked: whether “${esc(slides.title || '')}” is in the sessions sheet (the Questions tool's tag list didn't load). Sending will ask for it.`, 'warn');
+        else if (tags.includes(slides.title)) log(`Session tag for the Graphics sheet: “${esc(slides.title)}” (in the sessions sheet).`, 'ok');
+        else { log(`The Questions tool will ask for this session's tag (the deck's name, “${esc(slides.title || '')}”), and it isn't in the sessions sheet (Sessions' Statuses). Rename the deck to the session's tag exactly, then read the deck again.`, 'err'); blocked.push('session tag not in the sessions sheet'); }
+      }
+      if (missing.length) log(`The library lookup didn't find these IDs: ${missing.join(', ')}. They are used anyway: each is placed directly while building, or, if the Session tool refuses it, sent to Graphic as a placeholder linked to that picture (the log says which).`, 'warn');
       if (pl.noSource.length) {
         log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: <ID or link>” in each picture's alt text, then read the deck again.`, 'err');
         blocked.push('images without a source');
@@ -1481,7 +1565,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           // Sending is never repeated automatically (a second send could duplicate questions in QMS).
           // Retry is offered only when the job was never created (no job ID came back).
           const { jobId, job } = await attempt(`Send ${list.length} question(s) to QMS`, async () => {
-            try { return await critical(() => qatSend(fr)); }
+            try { return await critical(() => qatSend(fr, list.some(q => q.toGraphic) ? slides.title || '' : '')); }
             catch (e) { if (e.notPosted) throw e; throw new Stopped(`Send to QMS stopped: ${e.message} The questions may already be in QMS, so Deck → MT will not send them again by itself. Reading the deck again is safe only after checking QMS.`); }
           }, 'The Send button did not send anything, so Retry cannot create duplicates.');
           const st = (job.job_status_payload || job.file_status_payload || {}).questions || [];
@@ -1637,7 +1721,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const slBefore = slidesOf(sess); let slBuilt = 0;
     for (const [i, s] of sl.entries()) {
       if (s.slideId) { // built by an earlier run that stopped part-way
-        placeholders += (s.blocks || []).filter(b => b.type === 'image' && b.source && b.source.kind === 'link').length;
+        placeholders += (s.blocks || []).filter(b => b.type === 'image' && b.source && (b.source.kind === 'link' || b.toGraphic)).length;
         log(`Slide ${s.n} (${i + 1}/${sl.length}): already built earlier as ${s.slideId}.`);
         continue;
       }

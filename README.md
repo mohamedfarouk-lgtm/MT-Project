@@ -32,12 +32,16 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the Session Autho
 ```
 node tools/deck-to-mt/extension-tests/test-preview.js tools/deck-to-mt/extension/engine.js
 node tools/deck-to-mt/extension-tests/test-question-text.js tools/deck-to-mt/extension/engine.js
-node tools/deck-to-mt/extension-tests/test-alt-text.js tools/deck-to-mt/extension/engine.js   # picture IDs: alt text wins over comments
+node tools/deck-to-mt/extension-tests/test-alt-text.js tools/deck-to-mt/extension/engine.js   # picture IDs: alt text wins over comments; graphics_team notes
+node tools/deck-to-mt/extension-tests/test-notes.js tools/deck-to-mt/extension/engine.js   # teacher notes: Engagement tag removed, Blanks line second
+node tools/deck-to-mt/extension-tests/test-session-tag.js tools/deck-to-mt/extension/engine.js   # session tag for questions that need the graphics team
 node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension          # whole run on a simulated Session tool (needs: cd tools/deck-to-mt/mmt && npm ci)
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry
 DECK=deck-more.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # + picture by Pictogram ID, two-part question
 DECK=deck-new.pptx MMT_SHAPES=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # new question with a temporary ID: not counted by the MMT deck check
+DECK=deck-unknown.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # alt-text ID the library lookup doesn't know: placed directly
+DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # … refused by the Session tool: sent to Graphic
 node tools/deck-to-mt/extension-tests/test-background.js tools/deck-to-mt/extension   # deck download (Nagwa-only decks: each signed-in Google account)
 node tools/deck-to-mt/userscript/build.js                                                   # rebuild the team's script after any extension change
 node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/userscript/deck-to-mt.user.js

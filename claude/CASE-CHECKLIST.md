@@ -18,7 +18,7 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 7 | Teaching slide: table | Handled + Tested | Not built | S7 | |
 | 8 | Subtitle line (bold, first line) | Handled + Tested | Not built | S7 | |
 | 9 | Recap slide | Handled + Tested | Not built | S7 | |
-| 10 | Teacher notes (without "Engagement:") | Handled + Tested | Not built | S7 | Drive: "Teacher notes" column |
+| 10 | Teacher notes (without "Engagement:"; v1.16: `Blanks:` line second) | Handled + Tested | Not built | S7 | Drive: "Teacher notes" column |
 | 11 | Exact item order (slides + questions) | Handled + Tested | Not built | S7 | |
 | 12 | Slide image by Pictogram / Image ID (alt text or comment on the picture) | Handled (v1.6 reads comments by itself); dry run OK: 29 resolve in the library; live placement not tested | Not built | S21 dry run (v1.7) | 3 IDs not found in the library on S21 (slides 5, 6, 28): the script stops and names them |
 | 13 | Slide image from a link (Shutterstock/Drive) → placeholder → Graphic | Handled, dry run OK (1 link on S21), not tested live | Not built | deck "1KOsSr…", S21 | Script stops before Export |
@@ -64,6 +64,8 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 48 | **Final Revision session, section slides without `section_type`** | **Handled (v1.9.3)**: added as `revision`; explicit non-revision types warned. Not tested | — | same Grade 9 Final Revision session | |
 | 55 | **Deck checked with the MMT tool's rules before building** (tags, rows, title/TOC, deck name, metasession, sections, missing QMS questions, XML) | **Built (v1.11)**: runs after Read deck; issues → checkpoint before building. Not run in Chrome; not tried on a real deck yet | — | — | New questions with temporary IDs may show as "missing in QMS". v1.15.1: MMT's lines about temporary IDs (`new01`…) are not counted (seen on S07 Connect Plus G2, 92 of 93 lines). MMT's "Session duration is missing" is not counted either (not needed, Merhan 2026-12-03) |
 | 56 | **MT package checked with MMT's validate_mt.py clone, API steps included** | **Built (v1.11)**: API through the signed-in tools (metasession, section, question mapped; metadata/translations not yet); our offline check added for what MMT misses (empty .mp4). Bundle tested in Node on 60 packages | same | 60 test packages | Supersedes the "API adapter" part of case 28 once the API shapes are confirmed |
+| 57 | **Picture or question image that needs edits by the graphics team**: an ID or link followed by `graphics_team: <edits>` (alt text or `@GRAPHIC_NOTE`) | **Built (v1.16)**: Graphic placeholder with the edits as its note; panel says the session needs Graphic (which slides); question keeps Existing assets unticked; session tag = deck name, filled in the Questions tool's real form (code read 2026-12-03) and checked against the sessions sheet before building. Not run in Chrome | — | asked by Merhan, 2026-12-03 (S07 G2 Connect Plus) | |
+| 58 | **Picture ID the Session tool's library lookup doesn't find** (exists on images.nagwa.com) | **Built (v1.15.3)**: doesn't stop; placed directly, or sent to Graphic linked to the picture. Not run in Chrome | — | S07: 564172629084, 917171484894, 865174687891 | Lookup's reason now shown |
 | 46 | **Question IDs not found in QMS / not in the same subject** | Handled (stops, names them) | — | S21 dry run: none | |
 
 ## How to update

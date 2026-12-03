@@ -55,6 +55,9 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
   if (P === 'SAT/new-session/sections/refresh-from-qms') return { ok: true };
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
+  if (P === 'SAT/new-session/images/send-to-graphic') return { ok: true, placeholders: 1 };
+  // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
+  if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
   if (P === 'SAT/new-session/slides/assets/add-from-content') return { src: 'assets/' + body.sourceId + '.svg', filename: body.sourceId + '.svg', metadata: {} };
   if (P === 'SAT/new-session/slide-widget/ensure-workspace') return { slideId: 'SLD' + String(++slideN).padStart(9, '0') };
   if (P === 'SAT/new-session/slide-widget/compile') return { previewPngPath: 'p/' + body.slideId + '.png' };
@@ -244,5 +247,10 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   // deck-new.pptx (with MMT_SHAPES=1): the new question's temporary ID (new01) and the missing session duration must not be counted
   const tmpIssue = process.env.DECK === 'deck-new.pptx' && log.find(l => /^• (Slide 9: (question_role .* found but no question_id|No slide_id)|Session duration is missing)/.test(l));
   if (tmpIssue) console.log(`FAIL counted as an issue: ${tmpIssue}`);
-  process.exit(failed || tmpIssue ? 1 : 0);
+  // deck-unknown.pptx: an alt-text ID the lookup doesn't know is still used (placed directly, or with ADD_NEEDS_HASH=1 sent to Graphic)
+  const unkIssue = process.env.DECK === 'deck-unknown.pptx' && !dry && (failed ? `stopped at ${failed}` : !/^done/i.test(out.status) ? `run did not finish (status: ${out.status})` :
+    !log.some(l => (process.env.ADD_NEEDS_HASH ? /865174687891 could not be placed .* goes to Graphic/ : /pictogram 865174687891 placed directly/).test(l)) ? 'picture not placed as expected' :
+    process.env.ADD_NEEDS_HASH && !calls.some(c => /send-to-graphic/.test(c)) ? 'not sent to Graphic' : '');
+  if (unkIssue) console.log(`FAIL unknown picture ID: ${unkIssue}`);
+  process.exit(failed || tmpIssue || unkIssue ? 1 : 0);
 })();

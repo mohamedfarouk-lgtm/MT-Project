@@ -21,4 +21,13 @@ ok('comment used when there is no alt text', got[1] === 'Graphics: 564172629084'
 ok('alt text ID wins over a link comment', got[2] === 'Image ID: 762192570730');
 ok("export's own alt text kept", got[3] === 'Pictogram ID: 111111111111');
 ok('counts: 2 from alt text, 1 from comments', rep.alt === 2 && rep.used === 1);
+// v1.16: an ID or link followed by `graphics_team: <edits>` goes to Graphic, with the edits as the note
+const g1 = imgSource('Graphics: 865174687891 graphics_team: make the ginger root brown');
+ok('ID + graphics_team → Graphic, linked to the pictogram, edits kept', g1.kind === 'link' && g1.edit && g1.link === 'https://images.nagwa.com/pictogram/865174687891.svg' && g1.note === 'ID: 865174687891. make the ginger root brown');
+const g2 = imgSource('Image ID: 762192570730\ngraphics_team: crop the left side');
+ok('Image ID + graphics_team → linked to the image page', g2.kind === 'link' && g2.link === 'https://content.nagwa.com/images/info/762192570730' && /^Image ID/.test(g2.note));
+const g3 = imgSource('https://www.shutterstock.com/image-vector/x-123 graphics_team: remove the text');
+ok('link + graphics_team → the link, edits as the note', g3.kind === 'link' && g3.link === 'https://www.shutterstock.com/image-vector/x-123' && g3.note === 'remove the text');
+ok('plain ID still placed by ID', imgSource('Graphics: 913175782063').kind === 'auto');
+ok('Pictogram ID still placed by ID', imgSource('Pictogram ID: 434194363657').kind === 'pictogram');
 process.exit(fail ? 1 : 0);

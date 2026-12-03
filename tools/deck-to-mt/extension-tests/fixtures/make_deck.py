@@ -2,13 +2,15 @@
    python3 make_deck.py           → deck.pptx
    python3 make_deck.py --more    → deck-more.pptx (adds a Pictogram-ID picture and an existing two-part question).
    python3 make_deck.py --update  → deck-update.pptx (two existing questions marked question_status: update, with their new text).
-   python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01)."""
+   python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01).
+   python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know)."""
 from pptx import Presentation
 from pptx.util import Inches
 import sys, io, base64
 MORE = "--more" in sys.argv
 UPD = "--update" in sys.argv
 NEW = "--new" in sys.argv
+UNK = "--unknown" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -45,7 +47,11 @@ if MORE:  # deck-more.pptx: a picture placed from a Pictogram ID, and an existin
     slide(["question_id: 888899990000.2", "question_role: practice"])
 if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-digit IDs)
     slide(["question_id: new01", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Which shape is round?", "@CHOICES", "*A circle", "-A cube", "-A square"])
+if UNK:  # deck-unknown.pptx: an ID in the alt text that the library lookup doesn't find (S07, 2026-12-03)
+    s = slide(["slide_id: new", "This is ginger."])
+    pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))
+    pic._element.nvPicPr.cNvPr.set("descr", "Graphics: 865174687891")
 slide(["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck.pptx"))
