@@ -151,7 +151,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.17 · beta';
+  const VERSION = 'v1.17.1 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -423,7 +423,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
   // "Deck writer": a small Apps Script web app that runs as the person using it (their own edit rights on the deck) and
   // only replaces question_id values (tools/deck-to-mt/deck-writer/). Set once per browser, or fill DECK_WRITER_URL.
-  const DECK_WRITER_URL = '';
+  const DECK_WRITER_URL = 'https://script.google.com/macros/s/AKfycbzNZeLhA9ZcidqqwP4C_H_qvaZ50rQs_5edPnYVMKx5ayfH94v9qMdAHaeyClhKLqAHCQ/exec';  // team deployment (runs as the person using it)
   const deckWriterUrl = () => { try { return localStorage.getItem('d2m-writer-url') || DECK_WRITER_URL; } catch (e) { return DECK_WRITER_URL; } };
   async function callWriter(writerUrl, payload) {
     if (!document.documentElement.dataset.d2mBridge) throw new Error(`${VIA_US ? 'Tampermonkey' : 'the extension'} is not connected to this page; reload the page and ${HOW}`);
@@ -526,9 +526,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     slides.forEach((s, i) => {
       const as = apiData.slides[i];
       for (const p of s.pics) {
+        if (imgSource(p.src)) { rep.alt++; continue; } // the export's alt text already says where the picture comes from
         const m = as.pictures.filter(q => near(q.x, p.x) && near(q.y, p.y) && near(q.w, p.w) && near(q.h, p.h));
         if (m.length !== 1) { rep.unpaired++; continue; }
-        if (imgSource(p.src)) continue; // the export's alt text already says where the picture comes from
         if (imgSource(m[0].alt)) { p.src = m[0].alt; rep.alt++; continue; }  // the picture's alt text (the export drops it)
         const good = m[0].comments.filter(c => imgSource(c));
         if (!good.length) continue;
@@ -1950,9 +1950,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       return changed.length;
     }
     // export-readiness; a refusal (HTTP error) is returned as a problem instead of stopping the run
+    function blockerText(b) { return b.message || (b.slideId ? `slide ${b.slideId}${b.title ? ` “${b.title}”` : ''}: ${(b.safeDiagnostics || []).join(' ') || b.readiness || ''}${b.recommendedAction ? ` (${b.recommendedAction})` : ''}` : JSON.stringify(b)); }
     async function readiness() {
-      try { const rd = await api(`/new-session/export-readiness?session_id=${sid}`); return { rd, problem: (rd.blockers || []).map(b => b.message || JSON.stringify(b)).join(' ') }; }
-      catch (e) { return { rd: null, problem: e.message, payload: e.payload }; }
+      try { const rd = await api(`/new-session/export-readiness?session_id=${sid}`); return { rd, problem: (rd.blockers || []).map(blockerText).join(' ') }; }
+      catch (e) {
+        // "not ready" comes back as ok:false WITH the blockers: that is an answer, not a refusal (v1.17.1)
+        if (e.payload && Array.isArray(e.payload.blockers) && e.payload.blockers.length) return { rd: e.payload, problem: e.payload.blockers.map(blockerText).join(' ') };
+        return { rd: null, problem: e.message, payload: e.payload };
+      }
     }
     // The tool says the title is missing: fill it, trying the ways the tool may store it, and check after each.
     async function ensureTitle(r) {
@@ -2332,7 +2337,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const ux = r.rd.uxSummary || {};
       log(`Ready to export: ${ux.compileSlides || 0} slide(s) to compile, ${ux.questionsReferenced || 0} question(s), ${(r.rd.blockers || []).length} blocker(s).`, 'h');
       (r.rd.validationWarnings || []).forEach(w => log('Session tool (warning, Export still allowed): ' + esc(w.message || JSON.stringify(w)), 'warn'));
-      if ((r.rd.blockers || []).length) throw new Error('Session tool blocker(s): ' + r.rd.blockers.map(b => b.message || JSON.stringify(b)).join(' · '));
+      if ((r.rd.blockers || []).length) throw new Error('Session tool blocker(s): ' + r.rd.blockers.map(blockerText).join(' · ') +
+        (r.rd.blockers.some(b => /asset is missing/i.test((b.safeDiagnostics || []).join(' '))) ? ' — usually a Graphic placeholder still waiting for the graphics team: put the picture in it (or replace it) in the Session tool.' : ''));
       return r.rd;
     }, 'Fix it in the Session tool (another tab), then press Retry.');
     const pv = btn('Preview all slides', () => previewSession());

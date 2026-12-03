@@ -20,7 +20,10 @@ ok('alt text wins over a different comment', got[0] === 'Graphics: 913175782063'
 ok('comment used when there is no alt text', got[1] === 'Graphics: 564172629084');
 ok('alt text ID wins over a link comment', got[2] === 'Image ID: 762192570730');
 ok("export's own alt text kept", got[3] === 'Pictogram ID: 111111111111');
-ok('counts: 2 from alt text, 1 from comments', rep.alt === 2 && rep.used === 1);
+ok('counts: 3 from alt text (one already in the export), 1 from comments', rep.alt === 3 && rep.used === 1);
+const s2 = [{ n: 6, pics: [at(5000000, { src: 'Graphics: 333333333333' })] }];
+const r2 = applyComments(s2, { slides: [{ pictures: [], slideComments: [], staleTargets: [] }] });
+ok('export alt text counted even when the picture is not matched to the comments service', r2.alt === 1 && r2.unpaired === 0);
 // v1.16: an ID or link followed by `graphics_team: <edits>` goes to Graphic, with the edits as the note
 const g1 = imgSource('Graphics: 865174687891 graphics_team: make the ginger root brown');
 ok('ID + graphics_team → Graphic, linked to the pictogram, edits kept', g1.kind === 'link' && g1.edit && g1.link === 'https://images.nagwa.com/pictogram/865174687891.svg' && g1.note === 'ID: 865174687891. make the ginger root brown');

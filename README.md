@@ -36,6 +36,7 @@ node tools/deck-to-mt/extension-tests/test-alt-text.js tools/deck-to-mt/extensio
 node tools/deck-to-mt/extension-tests/test-notes.js tools/deck-to-mt/extension/engine.js   # teacher notes: Engagement tag removed, Blanks line second
 node tools/deck-to-mt/extension-tests/test-session-tag.js tools/deck-to-mt/extension/engine.js   # session tag for questions that need the graphics team
 node tools/deck-to-mt/extension-tests/test-oq-direction.js tools/deck-to-mt/extension/engine.js  # ordering of letters/words horizontal, statements vertical
+node tools/deck-to-mt/extension-tests/test-readiness.js tools/deck-to-mt/extension/engine.js   # export-readiness: "not ready" shows the blockers, not "refused"
 node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension          # whole run on a simulated Session tool (needs: cd tools/deck-to-mt/mmt && npm ci)
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry
