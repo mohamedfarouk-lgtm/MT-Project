@@ -49,6 +49,11 @@
  *       Sent moves are remembered per session and never sent twice. Other session types keep Temp sections.
  *       Publishing: asked first (“publish it for me” / “I’ll publish it myself”); with the Tampermonkey script, “for me” publishes
  *       that job's questions in a background QMS tab. The extension leaves publishing to the person.
+ * v1.15: Update published questions: a question slide with `question_status: update` (existing question_id + role + the full
+ *       updated question, same format as a new one) is made into JSON by the Questions tool with its own ID (an `id:` line, so no
+ *       new IDs), sent first as one update job (update tool, your email), published after asking (as moves), and checked in QMS
+ *       before Export. The build runs meanwhile. Same fingerprint → not sent twice. In Full Curriculum the update also carries the
+ *       move into the slide's section. MMT doesn't know the tag yet: its lines about it on update slides are not counted.
  * v1.13.4: sections: the signed-in Questions tool gives no question list, so questions are checked one by one against QMS (no false "NOT in section.question_ids").
  * v1.13.3: grade / subject IDs passed to MMT too (confirmed the same IDs as QMS), so sections are compared with the session.
  * v1.13.2: Questions tool answers (type per part in content.parts, language_code / country_code) translated for MMT's question checks.
@@ -132,7 +137,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.14 · beta';
+  const VERSION = 'v1.15 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -547,6 +552,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         // multi-part question: one slide per part, ids BASE.1 … BASE.n (the base is one question)
         const mp = qid.match(/^(.+?)\.(\d{1,2})$/), base = mp ? mp[1] : qid, part = mp ? +mp[2] : null;
         const role = (kv(lines, 'question_role') || 'practice').toLowerCase();
+        const isUpdate = /^update$/i.test((kv(lines, 'question_status') || '').trim());
         const typeIdx = lines.findIndex(x => /^type\s*:/i.test(x));
         const firstTag = lines.findIndex(x => /^@(STATEMENT|STEM|PART)\b/i.test(x));
         const hasText = typeIdx >= 0 || (part !== null && firstTag >= 0);
@@ -563,6 +569,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           }
           continue;
         }
+        if (isUpdate && !/^\d{12}$/.test(base)) { out.warnings.push(`Slide ${s.n}: question_status: update needs the question's existing 12-digit question_id (found “${qid}”), skipped.`); continue; }
+        if (isUpdate && !hasText) { out.warnings.push(`Slide ${s.n}: question ${qid} is marked question_status: update but has no updated question text (“type:” line …), so it is used as it is in QMS.`); }
         if (!hasText && /^\d{12}$/.test(base)) {
           // existing question: the slide only has question_id and question_role (and maybe a picture); the question already lives in QMS
           out.items.push({ kind: 'q', n: s.n, base, slides: [s.n], id: base, tmp: null, role, text: '', notes: s.notes, sec, graphicNotes: 0, idImages: 0, toGraphic: 0, images: 0 });
@@ -574,9 +582,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
         const notes = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
         const withId = notes.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length;
-        const isId = part === null && /^\d{12}$/.test(qid);
-        const q = { kind: 'q', n: s.n, base, slides: [s.n], id: isId ? qid : null, tmp: isId ? null : base, role, text: body, notes: s.notes, sec,
-          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0 };
+        const isId = isUpdate || (part === null && /^\d{12}$/.test(qid));
+        const q = { kind: 'q', n: s.n, base, slides: [s.n], id: isId ? base : null, tmp: isId ? null : base, role, text: body, notes: s.notes, sec,
+          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0, update: isUpdate };
+        // an update keeps its picture only through its @GRAPHIC_NOTE (the update replaces the whole question)
+        if (isUpdate && s.images && !notes.length) { q.images = s.images; out.warnings.push(`Slide ${s.n}: question ${base} (update) shows a picture but has no @GRAPHIC_NOTE, so the updated question would lose its image.`); }
         // a picture on a question slide is only a preview; the question's image comes from its @GRAPHIC_NOTE
         if (s.images && !notes.length && !q.id) { q.images = s.images; out.warnings.push(`Slide ${s.n}: new question ${qid} shows a picture but has no @GRAPHIC_NOTE, so its image would be lost.`); }
         out.items.push(q);
@@ -710,6 +720,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
 
   /* ---------- 4. Questions Authoring Tool in a hidden frame ---------- */
+  const groupBy = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+  // an update's text for the Questions tool: the “id:” header line keeps the question's own ID (no new ID is reserved)
+  const updText = list => list.map(q => `id: ${q.id}\n${q.text}`).join('\n---\n');
+  // a sent update's fingerprint (its text and section: the same text is never sent twice) and its stems (to see it published in QMS)
+  const fingerprint = q => { let h = 5381; const t = q.updTo + '\n' + q.text; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+  const stemsOf = j => ((j && j.content && j.content.parts) || []).map(p => String(p.stem || '')).join('\n§\n');
   async function qatFrame() {
     const f = document.createElement('iframe'); f.src = '/questions-authoring-tool/'; f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1200px;height:900px;';
     document.body.appendChild(f); await new Promise(r => f.onload = r);
@@ -765,6 +781,32 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     for (let i = 0; i < 40; i++) { await sleep(400); if (await dismissRestore(d)) d.getElementById('convert-json-btn').click(); const m = d.getElementById('jsonOutputModal'); const t = m ? m.innerText : ''; ids = [...t.matchAll(/"question_id"\s*:\s*"(\d{12})"/g)].map(x => x[1]); if (ids.length) break; }
     const c = d.getElementById('json-modal-close-btn'); if (c) c.click();
     return [...new Set(ids)];
+  }
+  // The Questions tool's own "Download ZIP" (after Create JSON), caught in the page (nothing is saved or sent): its "Original"
+  // zips hold one folder per question, {id}/{id}.json + pictures (the layout the update tool sends; seen 2026-12-03).
+  // → { id: { fileName: bytes } }
+  async function qatOriginalFiles(fr) {
+    const w = fr.w, d = fr.d(); await dismissRestore(d);
+    const JSZip = window.JSZip; if (!JSZip) throw new Error('the zip library is not loaded (open Deck → MT again).');
+    let blob = null; const oc = w.URL.createObjectURL, ac = w.HTMLAnchorElement.prototype.click;
+    w.URL.createObjectURL = function (b) { if (!blob && b && typeof b.arrayBuffer === 'function') blob = b; return oc.apply(this, arguments); };
+    w.HTMLAnchorElement.prototype.click = function () { if (this.download) return; return ac.apply(this, arguments); };  // no file is saved
+    try { d.getElementById('downloadZipBtn').click(); for (let i = 0; i < 60 && !blob; i++) await sleep(500); }
+    finally { w.URL.createObjectURL = oc; w.HTMLAnchorElement.prototype.click = ac; }
+    if (!blob) throw new Error('the Questions tool did not make its ZIP (Download ZIP).');
+    const out = {};
+    const walk = async (bytes, depth) => {
+      const z = await JSZip.loadAsync(bytes);
+      for (const n of Object.keys(z.files)) {
+        if (z.files[n].dir || /_CSV_/i.test(n)) continue;
+        const b = await z.file(n).async('uint8array');
+        if (/\.zip$/i.test(n)) { if (depth < 4) await walk(b, depth + 1); continue; }
+        const m = n.match(/(?:^|\/)(\d{12})\/([^/]+)$/);
+        if (m) (out[m[1]] = out[m[1]] || {})[m[2]] = b;
+      }
+    };
+    await walk(new Uint8Array(await blob.arrayBuffer()), 0);
+    return out;
   }
   async function qatSend(fr) {
     const w = fr.w, d = fr.d(); let jobId = null, posted = false, answered = false; const orig = w.fetch;
@@ -842,10 +884,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return { blob: await out.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }), ids: moves.map(m => m.id) };
   }
   // Sends once. Throws { notPosted } only when the job was surely not created (the tool answered with an error).
-  async function qsaSend(blob, ids, email) {
+  // tool 'qsa' = a move (QSA Section Mover), 'update' = an updated question (Update Questions); both are QMS update jobs.
+  async function qsaSend(blob, ids, email, tool = 'qsa') {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const fd = new FormData();
-    fd.append('zipFile', blob, `qsa-${stamp}.zip`); fd.append('email', email); fd.append('jobType', 'update'); fd.append('tool', 'qsa'); fd.append('questionIds', ids.join(','));
+    fd.append('zipFile', blob, tool === 'qsa' ? `qsa-${stamp}.zip` : `json-export-${stamp}.zip`); fd.append('email', email); fd.append('jobType', 'update'); fd.append('tool', tool); fd.append('questionIds', ids.join(','));
     let r;
     try { r = await fetch(JET + '/qms/jobs/update', { method: 'POST', credentials: 'include', body: fd }); }
     catch (e) { throw new Error(`the move was sent but no answer came back (${e.message}), so the job may or may not be in QMS. Look at QMS → Update Published Questions before doing anything else.`); }
@@ -957,6 +1000,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // Full Curriculum deck check: the deck's sections (set by run before the check). A used question that QMS has in a section
   // outside them is moved into the deck's section before building (v1.14), so the deck check notes it instead of counting it.
   let deckMoveSections = null;
+  // slides of questions marked question_status: update (MMT doesn't know that tag yet, commit 16e44a9 of 2026-12-03 neither)
+  let deckUpdateSlides = null;
   async function mmtSectionLists(errs, moveInto = null) {
     const out = [], moved = [];
     for (const e of errs) {
@@ -1024,6 +1069,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const dep = e => /metasession (data|API)|from API/i.test(e);
       r.sectionErrors = r.sectionErrors.filter(e => !dep(e)); r.metasessionErrors = r.metasessionErrors.filter(e => !dep(e));
       log('Not checked: the deck rules need the session details from the signed-in tools, and they could not be used (see below).', 'warn');
+    }
+    if (deckUpdateSlides && deckUpdateSlides.size) {
+      const tagLine = e => { const m = /^Slide (\d+): (invalid question_role '[a-z_\s]+question_status:_?update'|question_id '\d{12}(?:\.\d+)?' exists but question_role is missing\.)/i.exec(String(e)); return !!m && deckUpdateSlides.has(+m[1]); };
+      const n0 = r.csvErrors.length; r.csvErrors = r.csvErrors.filter(e => !tagLine(e));
+      if (n0 !== r.csvErrors.length) log(`The MMT rules don't know the question_status tag yet: ${n0 - r.csvErrors.length} line(s) about it on update slide(s) ${[...deckUpdateSlides].join(', ')} are not counted.`, 'warn');
     }
     r.sectionErrors = await mmtSectionLists(r.sectionErrors, deckMoveSections); r.missingQuestionErrors = await mmtSectionLists(r.missingQuestionErrors, deckMoveSections);
     r.passed = ['pptxErrors', 'csvErrors', 'metasessionErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors'].every(k => !r[k].length);
@@ -1149,6 +1199,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
     // the deck against the MMT tool's rules, before anything changes
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
+    deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
     const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
     if (deckCheck && !deckCheck.passed && !dry &&
       !await checkpoint('Deck checked with the MMT rules: issues found (above).', 'build anyway, or stop and fix the deck first', 'build anyway', 'Nothing was changed. Fix the deck, then press Read deck again.')) return;
@@ -1214,12 +1265,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const secInfo = {};
     for (const s of pl.sections) { try { secInfo[s.sectionId] = (await api(`/fetch-section/${s.sectionId}`, undefined, QAT)).data; } catch (e) { throw new Error(`Section ${s.sectionId} could not be read from QMS (${e.message}).`); } }
     for (const q of oldQs) {
-      if ((secInfo[q.sec.sectionId].question_ids || []).includes(q.id)) { q.source = q.sec.sectionId; continue; }
+      if ((secInfo[q.sec.sectionId].question_ids || []).includes(q.id)) { q.source = q.sec.sectionId; if (q.update) q.updTo = q.updFrom = q.sec.sectionId; continue; }
       const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
       if ((!pq || !pq.section_id) && q.fromMemory) { q.source = q.sec.sectionId; log(`${q.id} (slide ${q.n}) was sent to QMS earlier (job ${esc(q.fromMemory.jobId || '?')}) but is not visible yet. If it isn't published, publish it in QMS; adding it to the session will wait for that (with Retry).`, 'warn'); continue; }
       if (!pq || !pq.section_id) { blocked.push(`${q.id} (slide ${q.n}): not found in QMS.`); q.blocked = true; continue; }
       if (pq.subject_id && secInfo[q.sec.sectionId].subject_id && pq.subject_id !== secInfo[q.sec.sectionId].subject_id) { blocked.push(`${q.id} (slide ${q.n}): it is a ${pq.subject} Grade ${pq.grade} question, so the session will refuse it.`); q.blocked = true; continue; }
       q.source = pq.section_id;
+      if (q.update) { q.updTo = String(pq.section_id); q.updFrom = String(pq.section_id); }  // an update keeps the question's section (unless it moves, below)
       const home = String(moving.get(q.id) || pq.section_id);  // where it is (or will be, after its move)
       if (fullCurr && home !== q.sec.sectionId && (classIds.has(pq.section_id) || moving.has(q.id))) crossUse.push(`${q.id} (slide ${q.n}, section ${q.sec.sectionId}) is in section ${home}`);
       if (classIds.has(pq.section_id)) { if (movesSent[q.id] && movesSent[q.id].to === pq.section_id) { delete movesSent[q.id]; movesDone = true; } continue; }
@@ -1228,6 +1280,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (fullCurr) {
         if (moving.has(q.id)) { q.source = moving.get(q.id); continue; }  // used again in another section: it is in this session after the move
         moving.set(q.id, q.sec.sectionId); q.source = q.sec.sectionId;
+        // updated AND moved: the update itself carries the new section (a separate move would bring back the old content)
+        if (q.update) { q.updTo = q.sec.sectionId; continue; }
         const was = movesSent[q.id];
         moves.push({ q, id: q.id, from: pq.section_id, to: q.sec.sectionId, jobId: was && was.to === q.sec.sectionId ? was.jobId : null });
       } else temp.set(pq.section_id, true);
@@ -1245,6 +1299,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
       const others = Object.entries(movesSent).filter(([id, v]) => !moves.some(m => m.id === id) && v && v.jobId);
       if (others.length) log(`An earlier run sent move(s) that this deck no longer needs: ${others.map(([id, v]) => `${id} → ${v.to} (job ${esc(v.jobId)})`).join(', ')}. If they are still unpublished in QMS, delete them there.`, 'warn');
+    }
+    const updQs = oldQs.filter(q => q.update && q.text && !q.blocked);
+    if (updQs.length) {
+      log(`${updQs.length} published question(s) will be <b>updated</b> (question_status: update; same IDs, the slide's text replaces the question in QMS once the update is published):<br>${updQs.map(q => `• <b class="mono">${q.id}</b> (slide ${q.n})${q.updTo !== q.updFrom ? `, also moved ${q.updFrom} → ${q.updTo} by the update` : ''}`).join('<br>')}`, 'warn');
+      const bad = updQs.filter(q => q.toGraphic || q.images);
+      if (bad.length) { log(`Updates can't send a picture to Graphic: ${bad.map(q => `${q.id} (slide ${q.n})`).join(', ')} need a Pictogram ID or Image ID in their @GRAPHIC_NOTE (or the picture's @GRAPHIC_NOTE is missing). Fix the slides, then read the deck again.`, 'err'); blocked.push('update pictures'); }
     }
     if (temp.size) log(`${temp.size} other section(s) will be added as Temp (question sources): ${[...temp.keys()].join(', ')}`);
 
@@ -1286,6 +1346,20 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (moves.length) {
         try { const em = await jetEmail(); log(`Dry run: the move tool is reachable; the move job would be sent with your email ${esc(em)}. Nothing was moved.`, 'ok'); }
         catch (e) { log(`Dry run: the moves above need the move tool, which says: ${esc(e.message)} Open <a target="_blank" href="${JET_PAGE}">the move tool</a> and sign in before the real run.`, 'warn'); }
+      }
+      if (updQs.length) {
+        log(`Dry run: checking the ${updQs.length} updated question(s) with the Questions tool's Preview (same IDs, no new IDs, nothing sent)…`, 'h');
+        const fr = await qatFrame();
+        try {
+          for (const [secId, list] of groupBy(updQs, q => q.updTo)) {
+            const pv = await qatPrepare(fr, secId, updText(list));
+            log(`Updates for section ${secId}: Preview found ${pv.cards} of ${list.length} question(s), ${pv.errors} with errors.`, pv.cards === list.length && !pv.errors ? 'ok' : 'err');
+            const bad = await qatResolveIds(fr, list);
+            if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.id).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} updated question(s).`, bad.length ? 'err' : 'ok');
+          }
+        } finally { fr.f.remove(); }
+        try { const em = await jetEmail(); log(`Dry run: the update tool is reachable; the update job would be sent with your email ${esc(em)}.`, 'ok'); }
+        catch (e) { log(`Dry run: the updates need the update tool, which says: ${esc(e.message)} Open <a target="_blank" href="${JET_PAGE}">the tool</a> and sign in before the real run.`, 'warn'); }
       }
       if (newQs.length) {
         log(`Dry run: checking the ${newQs.length} new question(s) with the Questions tool's Preview (no IDs reserved, nothing sent)…`, 'h');
@@ -1347,6 +1421,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         'continue this session', 'Nothing was changed.')) return;
       sl.slice(0, slidesIn).forEach((s, k) => { s.slideId = slideItems[k].slideId; });
     }
+
+    // updates of published questions (question_status: update) go first, so they can be published while the session is built
+    const updJobs = await sendUpdates(updQs);
+    if (updJobs === null) return;
 
     // new questions → QMS
     const idMap = [];
@@ -1647,6 +1725,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       window.__d2m = { pl, meta, idMap }; return;
     }
 
+    if (updQs.length && !await updatesPublished(updQs, updJobs)) return;
     return exportAndValidate(notes, idMap);
 
     /* ----- session details (title, term, grade, type) in the tool's draft ----- */
@@ -1943,6 +2022,111 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (e instanceof Stopped) { log('The IDs were not written into the deck. The CSV lists them.', 'warn'); return; }
         log(`The IDs could not be written into the deck (${esc(e.message)}). The CSV lists them.`, 'warn');
       }
+    }
+
+    // ---- updates of published questions (v1.15) ----
+    // Each update's text goes through the Questions tool with an “id:” line, so it keeps its ID (no new ID is reserved; checked
+    // 2026-12-03), and its section (the question's own, or the one it moves to in a Full Curriculum session). The tool's ZIP is
+    // caught in the page, the question folders are sent to the update tool as one QMS update job with the person's email.
+    // Sent updates are remembered per session with a fingerprint of their text: the same text is never sent twice.
+    function updMemo(save) {
+      const k = `d2m-updates:${sid}`;
+      if (save) { try { localStorage.setItem(k, JSON.stringify(save)); } catch (e) {} return save; }
+      try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; }
+    }
+    async function sendUpdates(list) {
+      if (!list.length) return [];
+      ui.stage('qms');
+      log(`Updating ${list.length} published question(s)…`, 'h');
+      const memo = updMemo();
+      list.forEach(q => { const m = memo[q.id]; if (m && m.fp === fingerprint(q)) { q.updJob = m.jobId; q.updStems = m.stems; q.updSent = m.to; } });
+      const earlier = list.filter(q => q.updJob);
+      if (earlier.length) log(`${earlier.length} update(s) were already sent by an earlier run with this same text, so they are not sent again: ${earlier.map(q => `${q.id} (job ${esc(q.updJob)})`).join(', ')}.`, 'ok');
+      const toSend = list.filter(q => !q.updJob);
+      if (toSend.length) {
+        const email = await attempt('Check your sign-in to the update tool', jetEmail, 'The update tool is the JSON Editor Tool on this site; sign in there with your Nagwa account, then Retry.');
+        const files = {};
+        const fr = await qatFrame();
+        try {
+          for (const [secId, part] of groupBy(toSend, q => q.updTo)) {
+            await attempt(`Prepare the updated questions of section ${secId}`, async () => {
+              const pv = await qatPrepare(fr, secId, updText(part));
+              if (pv.cards !== part.length || pv.errors) throw new Error(`The Questions tool previewed ${pv.cards} of ${part.length} updated question(s) with ${pv.errors} error(s). Paste them into the Questions tool to see the problem.`);
+              const badImg = await qatResolveIds(fr, part);
+              if (badImg.length) throw new Error(`The Questions tool could not fetch the image by ID for: ${badImg.map(q => q.id).join(', ')}.`);
+              const ids = await qatCreateJson(fr);
+              const want = part.map(q => q.id);
+              if (ids.length !== want.length || !want.every(id => ids.includes(id))) throw new Error(`Create JSON gave the ID(s) ${ids.join(', ') || 'none'} instead of ${want.join(', ')}. Nothing was sent.`);
+              const got = await qatOriginalFiles(fr);
+              for (const q of part) {
+                const f = got[q.id]; if (!f || !f[`${q.id}.json`]) throw new Error(`the Questions tool's ZIP has no ${q.id}/${q.id}.json.`);
+                const j = JSON.parse(new TextDecoder().decode(f[`${q.id}.json`]));
+                if (String(j.question_id) !== q.id || String(j.section_id) !== String(q.updTo)) throw new Error(`question ${q.id}: the JSON says question ${j.question_id}, section ${j.section_id}.`);
+                const refs = [...new Set((JSON.stringify(j).match(new RegExp(`${q.id}_\\d+\\.[a-z0-9]+`, 'gi')) || []))].filter(n => !f[n]);
+                if (refs.length) throw new Error(`question ${q.id}: picture file(s) ${refs.join(', ')} are not in the Questions tool's ZIP.`);
+                files[q.id] = f; q.updStems = stemsOf(j);
+              }
+            }, 'If it is a sign-in or loading problem, sign in to the Questions tool in another tab, then Retry. If the question text is wrong, fix the deck and read it again.');
+          }
+        } finally { fr.f.remove(); }
+        if (!await checkpoint(`the Questions tool made the ${toSend.length} updated question(s) with their own IDs (no new IDs).`,
+          `send ${toSend.length} update(s) to QMS with the update tool (one update job, your email ${esc(email)}). They replace the published questions once the job is published.`,
+          `send ${toSend.length} update(s)`, 'Nothing was sent; the published questions are unchanged.')) return null;
+        const zip = new window.JSZip();
+        for (const q of toSend) { zip.folder(q.id); for (const [n, b] of Object.entries(files[q.id])) zip.file(`${q.id}/${n}`, b); }
+        const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+        const jobId = await attempt('Send the updates to QMS', async () => {
+          try { return await critical(() => qsaSend(blob, toSend.map(q => q.id), email, 'update')); }
+          catch (e) { if (e.notPosted) throw e; throw new Stopped(`Update stopped: ${e.message.replace(/the move/g, 'the update')}`); }
+        }, 'The update tool refused it, so nothing was sent; Retry is safe.');
+        const m2 = updMemo();
+        toSend.forEach(q => { q.updJob = jobId; q.updSent = q.updTo; m2[q.id] = { jobId, fp: fingerprint(q), stems: q.updStems, to: q.updTo, at: new Date().toISOString() }; });
+        updMemo(m2);
+        log(`Update job ${esc(jobId)} sent to QMS (${toSend.length} question(s)).`, 'ok');
+      }
+      const jobs = [...new Set(list.map(q => q.updJob))];
+      list.autoPublished = false;
+      if (canPublish()) {
+        const opens = jobs.map((j, k) => btn(jobs.length > 1 ? `Open update job ${k + 1} in QMS` : 'Open the update job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
+        const how = await askPublish(`update job${jobs.length > 1 ? 's' : ''} ${jobs.map(esc).join(', ')} ${jobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the update${list.length > 1 ? 's' : ''} (${list.length} question(s))`, 'The update job is in QMS, unpublished.', opens);
+        if (!how) return null;
+        if (how === 'auto') {
+          list.autoPublished = true;
+          for (const j of jobs) {
+            const ids = list.filter(q => q.updJob === j).map(q => q.id);
+            log(`Publishing update job ${esc(j)} in QMS (${ids.length} question(s))…`);
+            const r = await critical(() => qmsPublish(j, ids));
+            if (r.ok) log(`Update job ${esc(j)} published in QMS.`, 'ok');
+            else { list.autoPublished = false; log(`Publishing update job ${esc(j)} did not work: ${esc(r.error)} Publish it yourself before Export.`, 'warn'); }
+          }
+        }
+      }
+      if (!list.autoPublished) log(`Publish the update job${jobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${jobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
+      return jobs;
+    }
+    // before Export: every update must be published (QMS shows the new text, and the new section when it moved)
+    async function updatesPublished(list, jobs) {
+      const opens = () => (jobs || []).map((j, k) => btn((jobs.length > 1 ? `Open update job ${k + 1}` : 'Open the update job') + ' in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
+      const late = async () => {
+        const out = [];
+        for (const q of list) {
+          const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
+          const j = pq && (isObj(pq.data) ? pq.data : pq);
+          if (!j || (q.updStems && stemsOf(j) !== q.updStems) || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
+        }
+        return out;
+      };
+      let left = await late();
+      for (let k = 0; k < 5 && left.length && list.autoPublished; k++) { await sleep(5000); left = await late(); }
+      if (!left.length) { log(`The ${list.length} update(s) are published in QMS.`, 'ok'); return true; }
+      log(`Before Export: QMS doesn't show these update(s) yet: ${left.join(', ')}. Publish the update job in QMS (Update Published Questions), then Continue.`, 'warn');
+      if (!await ask('I published the updates — Continue', opens())) { log('Stopped before Export. The session is built; the update job is in QMS, unpublished.', 'warn'); RUN.outcome = 'stopped'; return false; }
+      await attempt('Check the updated questions in QMS', async () => {
+        left = await late();
+        if (left.length) throw Object.assign(new Error(`QMS doesn't show the update yet for: ${left.join(', ')}.`), jobs && jobs[0] ? { openUrl: `https://qms.nagwa.com/questions/update/questions/${jobs[0]}`, openLabel: 'Open the update job in QMS' } : {});
+      }, 'Publish the update job in QMS (Update Published Questions), then Retry.');
+      log(`The ${list.length} update(s) are published in QMS.`, 'ok');
+      return true;
     }
 
     async function exportAndValidate(notes, idMap) {

@@ -26,7 +26,7 @@ If you used the Deck → MT Chrome extension before, remove it or leave it alone
 ## For Farouk: releasing a new version
 The script is built from the extension's files (one source for both):
 ```
-# 1. change the extension files, bump "version" in extension/manifest.json (e.g. 1.13 → 1.14)
+# 1. change the extension files, bump "version" in extension/manifest.json (e.g. 1.14 → 1.15)
 node tools/deck-to-mt/userscript/build.js           # writes deck-to-mt.user.js + deck-to-mt.meta.js
 node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/userscript/deck-to-mt.user.js
 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js

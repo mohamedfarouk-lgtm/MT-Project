@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip'));
-const moveJobs = [], pendingJobs = {}, qmsTabs = [];
+const moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [];
 
 const usIdx = process.argv.indexOf('--userscript'), userscript = usIdx > 0 ? path.resolve(process.argv[usIdx + 1]) : null;
 const extDir = path.resolve(userscript ? path.join(__dirname, '../extension') : (process.argv[2] || path.join(__dirname, '../extension')));
@@ -47,8 +47,8 @@ function route(method, p, body) {
   if ((m = P.match(/^QAT\/fetch-parent-question\/(\d{12})$/))) { if (!QS[m[1]]) return [404];
     const qtype = m[1] === '777788880000' ? 'frq' : 'mcq';
     // MMT_SHAPES=real: the Questions tool's real layout (sample from a Chrome run, 2026-12-03): type per part in content.parts
-    if (process.env.MMT_SHAPES === 'real') return { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: { parts: [{ n: 1, type: qtype, stem: '<p>…</p>' }] } };
-    return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
+    if (process.env.MMT_SHAPES === 'real') return { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: QCONTENT[m[1]] || { parts: [{ n: 1, type: qtype, stem: '<p>…</p>' }] } };
+    return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(QCONTENT[m[1]] ? { content: QCONTENT[m[1]] } : {}), ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
   if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
   if (P === 'SAT/new-session') return { session: JSON.parse(JSON.stringify(sess)) };
   if (P === 'SAT/new-session/open') return { ok: true };
@@ -99,7 +99,8 @@ w.fetch = async (input, init = {}) => {
       calls.push(`POST JET${J} ${JSON.stringify({ ...f, zipFile: files })}`);
       const jobId = `00000000-0000-4000-8000-${String(moveJobs.length).padStart(12, '0')}`;
       if (userscript) pendingJobs[jobId] = jsons;  // published later through the (simulated) QMS tab
-      else if (!process.env.MOVE_UNPUBLISHED) jsons.forEach(j => { QS[j.question_id] = j.section_id; });  // the person publishes the job in QMS
+      if (f.tool === 'update') jsons.forEach(j => { j.__update = true; });
+      if (userscript) {} else if (!process.env.MOVE_UNPUBLISHED) jsons.forEach(j => { QS[j.question_id] = j.section_id; if (j.__update) QCONTENT[j.question_id] = j.content; });  // the person publishes the job in QMS
       return Response.json({ user_id: '1', original_filename: f.zipFile, job_type: 'update', job_id: jobId });
     }
     calls.push(`${method} JET${J} (not simulated)`); return new Response('{}', { status: 404 });
@@ -140,7 +141,7 @@ if (userscript) {
     const req = store['d2m-publish'], job = (url.match(/questions\/update\/questions\/([0-9a-f-]{36})$/) || [])[1];
     if (!req || req.jobId !== job) return;
     if (process.env.PUBLISH_FAILS) return w.GM_setValue('d2m-publish-result', { nonce: req.nonce, ok: false, error: 'simulated: QMS shows 0 of 1 question(s) published.' });
-    (pendingJobs[job] || []).filter(j => req.ids.includes(j.question_id)).forEach(j => { QS[j.question_id] = j.section_id; });
+    (pendingJobs[job] || []).filter(j => req.ids.includes(j.question_id)).forEach(j => { QS[j.question_id] = j.section_id; if (j.__update) QCONTENT[j.question_id] = j.content; });
     w.GM_setValue('d2m-publish-result', { nonce: req.nonce, ok: true, published: req.ids.length });
   }, 50); return { close: () => qmsTabs.push('closed') }; };
   w.GM_xmlhttpRequest = o => realSetTimeout(() => {
@@ -158,6 +159,54 @@ if (userscript) {
   w.eval(fs.readFileSync(userscript, 'utf8'));
   w.document.querySelector('#d2m-launcher').shadowRoot.querySelector('#go').click();
 } else for (const f of ['mmt-validate.js', 'mtvalidate.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+
+/* ---------- a fake Questions Authoring Tool page (iframe): editor, section, Preview, Create JSON, Download ZIP ---------- */
+// Enough of the real page for the engine's steps (ids and behaviour seen in the real tool, 2026-12-03). Create JSON keeps an
+// “id:” header's ID, else gives a new one (that is what reserves IDs in the real tool: recorded as "GET QAT generate-ids").
+class FakeDataTransfer { constructor() { this.d = {}; } setData(k, v) { this.d[k] = v; } getData(k) { return this.d[k] || ''; } }
+w.DataTransfer = FakeDataTransfer;
+w.ClipboardEvent = class extends w.Event { constructor(t, o = {}) { super(t, o); this.clipboardData = o.clipboardData; } };
+function fakeQat(f) {
+  const fw = f.contentWindow, d = f.contentDocument;
+  if (!d.body) { if (!d.documentElement) d.appendChild(d.createElement('html')); d.documentElement.innerHTML = '<head></head><body></body>'; }
+  d.body.innerHTML = `<div id="questionInput-editor" contenteditable="true"></div><input id="mainSectionIdInput"><button id="fetchSectionBtn"></button>
+    <div id="sectionMetadataDisplay"></div><button data-action="ltr"></button><button id="smart-analyze-btn"></button><div id="chips"></div>
+    <button id="convert-json-btn"></button><button id="downloadZipBtn"></button><div id="cards"></div>`;
+  if (!('innerText' in fw.HTMLElement.prototype)) Object.defineProperty(fw.HTMLElement.prototype, 'innerText', { get() { return this.textContent; }, configurable: true });
+  d.execCommand = () => true;
+  const ed = d.getElementById('questionInput-editor');
+  ed.dispatchEvent = ev => { if (ev.type === 'paste') ed.textContent = ev.clipboardData.getData('text/plain'); return true; };
+  d.getElementById('fetchSectionBtn').onclick = () => { const v = d.getElementById('mainSectionIdInput').value; qatLog.push('section ' + v); d.getElementById('sectionMetadataDisplay').textContent = `Subject English Section ${v}`; };
+  const blocks = () => ed.textContent.split('\n---\n').filter(b => b.trim());
+  d.getElementById('smart-analyze-btn').onclick = () => { const n = blocks().length; d.getElementById('cards').innerHTML = '<div class="question-card-head"></div>'.repeat(n); d.getElementById('chips').innerHTML = `<span class="preview-summary-chip">${n} question</span><span class="preview-summary-chip">0 with errors</span>`; };
+  let made = [];
+  d.getElementById('convert-json-btn').onclick = () => {
+    const sec = d.getElementById('mainSectionIdInput').value;
+    made = blocks().map(b => { const id = (b.match(/^id:\s*(\d{12})/m) || [])[1]; if (!id) qatLog.push('generate-ids');
+      const qid = id || '5555' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0');
+      const type = (b.match(/^type:\s*(\w+)/m) || [])[1] || 'mcq', stem = (b.match(/@STEM\n([^\n]+)/) || [])[1] || '';
+      return { question_id: qid, parent_id: qid, language_code: 'en', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: sec, source: 'human', number_of_parts: 1, content: { parts: [{ n: 1, type, stem: `<p><span>${stem}</span></p>` }] } }; });
+    qatLog.push('create json ' + made.map(j => j.question_id).join(','));
+    let m = d.getElementById('jsonOutputModal'); if (!m) { m = d.createElement('div'); m.id = 'jsonOutputModal'; d.body.appendChild(m); }
+    m.textContent = JSON.stringify(made.length === 1 ? made[0] : made, null, 2) + ' Copy JSON';
+    const c = d.createElement('button'); c.id = 'json-modal-close-btn'; c.onclick = () => m.remove(); m.appendChild(c);
+  };
+  fw.URL.createObjectURL = () => 'blob:fake';
+  d.getElementById('downloadZipBtn').onclick = async () => {
+    qatLog.push('download zip');
+    const inner = new JSZip(); made.forEach(j => inner.file(`${j.question_id}/${j.question_id}.json`, JSON.stringify(j, null, 2)));
+    const orig = new JSZip(); orig.file('Original_WithoutImages.zip', await inner.generateAsync({ type: 'nodebuffer' }));
+    const outer = new JSZip(); outer.file('package/English_Grade_4_X_Original_20261203.zip', await orig.generateAsync({ type: 'nodebuffer' })); outer.file('package/English_Grade_4_X_CSV_20261203.zip', 'csv');
+    const blob = new Blob([await outer.generateAsync({ type: 'nodebuffer' })], { type: 'application/zip' });
+    fw.URL.createObjectURL(blob); const a = d.createElement('a'); a.download = 'x.zip'; a.click();
+  };
+}
+const realAppend = w.Node.prototype.appendChild;
+w.Node.prototype.appendChild = function (n) {
+  const r = realAppend.call(this, n);
+  if (n && n.tagName === 'IFRAME' && /questions-authoring-tool/.test(n.src || '')) { calls.push('OPEN Questions tool (iframe)'); fakeQat(n); realSetTimeout(() => n.onload && n.onload(), 10); }
+  return r;
+};
 
 /* ---------- drive the panel ---------- */
 const root = () => (w.document.querySelector('#d2m-host') || {}).shadowRoot || w.document;
@@ -185,7 +234,7 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   }
   const log = [...root().querySelectorAll('#d2m-log .d2m-line')].map(text).filter(Boolean);
   const upd = q('#d2m-upd'), launcher = w.document.querySelector('#d2m-launcher');
-  const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null,
+  const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, qatLog, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null,
     userscript: userscript ? { gmCalls, panelUpdate: upd && !upd.hidden ? text(upd) : null, launcherUpdate: launcher ? (b => b.hidden ? null : text(b))(launcher.shadowRoot.querySelector('#u')) : null } : undefined };
   if (outFile) fs.writeFileSync(outFile, JSON.stringify(out, null, 1));
   if (stopped) console.log(`pressed Stop; calls after it: ${out.callsAfterStop.length ? out.callsAfterStop.join(' | ') : 'none'}; status pill: ${out.status}`);
