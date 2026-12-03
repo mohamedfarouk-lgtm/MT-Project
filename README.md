@@ -40,5 +40,6 @@ node tools/deck-to-mt/extension-tests/test-background.js tools/deck-to-mt/extens
 node tools/deck-to-mt/userscript/build.js                                                   # rebuild the team's script after any extension change
 node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/userscript/deck-to-mt.user.js
 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js
+node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

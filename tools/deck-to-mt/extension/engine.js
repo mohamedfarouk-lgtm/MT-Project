@@ -43,6 +43,7 @@
  * v1.13: also runs as a Tampermonkey script (tools/deck-to-mt/userscript/): installed once from a link, an “Update” button in the
  *       panel when a newer version is on GitHub. Deck download and the Deck writer then go through Tampermonkey instead of the extension.
  *       Links like /presentation/u/1/d/… are accepted.
+ * v1.13.4: sections: the signed-in Questions tool gives no question list, so questions are checked one by one against QMS (no false "NOT in section.question_ids").
  * v1.13.3: grade / subject IDs passed to MMT too (confirmed the same IDs as QMS), so sections are compared with the session.
  * v1.13.2: Questions tool answers (type per part in content.parts, language_code / country_code) translated for MMT's question checks.
  * v1.13.1: the session details (flat in the Session tool) are translated into MMT's layout, so the MMT deck and package checks run.
@@ -125,7 +126,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.13.3 · beta';
+  const VERSION = 'v1.13.4 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -769,7 +770,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // The MMT tool (github.com/farouknagwa/mmt) holds the team's full validations: the deck before anything is built,
   // and the exported MT package. Its code calls Nagwa's APIs with keys; here every call it makes goes through mmtFetch,
   // which answers from the person's own signed-in tools. No keys. A call with no signed-in route is "not checked".
-  const mmtApi = { samples: {}, missing: {}, failed: {}, bad: {} };
+  const mmtApi = { samples: {}, missing: {}, failed: {}, bad: {}, emptyLists: new Set() };
   const mmtJson = (status, body) => new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
   // Each route checks that the answer has the shape MMT reads; if not, the check is "not checked" (never a false issue).
@@ -824,6 +825,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       get: async m => { const d = (await api(`/fetch-section/${m[1]}`, undefined, QAT)).data;
         if (!d) return { notFound: true };
         if (!Array.isArray(d.question_ids)) return { bad: true, sample: d };
+        if (!d.question_ids.length) mmtApi.emptyLists.add(m[1]);  // the Questions tool gives an empty list (see mmtSectionLists)
         return { body: d }; } },
     // QMS question (MMT: qms-api.nagwa.com/v1/questions/{id}) — the Questions tool's fetch-parent-question
     { kind: 'question', re: /^https:\/\/qms-api\.nagwa\.com\/v1\/questions\/(\d{12})$/,
@@ -855,8 +857,31 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       return mmtJson(e.status || 502, { error: e.message });
     }
   }
-  const mmtReset = () => { mmtApi.missing = {}; mmtApi.failed = {}; mmtApi.bad = {}; };
+  const mmtReset = () => { mmtApi.missing = {}; mmtApi.failed = {}; mmtApi.bad = {}; mmtApi.samples = {}; mmtApi.emptyLists = new Set(); };
   const mmtUnusable = kinds => kinds.filter(k => mmtApi.bad[k] || mmtApi.failed[k] || mmtApi.missing[k]);
+  // The Questions tool's section answer has an empty question_ids list even when the section has questions (seen 2026-12-03:
+  // a Full Curriculum package got "16 question_id(s) used in XML but NOT in section.question_ids" for every question).
+  // QMS's own answer has the full list. So for those sections each listed question is checked on its own: QMS says which
+  // section a question belongs to. Real problems stay (with the same wording); false ones are removed. The other direction
+  // (section questions the session doesn't use) can't be checked without the list: reported as not checked.
+  const SECTION_LIST_ERR = /^\[section_id=(\d{12})\] (\d+) question_id\(s\) used in (XML|processing) but NOT in section\.question_ids: (.*)$/;
+  async function mmtSectionLists(errs) {
+    const out = [];
+    for (const e of errs) {
+      const m = SECTION_LIST_ERR.exec(String(e));
+      if (!m || !mmtApi.emptyLists.has(m[1])) { out.push(e); continue; }
+      const ids = [...new Set((m[4].match(/\d{12}(?:\.\d+)?/g) || []))], wrong = [];
+      for (const id of ids) {
+        const r = await mmtQuestion(id.split('.')[0]).catch(() => ({}));
+        if (!r.q || String(r.q.section_id) !== m[1]) wrong.push(id);
+      }
+      if (wrong.length) out.push(`[section_id=${m[1]}] ${wrong.length} question_id(s) used in ${m[3]} but NOT in this section in QMS (checked question by question): ${JSON.stringify(wrong)}`);
+    }
+    return out;
+  }
+  function mmtSectionListNote() {
+    if (mmtApi.emptyLists.size) log(`Not checked: whether section(s) ${[...mmtApi.emptyLists].join(', ')} have questions in QMS that this session doesn't use (the signed-in tools don't give a section's question list). Questions the session uses were checked one by one.`, 'warn');
+  }
   function mmtApiReport() {
     const miss = Object.entries(mmtApi.missing), fail = Object.entries(mmtApi.failed), bad = Object.keys(mmtApi.bad);
     if (bad.length) log(`Not checked: the signed-in tools answered ${bad.map(esc).join(', ')} in a form the MMT checks don't read yet. Press “Copy API samples” and send them to Claude Code to connect them.`, 'warn');
@@ -904,6 +929,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       r.sectionErrors = r.sectionErrors.filter(e => !dep(e)); r.metasessionErrors = r.metasessionErrors.filter(e => !dep(e));
       log('Not checked: the deck rules need the session details from the signed-in tools, and they could not be used (see below).', 'warn');
     }
+    r.sectionErrors = await mmtSectionLists(r.sectionErrors); r.missingQuestionErrors = await mmtSectionLists(r.missingQuestionErrors);
     r.passed = ['pptxErrors', 'csvErrors', 'metasessionErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors'].every(k => !r[k].length);
     const groups = [['Deck / slides', r.pptxErrors], ['Slide rows', r.csvErrors], ['Session details', r.metasessionErrors],
       ['Sections', r.sectionErrors], ['Questions missing in QMS', r.missingQuestionErrors], ['Package XML (as it would be built)', r.xmlOutputErrors],
@@ -912,7 +938,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const verdict = !r.passed ? `${n} issue(s)` : r.notChecked ? 'NOT CHECKED' : 'PASSED';
     log(`Deck check (MMT rules, deck name “${esc(r.pptxName.replace(/\.pptx$/, ''))}”): ${verdict}`, !r.passed ? 'err' : r.notChecked ? 'warn' : 'ok');
     showIssues('deck', groups);
-    mmtApiReport();
+    mmtSectionListNote(); mmtApiReport();
     const rows = groups.flatMap(([stage, errs, kind]) => errs.map(m => ({ stage: stage + (kind ? ' (warning)' : ''), message: m })));
     if (rows.length) csvLink(`${r.metasessionId || 'deck'}_deck_check.csv`, rows);
     return r;
@@ -930,6 +956,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (unusable.length) {  // results built on unusable answers would show false issues: run the offline checks only
         r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: null });
         log(`API checks not run (${unusable.map(esc).join(', ')} not usable yet): season, section API, Rule 40/60 and question API checks are “not checked”.`, 'warn');
+      } else if (mmtApi.emptyLists.size) {
+        const steps = [];
+        for (const [name, errs] of (r.steps || [])) { const fixed = await mmtSectionLists(errs); if (fixed.length) steps.push([name, fixed]); }
+        r.steps = steps; r.errors = await mmtSectionLists(r.errors || []);
+        if (!r.errors.length) r.status = 'valid';
       }
     }
     // Deck → MT's own port of validate_mt.py (offline checks) is still run: it catches an empty .mp4, which MMT misses
@@ -945,7 +976,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const rows = window.MTValidate ? window.MTValidate.issueRows(r) : r.errors.map(m => ({ stage: '', message: m }));
     log(`Validation of ${esc(r.session_id || 'package')}: ${r.status === 'valid' ? 'VALID' : `INVALID, ${rows.length} issue(s)`} · PDF pages ${r.expected_pages ?? '?'} expected / ${r.actual_pages ?? '?'} found`, r.status === 'valid' ? 'ok' : 'err');
     showIssues('package', r.steps.map(([name, errs]) => [name, errs]));
-    if (window.MMTValidate) mmtApiReport();
+    if (window.MMTValidate) { mmtSectionListNote(); mmtApiReport(); }
     if (rows.length) csvLink(`${r.session_id || 'mt'}_validation.csv`, rows);
     return r;
   }
