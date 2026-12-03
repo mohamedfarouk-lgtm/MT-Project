@@ -21,6 +21,7 @@ const held = new Map();
 const CHUNK = 4 * 1024 * 1024;
 const DECK_EXPORT = /^https:\/\/docs\.google\.com\/presentation\/d\/[\w-]{20,}\/export\/pptx$/;
 const WRITER = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+const PICTOGRAM = /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/;
 
 function b64(u8) {
   let s = '';
@@ -70,6 +71,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (/text\/html/.test(ct)) return { ok: false, needsAuth: true, status: r.status };  // Google sign-in / "Allow" page
       if (!r.ok) return { ok: false, status: r.status };
       try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'the Deck writer did not answer with JSON' }; }
+    }
+    if (msg.type === 'picture-fetch') {
+      // a pictogram's SVG only (public, no sign-in sent), up to 5 MB
+      if (!PICTOGRAM.test(msg.url)) return { ok: false, error: 'URL not allowed' };
+      let r;
+      try { r = await fetch(msg.url, { credentials: 'omit' }); } catch (e) { return { ok: false, error: String(e.message || e) }; }
+      if (!r.ok) return { ok: false, status: r.status };
+      if (!/svg/.test(r.headers.get('content-type') || '')) return { ok: false, error: 'not an SVG' };
+      const text = await r.text();
+      return text.length > 5e6 ? { ok: false, error: 'the SVG is too big' } : { ok: true, text };
     }
     if (msg.type === 'deck-chunk') {
       const u8 = held.get(msg.token);

@@ -19,6 +19,7 @@
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @connect      raw.githubusercontent.com
+// @connect      images.nagwa.com
 // @updateURL    __META_URL__
 // @downloadURL  __USER_URL__
 // @run-at       document-idle
@@ -49,6 +50,16 @@
   const header = (r, name) => { const m = new RegExp('^' + name + ':\\s*(.*)$', 'im').exec(r.responseHeaders || ''); return m ? m[1].trim() : ''; };
   const DECK_EXPORT = /^https:\/\/docs\.google\.com\/presentation\/d\/[\w-]{20,}\/export\/pptx$/;
   const WRITER = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+  const PICTOGRAM = /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/;
+  // a pictogram's SVG only (public, no sign-in sent), up to 5 MB
+  async function pictureFetch(url) {
+    if (!PICTOGRAM.test(url)) return { ok: false, error: 'URL not allowed' };
+    const r = await gm({ method: 'GET', url, anonymous: true, timeout: 60000 });
+    if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status };
+    if (!/svg/.test(header(r, 'content-type'))) return { ok: false, error: 'not an SVG' };
+    const text = r.responseText || '';
+    return text.length > 5e6 ? { ok: false, error: 'the SVG is too big' } : { ok: true, text };
+  }
 
   async function deckFetch(url) {
     if (!DECK_EXPORT.test(url)) return { ok: false, error: 'URL not allowed' };
@@ -158,10 +169,10 @@
   page.addEventListener('message', async e => {
     if ((e.source !== page && e.source !== window) || e.origin !== location.origin || !e.data) return;
     const { __d2m: type, id } = e.data;
-    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish') return;
+    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish' && type !== 'picture-fetch') return;
     if (type === 'qms-publish' && !onSat()) return;
     let res;
-    try { res = type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
+    try { res = type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'picture-fetch' ? await pictureFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
     catch (err) { res = { ok: false, error: String((err && err.message) || err) }; }
     page.postMessage({ __d2m: type + '-result', id, ...res }, location.origin);
   });

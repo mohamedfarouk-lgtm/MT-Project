@@ -15,6 +15,14 @@
     try { res = await send({ type: 'writer-call', url, payload }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
     window.postMessage({ __d2m: 'writer-call-result', id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
   });
+  // A pictogram's SVG from images.nagwa.com (the page may not fetch it; the background checks the URL shape too)
+  window.addEventListener('message', async e => {
+    if (e.source !== window || !e.data || e.data.__d2m !== 'picture-fetch') return;
+    const { id, url } = e.data;
+    let res;
+    try { res = await send({ type: 'picture-fetch', url }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
+    window.postMessage({ __d2m: 'picture-fetch-result', id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
+  });
   window.addEventListener('message', async e => {
     if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch') return;
     const { id, url } = e.data;

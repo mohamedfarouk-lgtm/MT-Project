@@ -45,5 +45,12 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
   { const bg = loadBackground(() => new Response('', { status: 500 })); const r = await bg.send({ type: 'deck-fetch', url: DECK }); ok('500 → stops at once with the status', !r.ok && r.status === 500 && bg.seen.length === 1); }
   // 6) only deck export URLs are allowed
   { const bg = loadBackground(() => pptx()); const r = await bg.send({ type: 'deck-fetch', url: 'https://evil.example/x' }); ok('other URLs refused', !r.ok && bg.seen.length === 0); }
+  // v1.17: a pictogram's SVG (for the PNG made in Chrome), only images.nagwa.com/pictogram/{12 digits}.svg
+  { const svg = () => new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } });
+    const P = 'https://images.nagwa.com/pictogram/564172629084.svg';
+    let bg = loadBackground(svg); let r = await bg.send({ type: 'picture-fetch', url: P }); ok('pictogram SVG fetched, text returned', r.ok && r.text === '<svg/>' && bg.seen.length === 1);
+    bg = loadBackground(svg); r = await bg.send({ type: 'picture-fetch', url: 'https://images.nagwa.com/x/564172629084.svg' }); ok('picture-fetch: other URLs refused', !r.ok && bg.seen.length === 0);
+    bg = loadBackground(svg); r = await bg.send({ type: 'picture-fetch', url: P + '?x=1' }); ok('picture-fetch: URL with extra parts refused', !r.ok && bg.seen.length === 0);
+    bg = loadBackground(() => html()); r = await bg.send({ type: 'picture-fetch', url: P }); ok('picture-fetch: not an SVG → refused', !r.ok && /not an SVG/.test(r.error)); }
   process.exit(fail ? 1 : 0);
 })();

@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.16)
+# Deck → MT — Chrome extension (v1.17)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -44,6 +44,8 @@ Since v1.9.6 the extension works on the **beta** tools: https://beta-content-too
 - Decks shared **only inside Nagwa** now work: the extension downloads the deck with the Google account signed in to Chrome (case 37). Public decks still work as before.
 - After **Export**, the MT package is downloaded and **validated automatically** (`mtvalidate.js`, identical to the Python validator on 61 test packages).
 - (v1.10.2 note; since v1.11 the API checks go through the signed-in tools, see "What's new in v1.11".) Picture alt text and comments are read through the comments API (the PowerPoint export has neither; since v1.15.2 the alt text wins, a comment is used only when the alt text has no ID or link). Since v1.15.3 a 12-digit ID is used even when the Session tool's library lookup doesn't find it: the picture is placed directly, or, if the Session tool refuses it, sent to Graphic as a placeholder linked to that picture; the log says which, and why. Since v1.16, an ID or link followed by `graphics_team: <the edits you want>` sends the picture to the graphics team with those edits; in a question's `@GRAPHIC_NOTE` it also leaves “Existing assets” unticked, and the session tag the Questions tool asks for is the deck's name, e.g. `EG_G02_T1_Connect Plus_S07_Final Revision` (the comments API runs as Farouk, so his account must be able to open the deck — any deck shared inside Nagwa is fine).
+- Since v1.17, ordering questions of letters (to make a word) or of words (to make a sentence) are shown in a row (horizontal): the run sets the Questions tool's Display Direction before Create JSON, for new questions and updates. Ordering of statements stays one under the other (vertical, the tool's default). Letters/words = the stem says "letters" or "words", or every item is one word.
+- Since v1.17, a pictogram whose SVG the Session tool can't read (old Adobe Illustrator files, e.g. S07's 564172629084, 917171484894, 865174687891: "The downloaded file could not be decoded as an image") is made into a PNG in Chrome and uploaded to the slide as `{id}.png`; if that fails it goes to Graphic as before, and the log gives the reason. The SVG comes from images.nagwa.com through the extension or Tampermonkey, so the update asks once for access to images.nagwa.com.
 
 ## Files
 | File | Role |

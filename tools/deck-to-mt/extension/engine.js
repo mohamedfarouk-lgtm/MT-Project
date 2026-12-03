@@ -54,6 +54,10 @@
  *       new IDs), sent first as one update job (update tool, your email), published after asking (as moves), and checked in QMS
  *       before Export. The build runs meanwhile. Same fingerprint → not sent twice. In Full Curriculum the update also carries the
  *       move into the slide's section. MMT doesn't know the tag yet: its lines about it on update slides are not counted.
+ * v1.17: an ordering of letters (to make a word) or of words (to make a sentence) is set to horizontal in the Questions tool's
+ *       preview (its own Display Direction select) before Create JSON; statements stay vertical. New questions and updates.
+ *       A pictogram the Session tool can't decode (old Illustrator SVG) is made into a PNG in Chrome and uploaded to the slide
+ *       (its SVG is fetched through the extension / Tampermonkey: new permission for images.nagwa.com); else Graphic as before.
  * v1.16: pictures for the graphics team: an ID or link followed by `graphics_team: <edits>` (alt text or @GRAPHIC_NOTE) goes to
  *       Graphic with the edits as its note; the panel says before building that the session needs Graphic (which slides); questions
  *       with such a picture keep "Existing assets" unticked; the session tag the Questions tool asks for is the deck's name. Teacher notes: the "Blanks:" line goes second.
@@ -147,7 +151,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.16 · beta';
+  const VERSION = 'v1.17 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -718,6 +722,52 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     src.why = why.join('; ');
     return null;
   }
+  // v1.17: some pictograms on images.nagwa.com are old Adobe Illustrator SVGs (a DOCTYPE with entities, Illustrator's own data
+  // in <foreignObject>/<i:pgf>) that the Session tool can't decode ("content_asset_decode_failed"; seen on S07: 564172629084,
+  // 917171484894, 865174687891). Chrome can: the SVG is fetched through the extension/Tampermonkey (images.nagwa.com allows no
+  // page fetch), cleaned, drawn as a PNG and uploaded to the slide with the Session tool's own "upload image" call.
+  function cleanSvg(t) {
+    const ents = {}, dt = /<!DOCTYPE[\s\S]*?\]>\s*|<!DOCTYPE[^>]*>\s*/i.exec(t);
+    if (dt) { for (const m of dt[0].matchAll(/<!ENTITY\s+([\w.-]+)\s+"([^"]*)"\s*>/g)) ents[m[1]] = m[2]; t = t.replace(dt[0], ''); }
+    t = t.replace(/&([\w.-]+);/g, (m, n) => n in ents ? ents[n] : m);
+    const doc = new DOMParser().parseFromString(t, 'image/svg+xml');
+    if (doc.querySelector('parsererror') || !doc.documentElement || doc.documentElement.localName !== 'svg') throw new Error('the SVG could not be read');
+    // Illustrator's private data (and anything outside SVG) would block the drawing; it is never part of the picture
+    [...doc.getElementsByTagName('*')].filter(e => ['foreignObject', 'metadata', 'script'].includes(e.localName) || e.namespaceURI !== 'http://www.w3.org/2000/svg').forEach(e => e.remove());
+    return new XMLSerializer().serializeToString(doc);
+  }
+  async function svgToPng(svg) {
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image();
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('Chrome could not draw the SVG')); img.src = url; });
+      const vb = ((/viewBox="([^"]+)"/.exec(svg) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
+      let w = vb.length === 4 && vb[2] > 0 ? vb[2] : img.naturalWidth, h = vb.length === 4 && vb[3] > 0 ? vb[3] : img.naturalHeight;
+      if (!(w > 0 && h > 0)) throw new Error('the SVG has no size');
+      const s = Math.min(2, 1200 / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
+      const px = g.getImageData(0, 0, w, h).data; let ink = 0;
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 10) ink++;
+      if (ink < w * h * 0.002) throw new Error('the drawing came out empty');
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      if (!blob) throw new Error('Chrome could not make the PNG');
+      return blob;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function uploadPictogramPng(id, sid, slideId) {
+    if (!document.documentElement.dataset.d2mBridge) throw new Error(`${VIA_US ? 'Tampermonkey' : 'the extension'} is not connected to this page`);
+    const r = await bridgeCall('picture-fetch', { url: `https://images.nagwa.com/pictogram/${id}.svg` });
+    if (!r || !r.ok || !r.text) throw new Error((r && (r.error || (r.status && 'HTTP ' + r.status))) || 'the SVG could not be downloaded');
+    const png = await (window.__d2mSvgToPng || svgToPng)(cleanSvg(r.text));
+    if (RUN.stop && !RUN.critical) throw stoppedHere();
+    RUN.last = Date.now(); RUN.lastCall = '/new-session/slide-canvas/upload-image';
+    const fd = new FormData(); fd.set('sessionId', sid); fd.set('slideId', slideId); fd.set('file', new File([png], `${id}.png`, { type: 'image/png' }));
+    const res = await fetch(SAT + '/new-session/slide-canvas/upload-image', { method: 'POST', credentials: 'include', body: fd });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.ok === false || !j.src) throw new Error(`the upload was refused (${String(j.error || j.detail || 'HTTP ' + res.status)})`);
+    return { kind: 'asset', src: j.src, filename: j.filename, metadata: j.metadata || {} };
+  }
   // An ID the lookup doesn't know (v1.15.3: a 12-digit ID in the alt text is enough): place it directly without the lookup's hash;
   // if the Session tool refuses that too, an Image Placeholder linked to the picture goes to Graphic, so the picture is never dropped.
   async function addUnresolved(item, b, sid, slideId) {
@@ -729,8 +779,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         errs.push(`${k}: no picture returned`);
       } catch (e) { if (e instanceof Stopped) throw e; errs.push(`${k}: ${e.message.replace(/^\/new-session\/slides\/assets\/add-from-content: /, '')}`); }
     }
+    if (src.kind !== 'image') {
+      try { const up = await uploadPictogramPng(src.id, sid, slideId); log(`Slide ${item.n}: pictogram ${src.id} placed as a PNG made from its SVG on images.nagwa.com (the Session tool could not read the SVG itself: ${esc(src.why || '?')}).`, 'warn'); return up; }
+      catch (e) { if (e instanceof Stopped) throw e; errs.push(`PNG from the SVG: ${e.message}`); }
+    }
     const link = `https://images.nagwa.com/${src.kind === 'image' ? '' : 'pictogram/'}${src.id}${src.kind === 'image' ? '.png' : '.svg'}`;
-    log(`Slide ${item.n}: ${src.id} could not be placed (${esc(errs.join('; '))}), so it goes to Graphic as a placeholder linked to <span class="mono">${esc(link)}</span>.`, 'warn');
+    log(`Slide ${item.n}: ${src.id} could not be placed (lookup: ${esc(src.why || '?')}; ${esc(errs.join('; '))}), so it goes to Graphic as a placeholder linked to <span class="mono">${esc(link)}</span>.`, 'warn');
     b.toGraphic = true;
     return { kind: 'placeholder', id: placeholderId(), link, note: `${src.kind === 'image' ? 'Image' : 'Pictogram'} ID: ${src.id} (slide ${item.n} of the deck)`, alt: '' };
   }
@@ -820,6 +874,37 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const c = boxes()[i]; if (!ok || !c || !c.checked) failed.push(q);
     }
     return failed;
+  }
+  // v1.17: an ordering of letters (to make a word) or of words (to make a sentence) is shown in a row; an ordering of
+  // statements stays one under the other (the tool's default, vertical). Letters/words: the stem says so, or every item is one word.
+  function oqHorizontal(part) {
+    const txt = h => String(h == null ? '' : h).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+    if (/\b(letters?|words?)\b/i.test(txt(part.stem))) return true;
+    const items = (part.choices || []).map(c => txt(c && typeof c === 'object' ? (c.text ?? c.value) : c));
+    return items.length > 1 && items.every(c => c && !/\s/.test(c));
+  }
+  // Sets each such question's "Display Direction" in the Questions tool's preview (its own select, as a person would),
+  // before Create JSON. → { set: [question numbers], failed: [question numbers] }
+  async function qatOrderDirections(fr) {
+    const d = fr.d(), app = fr.w.app, out = { set: [], failed: [] };
+    if (!app || !Array.isArray(app.questions)) return out;
+    const OQ = (app.QuestionType && app.QuestionType.ORDERING) || 'ordering';
+    for (const [i, q] of app.questions.entries()) {
+      const p = (q.parts || []).find(p => p.type === OQ);
+      if (!p || !oqHorizontal(p) || p.direction === 'horizontal') continue;
+      const id = String(q.metadata && q.metadata.id);
+      const sel = [...d.querySelectorAll('select.oq-direction-selector')].find(s => s.dataset.questionId === id);
+      if (sel) { sel.value = 'horizontal'; sel.dispatchEvent(new (d.defaultView.Event)('change', { bubbles: true })); await sleep(200); }
+      const now = (q.parts || []).filter(p => p.type === OQ);
+      (sel && now.every(p => p.direction === 'horizontal') ? out.set : out.failed).push(i + 1);
+    }
+    return out;
+  }
+  // logs what qatOrderDirections did (names: the questions' IDs/temporary IDs in preview order); strict → a failure stops the send
+  function oqLog(r, names, strict) {
+    const nm = ns => ns.map(n => esc(names[n - 1] || `#${n}`)).join(', ');
+    if (r.set.length) log(`Ordering of letters/words shown in a row (horizontal): ${nm(r.set)}.`, 'ok');
+    if (r.failed.length) { const m = `Could not set the ordering direction to horizontal in the Questions tool for: ${nm(r.failed)}.`; if (strict) throw new Error(m + ' Nothing was sent.'); log(m, 'err'); }
   }
   async function qatCreateJson(fr) {
     const d = fr.d(); await dismissRestore(d); d.getElementById('convert-json-btn').click();
@@ -1461,6 +1546,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
             log(`Updates for section ${secId}: Preview found ${pv.cards} of ${list.length} question(s), ${pv.errors} with errors.`, pv.cards === list.length && !pv.errors ? 'ok' : 'err');
             const bad = await qatResolveIds(fr, list);
             if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.id).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} updated question(s).`, bad.length ? 'err' : 'ok');
+            oqLog(await qatOrderDirections(fr), list.map(q => q.id));
           }
         } finally { fr.f.remove(); }
         try { const em = await jetEmail(); log(`Dry run: the update tool is reachable; the update job would be sent with your email ${esc(em)}.`, 'ok'); }
@@ -1474,7 +1560,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           for (const [secId, list] of bySec) { const pv = await qatPrepare(fr, secId, list.map(q => q.text).join('\n---\n'));
             log(`Section ${secId}: Preview found ${pv.cards} of ${list.length} question(s), ${pv.errors} with errors.`, pv.cards === list.length && !pv.errors ? 'ok' : 'err');
             const bad = await qatResolveIds(fr, list);
-            if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.tmp).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} question(s).`, bad.length ? 'err' : 'ok'); }
+            if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.tmp).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} question(s).`, bad.length ? 'err' : 'ok');
+            oqLog(await qatOrderDirections(fr), list.map(q => q.tmp)); }
         } finally { fr.f.remove(); }
       }
       log('Dry run: building one slide preview to check the layout…', 'h');
@@ -1546,6 +1633,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
             if (pv.cards !== list.length || pv.errors) throw new Error(`The Questions tool previewed ${pv.cards} of ${list.length} question(s) with ${pv.errors} error(s). Open the Questions tool, paste them in to see the problem.`);
             const badImg = await qatResolveIds(fr, list);
             if (badImg.length) throw new Error(`The Questions tool could not fetch the image by ID for: ${badImg.map(q => q.tmp).join(', ')}. Check the IDs in their @GRAPHIC_NOTE.`);
+            oqLog(await qatOrderDirections(fr), list.map(q => q.tmp), true);
             return pv;
           }, 'If it is a sign-in or loading problem, sign in to the Questions tool in another tab, then Retry. If the question text itself is wrong, fix the deck and read it again.');
           if (list.some(q => q.toGraphic)) log(`${list.filter(q => q.toGraphic).length} of these question(s) have an image link, so they go to Graphic and will wait in QMS as Pending Graphics.`, 'warn');
@@ -2159,6 +2247,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
               if (pv.cards !== part.length || pv.errors) throw new Error(`The Questions tool previewed ${pv.cards} of ${part.length} updated question(s) with ${pv.errors} error(s). Paste them into the Questions tool to see the problem.`);
               const badImg = await qatResolveIds(fr, part);
               if (badImg.length) throw new Error(`The Questions tool could not fetch the image by ID for: ${badImg.map(q => q.id).join(', ')}.`);
+              oqLog(await qatOrderDirections(fr), part.map(q => q.id), true);
               const ids = await qatCreateJson(fr);
               const want = part.map(q => q.id);
               if (ids.length !== want.length || !want.every(id => ids.includes(id))) throw new Error(`Create JSON gave the ID(s) ${ids.join(', ') || 'none'} instead of ${want.join(', ')}. Nothing was sent.`);

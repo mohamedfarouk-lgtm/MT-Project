@@ -59,6 +59,8 @@ function route(method, p, body) {
   // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
   if (P === 'SAT/new-session/slides/assets/add-from-content') return { src: 'assets/' + body.sourceId + '.svg', filename: body.sourceId + '.svg', metadata: {} };
+  // PNG_UPLOAD=1: a picture uploaded to the slide (v1.17.1: a pictogram the Session tool can't decode, made into a PNG in Chrome)
+  if (P === 'SAT/new-session/slide-canvas/upload-image') { const f = body.get('file'); uploads.push(`${body.get('slideId')} ${f.name} ${f.type}`); return { ok: true, src: `${body.get('slideId')}_${f.name}`, filename: f.name }; }
   if (P === 'SAT/new-session/slide-widget/ensure-workspace') return { slideId: 'SLD' + String(++slideN).padStart(9, '0') };
   if (P === 'SAT/new-session/slide-widget/compile') return { previewPngPath: 'p/' + body.slideId + '.png' };
   if (P === 'SAT/new-session/slide-widget/save' && process.env.DROP_SLIDE && body.slideId.endsWith('2')) return { ok: true };  // test: a save that silently did nothing
@@ -75,7 +77,13 @@ function route(method, p, body) {
 /* ---------- the page ---------- */
 const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
 const w = dom.window;
-const calls = [], checkpoints = [];
+const calls = [], checkpoints = [], uploads = [], pictureFetches = [];
+// an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
+const OLD_SVG = `<?xml version="1.0"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+<!ENTITY ns_ai "http://ns.adobe.com/AdobeIllustrator/10.0/">
+]>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="&ns_ai;" viewBox="0 0 10 10"><switch><foreignObject requiredExtensions="&ns_ai;" width="1" height="1"><i:pgfRef/></foreignObject><g><rect width="10" height="10"/></g></switch><i:pgf>DATA</i:pgf></svg>`;
 let lastActivity = Date.now();
 const norm = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\d+/g, 'd2m-KEY');
 w.fetch = async (input, init = {}) => {
@@ -127,6 +135,9 @@ w.Date.now = () => realNow() + virt;
 w.setTimeout = (f, ms, ...a) => { if ((ms || 0) >= 120000) return realSetTimeout(() => { virt += ms; f(...a); }, 3000); virt += Math.max(0, ms || 0); return realSetTimeout(f, 0, ...a); };
 w.setImmediate = setImmediate; w.clearImmediate = clearImmediate;  // jsdom lacks it (Chrome uses postMessage instead)
 w.navigator.clipboard = { writeText: async () => {} };
+const rasterized = [];
+w.__d2mSvgToPng = async svg => { rasterized.push(svg); return new Blob(['PNG'], { type: 'image/png' }); };
+if (typeof File !== 'undefined') w.File = File;
 w.Element.prototype.scrollIntoView = function () {};  // jsdom has no layout
 w.open = () => null;
 w.console.debug = () => {};
@@ -154,6 +165,7 @@ if (userscript) {
       const buf = deckBytes.buffer.slice(deckBytes.byteOffset, deckBytes.byteOffset + deckBytes.length);
       return o.onload({ status: 200, response: buf, responseHeaders: 'content-type: application/vnd.openxmlformats-officedocument.presentationml.presentation\r\ncontent-disposition: attachment; filename="EG_G04_T1_English_S21_Regular.pptx"\r\n' });
     }
+    if (/^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(o.url) && process.env.PNG_UPLOAD) { pictureFetches.push(o.url); return o.onload({ status: 200, responseText: OLD_SVG, responseHeaders: 'content-type: image/svg+xml\r\n' }); }
     if (/raw\.githubusercontent\.com/.test(o.url)) return o.onload({ status: 200, responseText: `// @version      ${process.env.UPDATE_TO || '0.1'}\n` });
     o.onerror({ error: 'not simulated' });
   }, 5);
@@ -161,7 +173,20 @@ if (userscript) {
   w.postMessage = (data, origin) => realSetTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
   w.eval(fs.readFileSync(userscript, 'utf8'));
   w.document.querySelector('#d2m-launcher').shadowRoot.querySelector('#go').click();
-} else for (const f of ['mmt-validate.js', 'mtvalidate.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+} else {
+  if (process.env.PNG_UPLOAD) {
+    // the extension's bridge.js + background.js, for the pictogram SVG only (a deck download is answered "not here" → plain fetch)
+    w.document.documentElement.dataset.d2mBridge = '1';
+    w.postMessage = (data, origin) => realSetTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
+    w.addEventListener('message', e => {
+      const t = e.data && e.data.__d2m; if (t !== 'picture-fetch' && t !== 'deck-fetch') return;
+      const ok = t === 'picture-fetch' && /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(e.data.url);
+      if (ok) pictureFetches.push(e.data.url);
+      w.postMessage({ __d2m: t + '-result', id: e.data.id, ...(ok ? { ok: true, text: OLD_SVG } : { ok: false, error: 'not simulated' }) });
+    });
+  }
+  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+}
 
 /* ---------- a fake Questions Authoring Tool page (iframe): editor, section, Preview, Create JSON, Download ZIP ---------- */
 // Enough of the real page for the engine's steps (ids and behaviour seen in the real tool, 2026-12-03). Create JSON keeps an
@@ -249,7 +274,11 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   if (tmpIssue) console.log(`FAIL counted as an issue: ${tmpIssue}`);
   // deck-unknown.pptx: an alt-text ID the lookup doesn't know is still used (placed directly, or with ADD_NEEDS_HASH=1 sent to Graphic)
   const unkIssue = process.env.DECK === 'deck-unknown.pptx' && !dry && (failed ? `stopped at ${failed}` : !/^done/i.test(out.status) ? `run did not finish (status: ${out.status})` :
-    !log.some(l => (process.env.ADD_NEEDS_HASH ? /865174687891 could not be placed .* goes to Graphic/ : /pictogram 865174687891 placed directly/).test(l)) ? 'picture not placed as expected' :
+    !log.some(l => (process.env.ADD_NEEDS_HASH && process.env.PNG_UPLOAD ? /pictogram 865174687891 placed as a PNG/ : process.env.ADD_NEEDS_HASH ? /865174687891 could not be placed \(lookup: .* goes to Graphic/ : /pictogram 865174687891 placed directly/).test(l)) ? 'picture not placed as expected' :
+    process.env.ADD_NEEDS_HASH && process.env.PNG_UPLOAD ? (!uploads.some(u => / 865174687891\.png image\/png$/.test(u)) ? `no PNG uploaded (${uploads.join('; ')})` :
+      !pictureFetches.includes('https://images.nagwa.com/pictogram/865174687891.svg') ? 'SVG not fetched through the extension/Tampermonkey' :
+      !rasterized.length || /DOCTYPE|foreignObject|i:pgf|&ns_ai;/.test(rasterized[0]) || !/<rect/.test(rasterized[0]) ? `SVG not cleaned: ${rasterized[0]}` :
+      calls.some(c => /send-to-graphic/.test(c)) ? 'sent to Graphic although placed' : '') :
     process.env.ADD_NEEDS_HASH && !calls.some(c => /send-to-graphic/.test(c)) ? 'not sent to Graphic' : '');
   if (unkIssue) console.log(`FAIL unknown picture ID: ${unkIssue}`);
   process.exit(failed || tmpIssue || unkIssue ? 1 : 0);
