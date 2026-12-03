@@ -32,6 +32,7 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the Session Autho
 ```
 node tools/deck-to-mt/extension-tests/test-preview.js tools/deck-to-mt/extension/engine.js
 node tools/deck-to-mt/extension-tests/test-question-text.js tools/deck-to-mt/extension/engine.js
+node tools/deck-to-mt/extension-tests/test-alt-text.js tools/deck-to-mt/extension/engine.js   # picture IDs: alt text wins over comments
 node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension          # whole run on a simulated Session tool (needs: cd tools/deck-to-mt/mmt && npm ci)
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry

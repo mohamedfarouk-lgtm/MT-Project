@@ -54,6 +54,8 @@
  *       new IDs), sent first as one update job (update tool, your email), published after asking (as moves), and checked in QMS
  *       before Export. The build runs meanwhile. Same fingerprint → not sent twice. In Full Curriculum the update also carries the
  *       move into the slide's section. MMT doesn't know the tag yet: its lines about it on update slides are not counted.
+ * v1.15.2: picture IDs are read from each picture's alt text (through the comments API: the export drops alt text); comments
+ *       only when the alt text has no ID or link. Before, the alt text was never read, so comments (sometimes outdated) were used.
  * v1.15.1: MMT deck check: lines about new questions' temporary IDs (new01…) are not counted (MMT reads only 12-digit IDs);
  *       "Session duration is missing" is not counted (deck and package checks): not needed.
  * v1.13.4: sections: the signed-in Questions tool gives no question list, so questions are checked one by one against QMS (no false "NOT in section.question_ids").
@@ -139,7 +141,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.15.1 · beta';
+  const VERSION = 'v1.15.2 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -491,8 +493,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
 
   /* ---------- 1b. picture IDs from the deck's comments ---------- */
-  // The PowerPoint export has no comments, so a small read-only Google Apps Script returns, for every picture, the comments written on it.
-  // A picture in the export is paired with the script's picture by position and size (EMU); it must pair with exactly one.
+  // The PowerPoint export has no comments and no alt text, so a small read-only Google Apps Script returns, for every picture, its alt
+  // text and the comments written on it. A picture in the export is paired with the script's picture by position and size (EMU); it
+  // must pair with exactly one. The alt text wins; a comment is used only when the alt text gives no ID or link (v1.15.2).
   async function fetchComments(url) {
     const r = await fetch(`${commentsApi()}?deck=${encodeURIComponent(url)}`, { credentials: 'omit' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -502,14 +505,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
   function applyComments(slides, apiData) {
     const near = (a, b) => Math.abs(a - b) <= 2000, isG = c => /^\s*graphics?\b/i.test(c);
-    const rep = { used: 0, conflicts: [], stale: 0, removed: apiData.commentsOnRemovedSlides || 0, loose: [], unpaired: 0 };
+    const rep = { alt: 0, used: 0, conflicts: [], stale: 0, removed: apiData.commentsOnRemovedSlides || 0, loose: [], unpaired: 0 };
     if ((apiData.slides || []).length !== slides.length) { rep.mismatch = true; return rep; }
     slides.forEach((s, i) => {
       const as = apiData.slides[i];
       for (const p of s.pics) {
         const m = as.pictures.filter(q => near(q.x, p.x) && near(q.y, p.y) && near(q.w, p.w) && near(q.h, p.h));
         if (m.length !== 1) { rep.unpaired++; continue; }
-        if (imgSource(p.src)) continue; // the alt text already says where the picture comes from
+        if (imgSource(p.src)) continue; // the export's alt text already says where the picture comes from
+        if (imgSource(m[0].alt)) { p.src = m[0].alt; rep.alt++; continue; }  // the picture's alt text (the export drops it)
         const good = m[0].comments.filter(c => imgSource(c));
         if (!good.length) continue;
         p.src = good[0]; rep.used++;
@@ -1200,7 +1204,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const rep = applyComments(slides, await fetchComments(url));
         if (rep.mismatch) log('The comments service saw a different number of slides than the PowerPoint export, so comments were not used. Read the deck again in a minute.', 'warn');
         else {
-          log(`Picture IDs from comments: ${rep.used} picture(s).` + (rep.unpaired ? ` ${rep.unpaired} picture(s) could not be matched to their comments.` : ''), rep.used ? 'ok' : undefined);
+          log(`Picture IDs from alt text: ${rep.alt} picture(s); from comments (no ID in the alt text): ${rep.used} picture(s).` + (rep.unpaired ? ` ${rep.unpaired} picture(s) could not be matched to their comments.` : ''), rep.alt || rep.used ? 'ok' : undefined);
           if (rep.conflicts.length) log(`More than one different ID is written on pictures in ${rep.conflicts.join(', ')}. The first one was used; check them.`, 'warn');
           if (rep.stale || rep.removed) log(`Ignored ${rep.stale} “Graphics” comment(s) on pictures that were deleted or replaced, and ${rep.removed} comment(s) on slides no longer in the deck.`);
           if (rep.loose.length) log(`“Graphics” comment(s) on a slide but not on a picture, ignored: ${esc(rep.loose.slice(0, 5).join('; '))}${rep.loose.length > 5 ? '…' : ''}. Put the comment on the picture itself.`, 'warn');
@@ -1355,7 +1359,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       log(`Slide images: ${byKind('id')} from Nagwa's library, ${byKind('link')} for Graphic (link), ${pl.noSource.length} with no source. New questions with images: ${newQs.filter(q => q.idImages).length} by ID, ${newQs.filter(q => q.toGraphic).length} for Graphic.`);
       if (missing.length) { log(`These IDs were not found in Nagwa's library: ${missing.join(', ')}.`, 'err'); blocked.push('missing image IDs'); }
       if (pl.noSource.length) {
-        log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: <ID or link>” as a comment on each picture, then read the deck again.`, 'err');
+        log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: <ID or link>” in each picture's alt text, then read the deck again.`, 'err');
         blocked.push('images without a source');
       }
     }

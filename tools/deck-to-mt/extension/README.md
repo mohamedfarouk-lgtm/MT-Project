@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.15.1)
+# Deck → MT — Chrome extension (v1.15.2)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -43,7 +43,7 @@ Since v1.9.6 the extension works on the **beta** tools: https://beta-content-too
 ## What's new in v1.9 (vs bookmark v1.8)
 - Decks shared **only inside Nagwa** now work: the extension downloads the deck with the Google account signed in to Chrome (case 37). Public decks still work as before.
 - After **Export**, the MT package is downloaded and **validated automatically** (`mtvalidate.js`, identical to the Python validator on 61 test packages).
-- (v1.10.2 note; since v1.11 the API checks go through the signed-in tools, see "What's new in v1.11".) Picture comments are still read through the comments API (runs as Farouk, so his account must be able to open the deck — any deck shared inside Nagwa is fine).
+- (v1.10.2 note; since v1.11 the API checks go through the signed-in tools, see "What's new in v1.11".) Picture alt text and comments are read through the comments API (the PowerPoint export has neither; since v1.15.2 the alt text wins, a comment is used only when the alt text has no ID or link) (runs as Farouk, so his account must be able to open the deck — any deck shared inside Nagwa is fine).
 
 ## Files
 | File | Role |
