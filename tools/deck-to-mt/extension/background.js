@@ -13,7 +13,7 @@ chrome.action.onClicked.addListener(async tab => {
   if (!onSat && !onQms) { chrome.tabs.create({ url: SAT_URL }); return; }
   const target = { tabId: tab.id };
   if (onSat) await chrome.scripting.executeScript({ target, files: ['bridge.js'] });  // isolated world: talks to this worker
-  await chrome.scripting.executeScript({ target, files: onSat ? ['mtvalidate.js', 'engine.js'] : ['engine.js'], world: 'MAIN' });
+  await chrome.scripting.executeScript({ target, files: onSat ? ['mmt-validate.js', 'mtvalidate.js', 'engine.js'] : ['engine.js'], world: 'MAIN' });
 });
 
 // Deck downloads are kept here briefly and handed to the page in chunks (messages have a size limit).
@@ -32,18 +32,27 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     if (msg.type === 'deck-fetch') {
       if (!DECK_EXPORT.test(msg.url)) return { ok: false, error: 'URL not allowed' };
-      let r;
-      try { r = await fetch(msg.url, { credentials: 'include', redirect: 'follow' }); }
-      catch (e) { return { ok: false, error: String(e.message || e) }; }
-      const ct = r.headers.get('content-type') || '';
+      // A deck shared only inside Nagwa needs the Nagwa Google account. If Chrome has several Google accounts and the first
+      // one isn't Nagwa's, Google answers with a sign-in / "request access" page (HTML): then try the other signed-in accounts.
+      let r = null, lastErr = null, lastStatus = 0;
+      for (const au of ['', '0', '1', '2', '3', '4']) {
+        try { r = await fetch(msg.url + (au ? `?authuser=${au}` : ''), { credentials: 'include', redirect: 'follow' }); }
+        catch (e) { lastErr = String(e.message || e); r = null; continue; }
+        if (r.ok && !/text\/html/.test(r.headers.get('content-type') || '')) break;
+        if (!r.ok && r.status !== 401 && r.status !== 403 && r.status !== 404) break;  // a real error, not an access problem
+        lastStatus = r.ok ? 403 : r.status; r = null;
+      }
+      if (!r) return lastErr && !lastStatus ? { ok: false, error: lastErr }
+        : { ok: false, status: lastStatus, error: lastStatus === 404 ? 'deck not found (HTTP 404) with any Google account signed in to Chrome' : 'no access with any Google account signed in to Chrome' };
       if (!r.ok) return { ok: false, status: r.status };
-      // a sign-in page or "request access" page comes back as HTML, not a .pptx
-      if (/text\/html/.test(ct)) return { ok: false, status: 403, error: 'no access' };
       const u8 = new Uint8Array(await r.arrayBuffer());
       const token = crypto.randomUUID();
       held.set(token, u8);
       setTimeout(() => held.delete(token), 120000);
-      return { ok: true, token, size: u8.length };
+      // file name of the export = the deck's title (MMT checks it); from Content-Disposition
+      const cd = r.headers.get('content-disposition') || '';
+      const fn = (/filename\*=UTF-8''([^;]+)/i.exec(cd) || [])[1] ? decodeURIComponent(/filename\*=UTF-8''([^;]+)/i.exec(cd)[1]) : ((/filename="?([^";]+)"?/i.exec(cd) || [])[1] || '');
+      return { ok: true, token, size: u8.length, fileName: fn };
     }
     if (msg.type === 'writer-call') {
       // Deck writer (Apps Script, runs as the person): only its /exec URL, only the one action, only well-formed ID pairs

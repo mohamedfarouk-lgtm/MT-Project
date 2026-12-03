@@ -32,7 +32,7 @@
         off += bin.length;
         if (c.last) break;
       }
-      answer({ ok: true, bytes: out.buffer });
+      answer({ ok: true, bytes: out.buffer, fileName: head.fileName || '' });
     } catch (err) { answer({ ok: false, error: String(err && err.message || err) }); }
   });
   // tell the engine the bridge is there

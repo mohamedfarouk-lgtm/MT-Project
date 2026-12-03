@@ -1,0 +1,11 @@
+{
+  "name": "deck-to-mt-mmt-bundle",
+  "private": true,
+  "description": "Builds ../extension/mmt-validate.js from the MMT tool's validations (see sync.sh, build.sh)",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1",
+    "jszip": "^3.10.1",
+    "pdf-lib": "^1.17.1"
+  }
+}

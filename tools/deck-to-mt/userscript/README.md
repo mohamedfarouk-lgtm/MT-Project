@@ -1,0 +1,46 @@
+# Deck → MT for the team (Tampermonkey)
+
+The same tool as the Chrome extension, installed once from a link. Updates come from GitHub: no files to download.
+
+## Install (once, about 2 minutes)
+1. In Chrome, add **Tampermonkey** from the Chrome Web Store: https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo
+2. Let Tampermonkey run scripts: open `chrome://extensions`, find Tampermonkey → **Details** → turn on **Allow User Scripts**.
+   (On older Chrome versions there is no such switch: turn on **Developer mode** at the top right of `chrome://extensions` instead.)
+3. Open the install link and press **Install**:
+   **https://raw.githubusercontent.com/mohamedfarouk-lgtm/MT-Project/main/tools/deck-to-mt/userscript/deck-to-mt.user.js**
+4. If Tampermonkey ever asks to allow access to `docs.google.com`, `googleusercontent.com` or `script.google.com`, choose **Always allow domain** (these are the deck download and the Deck writer).
+
+If you used the Deck → MT Chrome extension before, remove it or leave it alone: they don't clash, but use one of them.
+
+## Use
+- Open the **Session Authoring Tool** (beta-content-tools.nagwa.com/session-authoring-tool/). A **Deck → MT** button is at the bottom right: press it to open the panel.
+- On a **QMS job page** the button is **Deck → MT: tick all questions** (it ticks every question; you press Publish yourself).
+- The deck only needs to be shared inside Nagwa or with you: your own Google sign-in is used. With several Google accounts in Chrome, each one is tried.
+
+## Updates
+- When a newer version is on GitHub, a yellow **⬆ Update to vX** button appears (next to the Deck → MT button and in the panel header).
+  Press it, press **Update** in the Tampermonkey tab that opens, then reload the Session tool tab.
+- Tampermonkey also checks by itself about once a day.
+
+## For Farouk: releasing a new version
+The script is built from the extension's files (one source for both):
+```
+# 1. change the extension files, bump "version" in extension/manifest.json (e.g. 1.13 → 1.14)
+node tools/deck-to-mt/userscript/build.js           # writes deck-to-mt.user.js + deck-to-mt.meta.js
+node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/userscript/deck-to-mt.user.js
+node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js
+# 2. commit and push to main: members see "Update" (GitHub may take up to 5 minutes to serve the new file)
+```
+Never edit `deck-to-mt.user.js` by hand: edit `loader.js` (the Tampermonkey part) or the extension files, then build.
+
+## How it works
+| File | What |
+|---|---|
+| `loader.js` | The Tampermonkey part: the button, the update check, and what the extension's `background.js` + `bridge.js` do (deck download and Deck writer calls with your Google sign-in, same limits) |
+| `build.js` | Puts `loader.js` + the extension's `mmt-validate.js`, `mtvalidate.js`, `engine.js` into one file |
+| `deck-to-mt.user.js` | The built script (what members install) |
+| `deck-to-mt.meta.js` | Only its header, for update checks |
+
+The engine runs in the page itself (as with the extension): pressing the button adds it to the page. It needs the page because it watches the Questions tool's requests.
+
+**The GitHub repo is public**, which is why the install link works without signing in. The script has no keys or passwords, but anyone could read it.

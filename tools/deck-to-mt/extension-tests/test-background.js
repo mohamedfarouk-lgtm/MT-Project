@@ -1,0 +1,49 @@
+// Tests the deck download for decks shared only inside Nagwa: background.js (with a fake chrome + fake Google answers)
+// → bridge.js (in a headless page) → bytes and file name back in the page. No network.
+//   node test-background.js ../extension
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
+const ext = path.resolve(process.argv[2] || path.join(__dirname, '../extension'));
+const DECK = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/export/pptx';
+const bytes = new Uint8Array(9 * 1024 * 1024).map((_, i) => (i * 7) & 255);  // > 2 chunks of 4 MB
+let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
+
+function loadBackground(google) {  // google(url) → Response
+  let listener = null; const seen = [];
+  const chrome = { action: { onClicked: { addListener() {} } }, scripting: {}, tabs: {}, runtime: { onMessage: { addListener: f => { listener = f; } } } };
+  const ctx = vm.createContext({ chrome, fetch: async (u, o) => { seen.push(u); return google(u, o); }, crypto: globalThis.crypto, setTimeout, btoa, Uint8Array, String, Map, JSON, Response });
+  vm.runInContext(fs.readFileSync(path.join(ext, 'background.js'), 'utf8'), ctx);
+  const send = msg => new Promise(res => listener(msg, {}, res));
+  return { send, seen };
+}
+const html = () => new Response('<html>sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'content-disposition': `attachment; filename="EG_G04_T1_English_S21_Regular.pptx"; filename*=UTF-8''EG_G04_T1_English_S21_Regular.pptx` } });
+
+(async () => {
+  // 1) Nagwa account is the 2nd account signed in to Chrome: first answers are sign-in pages
+  {
+    const bg = loadBackground(u => (/authuser=1$/.test(u) ? pptx() : html()));
+    // bridge.js in a page, talking to this background
+    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only' });
+    const w = dom.window; w.chrome = { runtime: { sendMessage: (m, cb) => bg.send(m).then(cb) } };
+    w.eval(fs.readFileSync(path.join(ext, 'bridge.js'), 'utf8'));
+    ok('bridge announces itself to the engine', w.document.documentElement.dataset.d2mBridge === '1');
+    const res = await new Promise(r => { w.addEventListener('message', e => { if (e.data && e.data.__d2m === 'deck-fetch-result') r(e.data); }); w.dispatchEvent(new w.MessageEvent('message', { data: { __d2m: 'deck-fetch', id: 'X', url: DECK }, source: w })); /* jsdom leaves source empty; Chrome sets it */ });
+    ok('tries no authuser, then 0, then 1', bg.seen.join(' ') === `${DECK} ${DECK}?authuser=0 ${DECK}?authuser=1`);
+    ok('download succeeds with the 2nd account', res.ok === true);
+    const got = new Uint8Array(res.bytes || []);
+    ok(`all ${bytes.length} bytes come through the chunks unchanged`, got.length === bytes.length && got.every((v, i) => v === bytes[i]));
+    ok('file name (= deck title) reaches the page', res.fileName === 'EG_G04_T1_English_S21_Regular.pptx');
+  }
+  // 2) first account works: one request only
+  { const bg = loadBackground(() => pptx()); const r = await bg.send({ type: 'deck-fetch', url: DECK }); ok('one request when the first account can open it', r.ok && bg.seen.length === 1); }
+  // 3) no signed-in account can open it
+  { const bg = loadBackground(() => html()); const r = await bg.send({ type: 'deck-fetch', url: DECK }); ok('all accounts refused → "no access", 6 tries', !r.ok && /no access/.test(r.error) && bg.seen.length === 6); }
+  // 4) deck doesn't exist
+  { const bg = loadBackground(() => new Response('', { status: 404 })); const r = await bg.send({ type: 'deck-fetch', url: DECK }); ok('404 everywhere → "deck not found"', !r.ok && r.status === 404 && /not found/.test(r.error)); }
+  // 5) server error: stop at once
+  { const bg = loadBackground(() => new Response('', { status: 500 })); const r = await bg.send({ type: 'deck-fetch', url: DECK }); ok('500 → stops at once with the status', !r.ok && r.status === 500 && bg.seen.length === 1); }
+  // 6) only deck export URLs are allowed
+  { const bg = loadBackground(() => pptx()); const r = await bg.send({ type: 'deck-fetch', url: 'https://evil.example/x' }); ok('other URLs refused', !r.ok && bg.seen.length === 0); }
+  process.exit(fail ? 1 : 0);
+})();

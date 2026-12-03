@@ -31,6 +31,18 @@
  *       (stem, lettered choices with the correct one marked, answer, image notes).
  * v1.10.2: question pages show the deck's text immediately (no waiting on QMS; rendered versions replace it within 8 s if
  *       available); question IDs read under several field names; deck order used if the session list gives no questions.
+ * v1.11: the MMT tool's validations (github.com/farouknagwa/mmt, bundled in mmt-validate.js, keys removed): the deck is checked
+ *       with MMT's rules right after it is read (a checkpoint before building if issues are found), and the exported MT package
+ *       with MMT's validate_mt.py clone. MMT's API calls are answered from the signed-in tools (session details, QMS section,
+ *       QMS question); calls with no signed-in route yet are listed as "not checked". "Copy API samples" confirms the shapes.
+ * v1.12: new panel (like the science team's Session Builder): its own shadow root, sections Data source / Run / Progress / Log,
+ *       status pill, step tracker and progress bar, Dry run / Build / Validate / ■ Stop buttons, draggable. Stop works at any
+ *       time (Send to QMS, Start Export and writing IDs into the deck finish first). "Still waiting" note after 90 s of silence.
+ *       Before/after counts for sections, slides and questions (and the QMS job's size). The last deck link is remembered.
+ *       Decks shared only inside Nagwa: the download tries each Google account signed in to Chrome.
+ * v1.13: also runs as a Tampermonkey script (tools/deck-to-mt/userscript/): installed once from a link, an “Update” button in the
+ *       panel when a newer version is on GitHub. Deck download and the Deck writer then go through Tampermonkey instead of the extension.
+ *       Links like /presentation/u/1/d/… are accepted.
  * v1.8: multi-part questions (BASE.1 … BASE.n, one slide per part) become one question; line breaks inside a paragraph are kept.
  * v1.7: a slide with only question_id + question_role is an existing question.
  * v1.6: picture IDs are read from the deck's comments by the script itself (no comments page to run).
@@ -38,6 +50,9 @@
 (async () => {
   'use strict';
   const HOST = location.host;
+  // How this copy was started: the Tampermonkey script (userscript) or the Chrome extension. Only changes the wording of hints.
+  const VIA_US = document.documentElement.dataset.d2mHost === 'userscript';
+  const HOW = VIA_US ? 'press the “Deck → MT” button (bottom right)' : 'click the extension icon';
 
   /* ---------- QMS helper mode ---------- */
   if (HOST === 'qms.nagwa.com') {
@@ -50,21 +65,35 @@
     return;
   }
   if (HOST !== 'beta-content-tools.nagwa.com' || !location.pathname.startsWith('/session-authoring-tool')) {
-    alert('Deck → MT: open the Session Authoring Tool (beta-content-tools.nagwa.com/session-authoring-tool/) and click the extension there.');
+    alert(`Deck → MT: open the Session Authoring Tool (beta-content-tools.nagwa.com/session-authoring-tool/) and ${HOW} there.`);
     return;
   }
-  if (document.getElementById('d2m-panel')) { document.getElementById('d2m-panel').style.display = 'flex'; return; }
+  if (document.getElementById('d2m-host')) { document.getElementById('d2m-host').style.display = ''; return; }
 
   /* ---------- small helpers ---------- */
   const SAT = '/session-authoring-tool/api', QAT = '/questions-authoring-tool/api';
   // Read-only Google Apps Script that returns each picture's comments (see tools/deck-to-mt/comments-api/). Can be overridden with localStorage 'd2m-api-url'.
   const COMMENTS_API = 'https://script.google.com/macros/s/AKfycbwEAT9gefi7Y9TAQ6qPuIY053OGiYApxZ_ASECCDZTWvt7cCptmqP9fCVYbsE2V61O0mg/exec';
   const commentsApi = () => { try { return localStorage.getItem('d2m-api-url') || COMMENTS_API; } catch (e) { return COMMENTS_API; } };
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // Run state. Stop can be pressed at any time: the run stops at its next wait or call to the tools, except inside
+  // `critical` steps (Send to QMS, Start Export), which always finish first so nothing is left half-sent.
+  const RUN = { active: false, stop: false, critical: 0, what: '', last: Date.now(), waiting: false, outcome: '' };
+  const stoppedHere = () => new Stopped(`Stopped by you${RUN.what ? ` during “${RUN.what}”` : ''}. What was done before is kept; each step checks first, so a new run does only what is missing.`);
+  // one timer per wait (Chrome throttles chains of short timers in background tabs); ■ Stop rejects the waits that are not critical
+  const sleepers = new Set();
+  const sleep = ms => new Promise((res, rej) => {
+    if (RUN.stop && !RUN.critical) return rej(stoppedHere());
+    const z = { critical: RUN.critical > 0, stop: e => { clearTimeout(t); sleepers.delete(z); rej(e); } };
+    const t = setTimeout(() => { sleepers.delete(z); res(); }, ms);
+    sleepers.add(z);
+  });
+  const critical = async fn => { RUN.critical++; try { return await fn(); } finally { RUN.critical--; } };
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const texEsc = s => String(s).replace(/\\/g, '\\textbackslash{}').replace(/([&%$#_{}])/g, '\\$1').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}');
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random().toString(16).slice(2) + Date.now());
   async function api(path, body, base = SAT) {
+    if (RUN.stop && !RUN.critical) throw stoppedHere();
+    RUN.last = Date.now(); RUN.lastCall = path.split('?')[0];
     const r = await fetch(base + path, body === undefined ? { credentials: 'include' } :
       { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
@@ -85,10 +114,7 @@
       catch (e) {
         if (!BUSY(e.status) || k >= waits.length) throw e;
         if (done && await done().catch(() => false)) return { recovered: true };
-        const l = document.getElementById('d2m-log');
-        const d = document.createElement('div'); d.className = 'd2m-line warn';
-        d.textContent = `${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`;
-        if (l) { l.appendChild(d); l.scrollTop = l.scrollHeight; }
+        log(esc(`${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`), 'warn');
         await sleep(waits[k] * 1000);
         if (done && await done().catch(() => false)) return { recovered: true };
       }
@@ -96,90 +122,167 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.10.2 · beta';
-  if (!document.getElementById('d2m-style')) {
-    const st = document.createElement('style'); st.id = 'd2m-style';
-    st.textContent = `
-#d2m-panel{--bg:#f7f6f3;--surface:#fff;--text:#2b2f36;--muted:#6b7280;--line:#e5e2dc;--accent:#3f6e9e;--accent-text:#fff;
-  --ok:#2f7a52;--ok-bg:#edf6f0;--warn:#8a5a12;--warn-bg:#fbf4e4;--err:#a8432f;--err-bg:#fbeeea;--cp-bg:#eef3f8;--cp-line:#c7d6e6;
-  position:fixed;top:14px;right:14px;width:500px;max-width:calc(100vw - 28px);max-height:calc(100vh - 28px);z-index:2147483647;
-  display:flex;flex-direction:column;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:14px;
-  box-shadow:0 12px 36px rgba(30,35,45,.18);font:13.5px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-@media (prefers-color-scheme:dark){#d2m-panel{--bg:#1e2126;--surface:#262a31;--text:#e3e5e9;--muted:#9aa1ab;--line:#353a42;--accent:#7ba6d6;--accent-text:#14171b;
-  --ok:#8fd0ab;--ok-bg:#1f3128;--warn:#e6bf7a;--warn-bg:#352d1d;--err:#f0a493;--err-bg:#3a2522;--cp-bg:#232c37;--cp-line:#3a4b5f}}
-#d2m-panel *{box-sizing:border-box}
-#d2m-panel .d2m-head{display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--line)}
-#d2m-panel .d2m-title{font-weight:650;font-size:15px;flex:1;letter-spacing:.1px}
-#d2m-panel .d2m-pill{font-size:11.5px;font-weight:500;color:var(--muted);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin-left:6px}
-#d2m-panel .d2m-icon{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px}
-#d2m-panel .d2m-icon:hover{background:var(--bg);color:var(--text)}
-#d2m-panel .d2m-form{padding:12px 16px;display:grid;gap:8px;background:var(--surface);border-bottom:1px solid var(--line)}
-#d2m-panel .d2m-label{font-size:12.5px;color:var(--muted);display:grid;gap:4px}
-#d2m-panel input[type=text],#d2m-panel input:not([type]){width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
-#d2m-panel input:focus{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
-#d2m-panel .d2m-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#d2m-panel .d2m-check{font-size:12.5px;color:var(--muted);display:flex;gap:6px;align-items:center;cursor:pointer}
-#d2m-panel .d2m-btn{font:inherit;font-size:13px;padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);cursor:pointer}
-#d2m-panel .d2m-btn:hover{border-color:var(--accent)}
-#d2m-panel .d2m-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-text);font-weight:600}
-#d2m-panel .d2m-btn.primary:hover{filter:brightness(1.07)}
-#d2m-panel .d2m-log{padding:12px 16px;overflow:auto;flex:1;min-height:140px}
-#d2m-panel .d2m-line{margin:4px 0;padding:2px 0;overflow-wrap:anywhere}
-#d2m-panel .d2m-line.ok,#d2m-panel .d2m-line.warn,#d2m-panel .d2m-line.err{padding:6px 10px;border-radius:8px;border-left:3px solid}
-#d2m-panel .d2m-line.ok{color:var(--ok);background:var(--ok-bg)}
-#d2m-panel .d2m-line.warn{color:var(--warn);background:var(--warn-bg)}
-#d2m-panel .d2m-line.err{color:var(--err);background:var(--err-bg)}
-#d2m-panel .d2m-line.h{font-weight:650;margin-top:12px}
-#d2m-panel .d2m-cp{border:1px solid var(--cp-line);background:var(--cp-bg);border-radius:10px;padding:10px 12px;margin-top:8px}
-#d2m-panel .d2m-cp b{display:block;margin-bottom:2px}
-#d2m-panel .d2m-actions{padding:12px 16px;border-top:1px solid var(--line);background:var(--surface);display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-#d2m-panel .d2m-actions:empty{display:none}
-#d2m-panel a{color:var(--accent)}
-#d2m-panel code,#d2m-panel .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12px}
-#d2m-panel pre,#d2m-panel textarea{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px}
-#d2m-panel.min .d2m-form,#d2m-panel.min .d2m-log,#d2m-panel.min .d2m-actions{display:none}`;
-    document.head.appendChild(st);
-  }
-  const P = document.createElement('div');
-  P.id = 'd2m-panel';
-  P.innerHTML = `
-  <div class="d2m-head">
-    <div class="d2m-title">Deck → MT<span class="d2m-pill">${VERSION}</span></div>
-    <button id="d2m-fold" class="d2m-icon" title="Collapse / expand">▾</button>
-    <button id="d2m-min" class="d2m-icon" title="Hide (click the extension icon to show it again)">×</button>
+  const VERSION = 'v1.13 · beta';
+  // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
+  const HOSTEL = document.createElement('div');
+  HOSTEL.id = 'd2m-host';
+  HOSTEL.style.cssText = 'all:initial;position:fixed;top:14px;right:14px;z-index:2147483647';
+  const ROOT = HOSTEL.attachShadow({ mode: 'open' });
+  ROOT.innerHTML = `<style>
+:host{--bg:#fff;--soft:#f4f5f9;--line:#e5e7eb;--text:#1f2937;--muted:#6b7280;--accent:#4f46e5;--accent2:#7c3aed;
+  --log:#0f172a;--logtext:#cbd5e1;--ok:#6ee7b7;--warn:#fcd34d;--err:#fca5a5;--cp:#1e293b;--cpline:#334155;--link:#a5b4fc}
+@media (prefers-color-scheme:dark){:host{--bg:#1e2126;--soft:#262a31;--line:#353a42;--text:#e3e5e9;--muted:#9aa1ab}}
+*{box-sizing:border-box}
+#d2m-panel{width:500px;max-width:calc(100vw - 28px);max-height:calc(100vh - 28px);display:flex;flex-direction:column;background:var(--bg);color:var(--text);
+  font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border-radius:16px;overflow:hidden;
+  box-shadow:0 18px 50px rgba(30,41,90,.28),0 0 0 1px rgba(99,102,241,.14)}
+.head{display:flex;align-items:center;gap:10px;padding:12px 14px;background:linear-gradient(135deg,#4f46e5,#7c3aed 60%,#db2777);color:#fff;cursor:move;user-select:none}
+.logo{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.2);display:grid;place-items:center;font-size:15px}
+.title{flex:1;min-width:0}.title b{display:block;font-size:14px}.title span{font-size:11px;opacity:.85}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(255,255,255,.2);white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#a7f3d0}
+.pill.running .dot{background:none;border:2px solid #fff;border-top-color:transparent;animation:spin .8s linear infinite}
+.pill.waiting .dot{background:#fde68a;animation:blink 1.2s infinite}.pill.error .dot{background:#fecaca}.pill.stopped .dot{background:#fde68a}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes blink{50%{opacity:.3}}
+.upd{border:0;background:#fbbf24;color:#1f2937;font-weight:700;font-size:11.5px;padding:5px 9px;border-radius:999px;cursor:pointer;margin-right:6px;white-space:nowrap}.upd[hidden]{display:none}
+.ibtn{border:0;background:rgba(255,255,255,.18);color:#fff;width:28px;height:28px;border-radius:9px;cursor:pointer;font-size:15px;line-height:1}
+.ibtn:hover{background:rgba(255,255,255,.34)}
+.body{padding:14px 14px 12px;display:flex;flex-direction:column;gap:14px;overflow:auto;flex:1;min-height:0}
+#d2m-panel.min .body,#d2m-panel.min #d2m-actions{display:none}
+.sec{display:flex;flex-direction:column;gap:8px}
+.lbl{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--muted)}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--soft);border-radius:10px;padding:3px;gap:3px}
+.sg{border:0;background:transparent;border-radius:8px;padding:7px;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
+.sg.on{background:var(--bg);color:var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.12)}.sg:disabled{cursor:not-allowed;opacity:.6}
+input{width:100%;min-width:0;padding:9px 11px;border:1.5px solid var(--line);border-radius:10px;font:inherit;outline:0;background:var(--soft);color:var(--text)}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,.15)}
+.hint{font-size:11.5px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr 1.4fr auto;gap:8px}
+button.b,.d2m-btn{border:0;border-radius:10px;padding:9px 13px;font:inherit;font-weight:600;cursor:pointer;transition:transform .12s,box-shadow .12s,opacity .12s}
+button.b:hover:not(:disabled),.d2m-btn:hover{transform:translateY(-1px);box-shadow:0 6px 14px rgba(0,0,0,.15)}
+button.b:disabled{opacity:.4;cursor:not-allowed;transform:none;box-shadow:none}
+.dry{background:var(--soft);color:var(--text)}.build{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+.val{background:#eef2ff;color:#4338ca}.stop{background:#fee2e2;color:#b91c1c}
+.steps{display:flex}
+.step{flex:1;text-align:center;font-size:10.5px;color:var(--muted);position:relative;padding-top:20px}
+.step:before{content:'';position:absolute;top:2px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--line);z-index:1}
+.step:after{content:'';position:absolute;top:7px;right:50%;width:100%;height:2px;background:var(--line)}
+.step:first-child:after{display:none}
+.step.done{color:var(--accent)}.step.done:before,.step.done:after{background:var(--accent)}
+.step.on{color:var(--text);font-weight:700}.step.on:before{background:var(--bg);border:3px solid var(--accent);animation:pulse 1.3s infinite}.step.on:after{background:var(--accent)}
+@keyframes pulse{50%{box-shadow:0 0 0 5px rgba(99,102,241,.2)}}
+.bar{height:7px;border-radius:99px;background:var(--soft);overflow:hidden}
+.bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#6366f1,#ec4899);transition:width .4s}
+.bar.run i{background:linear-gradient(90deg,#6366f1,#ec4899,#6366f1);background-size:200% 100%;animation:sh 1.4s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.cap{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);min-height:16px}
+#d2m-log{background:var(--log);color:var(--logtext);border-radius:12px;padding:10px 12px;min-height:150px;max-height:46vh;overflow:auto;font-size:12.5px;line-height:1.6}
+.d2m-line{padding:2px 0;overflow-wrap:anywhere}
+.d2m-line.ok{color:var(--ok)}.d2m-line.warn{color:var(--warn)}.d2m-line.err{color:var(--err);font-weight:600}
+.d2m-line.h{color:#fff;font-weight:700;margin-top:8px}
+.d2m-cp{border:1px solid var(--cpline);background:var(--cp);border-radius:10px;padding:8px 10px;margin:6px 0;color:#e2e8f0}.d2m-cp b{display:block;color:#fff}
+.d2m-pill{display:inline-block;font-size:10.5px;padding:0 7px;border-radius:99px;background:#334155;color:#e2e8f0;margin-left:4px}
+#d2m-log a{color:var(--link)}#d2m-log .d2m-btn{background:#334155;color:#e2e8f0;padding:5px 10px;margin-top:4px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);border-radius:8px}
+#d2m-actions{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;background:var(--bg)}
+#d2m-actions:empty{display:none}
+#d2m-actions .d2m-btn{background:var(--soft);color:var(--text)}#d2m-actions .d2m-btn.primary{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+</style>
+<div id="d2m-panel">
+  <div class="head" id="d2m-drag">
+    <div class="logo">⇄</div>
+    <div class="title"><b>Deck → MT</b><span>${VERSION}</span></div>
+    <button class="upd" id="d2m-upd" hidden></button>
+    <span class="pill" id="d2m-pill"><i class="dot"></i><em id="d2m-ptxt" style="font-style:normal">Ready</em></span>
+    <button class="ibtn" id="d2m-fold" title="Collapse / expand">–</button><button class="ibtn" id="d2m-min" title="Hide (${HOW} to show it again)">×</button>
   </div>
-  <div class="d2m-form">
-    <label class="d2m-label">Google Slides link <input id="d2m-url" placeholder="https://docs.google.com/presentation/d/…"></label>
-    <div class="d2m-label">The deck can be shared inside Nagwa or as “Anyone with the link”. Picture IDs are read from the deck's comments.</div>
-    <div class="d2m-row">
-      <button id="d2m-read" class="d2m-btn primary">Read deck</button>
-      <label class="d2m-check"><input type="checkbox" id="d2m-dry"> Dry run (change nothing)</label>
-      <span style="flex:1"></span>
-      <button id="d2m-val" class="d2m-btn" title="Check an exported {id}_mt.zip with the quality team's rules">Validate an MT zip…</button>
+  <div class="body">
+    <div class="sec"><div class="lbl">Data source</div>
+      <div class="seg"><button class="sg on" id="d2m-src-deck">Deck link</button><button class="sg" id="d2m-src-drive" disabled title="Drive folder + Design review sheet: coming in v2.0">Drive folder · v2.0</button></div>
+      <input id="d2m-url" placeholder="Google Slides link: https://docs.google.com/presentation/d/…">
+      <div class="hint">Shared inside Nagwa or with you is enough (your Google sign-in is used). Picture IDs come from the deck's comments.</div>
+    </div>
+    <div class="sec"><div class="lbl">Run</div>
+      <div class="grid">
+        <button class="b dry" id="d2m-dryrun" title="Read and check everything; nothing is created, sent or changed">Dry run</button>
+        <button class="b build" id="d2m-build" title="Build the MT package; stops for your OK before every step that changes something">Build</button>
+        <button class="b val" id="d2m-val" title="Check an exported {id}_mt.zip with the quality team's rules">Validate MT zip…</button>
+        <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">■ Stop</button>
+      </div>
       <input type="file" id="d2m-val-file" accept=".zip" hidden>
     </div>
+    <div class="sec"><div class="lbl">Progress</div><div class="steps" id="d2m-steps"></div>
+      <div class="bar" id="d2m-bar"><i id="d2m-fill"></i></div><div class="cap"><span id="d2m-cap1"></span><span id="d2m-cap2"></span></div></div>
+    <div class="sec"><div class="lbl">Log</div><div id="d2m-log"></div></div>
   </div>
-  <div id="d2m-log" class="d2m-log"></div>
-  <div id="d2m-actions" class="d2m-actions"></div>`;
-  document.body.appendChild(P);
-  const $ = id => P.querySelector('#' + id);
-  $('d2m-min').onclick = () => { P.style.display = 'none'; };
-  $('d2m-fold').onclick = () => { P.classList.toggle('min'); $('d2m-fold').textContent = P.classList.contains('min') ? '▸' : '▾'; };
+  <div id="d2m-actions"></div>
+</div>`;
+  document.body.appendChild(HOSTEL);
+  const P = ROOT.getElementById('d2m-panel');
+  const $ = id => ROOT.getElementById(id);
+  $('d2m-min').onclick = () => { HOSTEL.style.display = 'none'; };
+  // Newer version on GitHub (the Tampermonkey script checks and sets data-d2m-update / -url): show “Update”.
+  const showUpdate = () => {
+    const v = document.documentElement.dataset.d2mUpdate, u = document.documentElement.dataset.d2mUpdateUrl;
+    if (!v || !u) return;
+    const b = $('d2m-upd'); b.hidden = false; b.textContent = `⬆ Update to v${v}`;
+    b.title = 'Opens the Tampermonkey update page: press “Update” there, then reload this tab.';
+    b.onclick = () => { window.open(u, '_blank'); log(`Update to v${esc(v)}: press “Update” in the Tampermonkey tab that opened, then reload this tab. A run in progress is not affected until you reload.`, 'ok'); };
+  };
+  document.addEventListener('d2m-update', showUpdate); showUpdate();
+  $('d2m-fold').onclick = () => { P.classList.toggle('min'); $('d2m-fold').textContent = P.classList.contains('min') ? '+' : '–'; };
+  $('d2m-drag').onmousedown = e => {
+    if (e.target.closest('button')) return;
+    const r = HOSTEL.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = ev => { HOSTEL.style.left = Math.max(0, ev.clientX - dx) + 'px'; HOSTEL.style.top = Math.max(0, ev.clientY - dy) + 'px'; HOSTEL.style.right = 'auto'; };
+    const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up); e.preventDefault();
+  };
+  // the last deck link is remembered
+  try { $('d2m-url').value = localStorage.getItem('d2m-last-url') || ''; } catch (e) {}
+  $('d2m-url').addEventListener('change', () => { try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {} });
+  // progress: steps, bar, status pill
+  const STAGES = [['read', 'Read'], ['check', 'Check'], ['qms', 'QMS'], ['sections', 'Sections'], ['slides', 'Slides'], ['questions', 'Questions'], ['order', 'Order'], ['export', 'Export'], ['validate', 'Validate']];
+  $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
+  const ui = {
+    status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; },
+    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; $('d2m-bar').classList.toggle('run', b); },
+    stage(k) { let hit = false; RUN.stage = k;
+      ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
+    progress(d, t, label) { $('d2m-fill').style.width = (t ? Math.round(d / t * 100) : 0) + '%'; $('d2m-cap1').textContent = t ? (label || '') : ''; $('d2m-cap2').textContent = t ? `${d} / ${t}` : ''; },
+  };
   const logEl = $('d2m-log');
   function log(html, kind) {
     const d = document.createElement('div');
     d.className = 'd2m-line' + (kind ? ' ' + kind : '');
-    d.innerHTML = html; logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight; return d;
+    d.innerHTML = html; logEl.appendChild(d); logEl.scrollTop = logEl.scrollHeight; RUN.last = Date.now(); return d;
   }
-  function ask(label, extra = [], stopLabel = 'Stop') { // returns a promise resolved by Continue / Stop
+  // Before/after check for a step: the tool's own count before and after, against what the step meant to add.
+  function countCheck(what, before, after, added) {
+    const ok = after - before === added;
+    log(`${esc(what)}: ${before} → ${after} ${ok ? '✓' : `⚠ expected +${added}, got ${after - before >= 0 ? '+' : ''}${after - before}. Check the session in the tool.`}`, ok ? 'ok' : 'warn');
+    return ok;
+  }
+  function ask(label, extra = [], stopLabel = 'Stop') { // returns a promise resolved by Continue / Stop (also the panel's ■ Stop)
     const a = $('d2m-actions'); a.innerHTML = '';
+    const was = $('d2m-ptxt').textContent; ui.status('waiting', 'Waiting for you'); RUN.waiting = true;
     return new Promise(res => {
+      const done = v => { a.innerHTML = ''; RUN.waiting = false; RUN.cancelAsk = null; if (RUN.active) ui.status('running', was === 'Waiting for you' ? 'Running' : was); res(v); };
       const go = document.createElement('button'); go.textContent = label; go.className = 'd2m-btn primary';
       const stop = document.createElement('button'); stop.textContent = stopLabel; stop.className = 'd2m-btn';
-      go.onclick = () => { a.innerHTML = ''; res(true); }; stop.onclick = () => { a.innerHTML = ''; res(false); };
+      go.onclick = () => done(true); stop.onclick = () => done(false);
+      RUN.cancelAsk = () => done(false);
       extra.forEach(x => a.appendChild(x)); a.appendChild(stop); a.appendChild(go);
     });
   }
+  // "still waiting" note when nothing has happened for 90 s during a run (not while waiting for the person)
+  setInterval(() => {
+    if (RUN.active && !RUN.waiting && Date.now() - RUN.last > 90000) {
+      log(`⏳ Still waiting${RUN.lastCall ? ` for the tool (${esc(RUN.lastCall)})` : ''}: ${Math.round((Date.now() - RUN.last) / 1000)} s with no answer. Press ■ Stop to stop here.`, 'warn');
+      RUN.last = Date.now() - 45000;
+    }
+  }, 15000);
   const btn = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.className = 'd2m-btn'; b.onclick = fn; return b; };
   // Checkpoint between steps: says what was done and what comes next; Continue or Stop.
   let stepNo = 0;
@@ -188,8 +291,9 @@
     const box = log(`<div class="d2m-cp"><b>Checkpoint ${stepNo}</b>
       ${done ? `<div>✔ Done: ${done}</div>` : ''}<div>➜ Next: ${next}</div></div>`);
     box.scrollIntoView({ block: 'nearest' });
+    RUN.what = label;
     const go = await ask(`Continue: ${label}`, extra);
-    if (!go) log(`Stopped at checkpoint ${stepNo}. ${ifStopped}`, 'warn');
+    if (!go) { log(`Stopped at checkpoint ${stepNo}. ${ifStopped}`, 'warn'); RUN.outcome = 'stopped'; }
     return go;
   }
   // Run a step; if it fails, show the error with Retry / Stop. Retry runs the same step again with everything
@@ -215,7 +319,7 @@
   async function unzip(buf) {
     const dv = new DataView(buf.buffer); let e = -1;
     for (let i = buf.length - 22; i >= 0; i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
-    if (e < 0) throw new Error('The deck export is not a valid file. Is the deck shared as “Anyone with the link”?');
+    if (e < 0) throw new Error('The deck export is not a valid file. Check that you can open the deck in Google Slides with your Nagwa account.');
     const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const files = {};
     for (let k = 0; k < n; k++) {
       const meth = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), ln = dv.getUint16(p + 28, true), ex = dv.getUint16(p + 30, true), cm = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
@@ -246,7 +350,7 @@
     else if (bu) bullet = bu.localName === 'buAutoNum' ? 'ol' : 'ul';
     return { text: text.trim(), html: html.trim(), tex: tex.trim(), bullet };
   }
-  const deckIdOf = url => { const m = url.match(/\/presentation\/d\/([\w-]{20,})/); if (!m) throw new Error('That is not a Google Slides link.'); return m[1]; };
+  const deckIdOf = url => { const m = url.match(/\/presentation\/(?:u\/\d+\/)?d\/([\w-]{20,})/); /* also /u/1/d/… links (several Google accounts) */ if (!m) throw new Error('That is not a Google Slides link.'); return m[1]; };
   // Through the extension (your Google sign-in: decks shared inside Nagwa work); else a public download (bookmark behaviour).
   function bridgeFetch(url) {
     return new Promise((resolve, reject) => {
@@ -254,7 +358,7 @@
       const on = e => {
         if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch-result' || e.data.id !== id) return;
         window.removeEventListener('message', on); clearTimeout(t);
-        e.data.ok ? resolve(new Uint8Array(e.data.bytes)) : reject(Object.assign(new Error(e.data.error || 'HTTP ' + e.data.status), { status: e.data.status }));
+        e.data.ok ? resolve(Object.assign(new Uint8Array(e.data.bytes), { fileName: e.data.fileName || '' })) : reject(Object.assign(new Error(e.data.error || 'HTTP ' + e.data.status), { status: e.data.status }));
       };
       const t = setTimeout(() => { window.removeEventListener('message', on); reject(new Error('timed out')); }, 180000);
       window.addEventListener('message', on);
@@ -279,7 +383,7 @@
   const DECK_WRITER_URL = '';
   const deckWriterUrl = () => { try { return localStorage.getItem('d2m-writer-url') || DECK_WRITER_URL; } catch (e) { return DECK_WRITER_URL; } };
   async function callWriter(writerUrl, payload) {
-    if (!document.documentElement.dataset.d2mBridge) throw new Error('the extension is not connected to this page; reload the page and click the extension icon');
+    if (!document.documentElement.dataset.d2mBridge) throw new Error(`${VIA_US ? 'Tampermonkey' : 'the extension'} is not connected to this page; reload the page and ${HOW}`);
     const r = await bridgeCall('writer-call', { url: writerUrl, payload });
     if (r.needsAuth) throw Object.assign(new Error('the Deck writer needs your permission once. Press “Allow the Deck writer”, choose your Nagwa account and press Allow in that tab, close it, then press Retry.'),
       { openUrl: writerUrl, openLabel: 'Allow the Deck writer' });
@@ -294,15 +398,19 @@
       try { return await bridgeFetch(url); } catch (e) { bridgeErr = e; }
     }
     const r = await fetch(url, { credentials: 'omit' }).catch(() => null);
-    if (r && r.ok) return new Uint8Array(await r.arrayBuffer());
+    if (r && r.ok) {
+      const cd = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/i.exec(cd), m2 = /filename="?([^";]+)"?/i.exec(cd);
+      return Object.assign(new Uint8Array(await r.arrayBuffer()), { fileName: m ? decodeURIComponent(m[1]) : (m2 ? m2[1] : '') });
+    }
     throw new Error(bridgeErr
-      ? `Could not download the deck with your Google account (${bridgeErr.message}). Check that you can open it in Google Slides with the account signed in to this browser.`
-      : `Could not download the deck (HTTP ${r ? r.status : 'network error'}). Share it as “Anyone with the link”.`);
+      ? `Could not download the deck with your Google sign-in (${bridgeErr.message}). Check that you can open it in Google Slides with your Nagwa account, and that this account is signed in to Chrome.`
+      : `Could not download the deck (HTTP ${r ? r.status : 'network error'}). Reload the Session tool tab and ${HOW} again; if it still fails, check that the deck is shared inside Nagwa or with you.`);
   }
   async function readDeck(url) {
     const deckId = deckIdOf(url);
-    const z = await unzip(await fetchDeckExport(deckId));
-    if (!z['ppt/presentation.xml']) throw new Error('Could not read the deck. Share it as “Anyone with the link”.');
+    const pptx = await fetchDeckExport(deckId);
+    const z = await unzip(pptx);
+    if (!z['ppt/presentation.xml']) throw new Error('Could not read the deck. Check that you can open it in Google Slides with your Nagwa account.');
     const pres = xml(await z['ppt/presentation.xml']()), rels = xml(await z['ppt/_rels/presentation.xml.rels']());
     const target = {}; for (const rel of rels.getElementsByTagName('Relationship')) target[rel.getAttribute('Id')] = rel.getAttribute('Target');
     const order = [...pres.getElementsByTagNameNS(PNS, 'sldId')].map(s => 'ppt/' + target[s.getAttributeNS(R, 'id')]);
@@ -344,6 +452,10 @@
       notes = notes.split('\n').map(l => l.replace(/^\s*engagement\s*:\s*/i, '')).join('\n').trim();
       slides.push({ n: idx + 1, shapes, tables, images, pics, blocks, groups: images - pics.length, notes });
     }
+    // kept for the MMT deck validation: the file itself and the deck's title (MMT checks the name, e.g. EG_G04_T1_English_S21_Regular)
+    slides.pptx = pptx;
+    if (z['docProps/core.xml']) { const t = xml(await z['docProps/core.xml']()).getElementsByTagNameNS('http://purl.org/dc/elements/1.1/', 'title')[0]; slides.title = t ? t.textContent.trim() : ''; }
+    if (!slides.title && pptx.fileName) slides.title = pptx.fileName.replace(/\.pptx$/i, '');
     return slides;
   }
 
@@ -650,51 +762,201 @@
     return { jobId, job };
   }
 
-  /* ---------- 5. validate an MT package (quality team's rules, mtvalidate.js) ---------- */
-  // API checks (season, section API, Rule 40/60, question API) need data from the signed-in tools;
-  // that adapter is not written yet, so they show as skipped (like validate_mt.py --no-api).
-  const MTV_API = null;
-  async function validatePackage(bytes, sessionId) {
-    if (!window.MTValidate) { log('The validator is not loaded. Reload the page and click the extension again.', 'err'); return null; }
-    const line = log('Validating the MT package…');
-    const r = await window.MTValidate.validateMtZip(bytes, { sessionId, api: MTV_API });
-    line.remove();
-    const rows = window.MTValidate.issueRows(r);
-    log(`Validation of ${esc(r.session_id || 'package')}: ${r.status === 'valid' ? 'VALID' : `INVALID, ${rows.length} issue(s)`} · PDF pages ${r.expected_pages ?? '?'} expected / ${r.actual_pages ?? '?'} found`, r.status === 'valid' ? 'ok' : 'err');
-    for (const [name, errs] of r.steps) {
-      if (errs.length === 1 && errs[0] === '(skipped)') continue;
-      const real = errs.filter(e => e !== '(skipped)');
+  /* ---------- 5. validations from the MMT tool (mmt-validate.js) ---------- */
+  // The MMT tool (github.com/farouknagwa/mmt) holds the team's full validations: the deck before anything is built,
+  // and the exported MT package. Its code calls Nagwa's APIs with keys; here every call it makes goes through mmtFetch,
+  // which answers from the person's own signed-in tools. No keys. A call with no signed-in route is "not checked".
+  const mmtApi = { samples: {}, missing: {}, failed: {}, bad: {} };
+  const mmtJson = (status, body) => new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  // Each route checks that the answer has the shape MMT reads; if not, the check is "not checked" (never a false issue).
+  // A wrong shape answers 404 so MMT doesn't retry with waits; the results are then cleaned (see validatePackage / validateDeckMmt).
+  async function mmtQuestion(id) {
+    const j = await api(`/fetch-parent-question/${id}`, undefined, QAT).catch(e => { if (e.status === 404) return null; throw e; });
+    const q = j && (isObj(j.data) ? j.data : j);
+    if (!q || (!q.section_id && !q.type && !q.question_id)) return { notFound: true };
+    if (!Array.isArray(q.type)) return { bad: true, sample: j };
+    return { q: { question_id: id, ...q } };
+  }
+  const MMT_ROUTES = [
+    // metasession details (MMT: admin.classes.nagwa.com/api/v1/metasessions/{id}/ → {success, data}); MMT reads nested objects (grade.url_text, language.iso_code…)
+    { kind: 'metasession', re: /^https:\/\/admin\.classes\.nagwa\.com\/api\/v1\/metasessions\/(\d{12})\/?$/,
+      get: async m => { const j = await api(`/session-metadata?session_id=${m[1]}`); const d = j.adminMetadata;
+        if (!d) return { notFound: true };
+        if (!isObj(d.grade) || !(isObj(d.language) || /^[a-z]{2}$/.test(String(d.language || '')))) return { bad: true, sample: d };
+        return { body: { success: true, data: d }, sample: d }; } },
+    // QMS section (MMT: qms-api.nagwa.com/v1/sections/{id}) — the Questions tool's fetch-section
+    { kind: 'section', re: /^https:\/\/qms-api\.nagwa\.com\/v1\/sections\/(\d{12})$/,
+      get: async m => { const d = (await api(`/fetch-section/${m[1]}`, undefined, QAT)).data;
+        if (!d) return { notFound: true };
+        if (!Array.isArray(d.question_ids)) return { bad: true, sample: d };
+        return { body: d }; } },
+    // QMS question (MMT: qms-api.nagwa.com/v1/questions/{id}) — the Questions tool's fetch-parent-question
+    { kind: 'question', re: /^https:\/\/qms-api\.nagwa\.com\/v1\/questions\/(\d{12})$/,
+      get: async m => { const r = await mmtQuestion(m[1]); return r.q ? { body: r.q } : r; } },
+    // QMS question metadata, many at once (MMT: POST qms-api.nagwa.com/v1/questions/metadata {question_ids}) — one fetch-parent-question each
+    { kind: 'questions-metadata', method: 'POST', re: /^https:\/\/qms-api\.nagwa\.com\/v1\/questions\/metadata$/,
+      get: async (m, init) => { const ids = (JSON.parse(init.body || '{}').question_ids || []).map(String);
+        const out = [];
+        for (const id of ids) { const r = await mmtQuestion(id); if (r.bad) return r; if (r.q) out.push(r.q); }
+        return { body: out }; } },
+    // Never answered: 12digit.nagwa.com (MMT mints new slide IDs there while building the XML; a check must not use up IDs).
+  ];
+  async function mmtFetch(url, init = {}) {
+    if (RUN.stop && !RUN.critical) return mmtJson(404, { error: 'stopped' });  // answer at once so MMT doesn't retry with waits
+    const u = String(url), method = (init.method || 'GET').toUpperCase();
+    const route = MMT_ROUTES.find(r => (r.method || 'GET') === method && r.re.test(u));
+    const kind = route ? route.kind : u.replace(/^https:\/\/([^/?]+)\/(?:api\/)?(?:v1\/)?([a-z-]+(?:\/[a-z-]+)?).*$/i, '$1/$2');
+    if (!route) { mmtApi.missing[kind] = (mmtApi.missing[kind] || 0) + 1; return mmtJson(404, { error: 'no signed-in route for this check yet' }); }
+    if (mmtApi.bad[kind]) return mmtJson(404, { error: 'answer shape not confirmed' });
+    try {
+      const r = await route.get(u.match(route.re), init);
+      if (r.bad) { mmtApi.bad[kind] = true; mmtApi.samples[kind] = { url: u, unexpectedShape: true, body: r.sample }; return mmtJson(404, { error: 'answer shape not confirmed' }); }
+      if (r.notFound) return mmtJson(404, { error: 'not found' });
+      if (!mmtApi.samples[kind]) mmtApi.samples[kind] = { url: u, body: r.sample || r.body };
+      return mmtJson(200, r.body);
+    } catch (e) {
+      if (e.status === 404 || e instanceof Stopped) return mmtJson(404, { error: 'not found' });
+      mmtApi.failed[kind] = (mmtApi.failed[kind] || 0) + 1;
+      return mmtJson(e.status || 502, { error: e.message });
+    }
+  }
+  const mmtReset = () => { mmtApi.missing = {}; mmtApi.failed = {}; mmtApi.bad = {}; };
+  const mmtUnusable = kinds => kinds.filter(k => mmtApi.bad[k] || mmtApi.failed[k] || mmtApi.missing[k]);
+  function mmtApiReport() {
+    const miss = Object.entries(mmtApi.missing), fail = Object.entries(mmtApi.failed), bad = Object.keys(mmtApi.bad);
+    if (bad.length) log(`Not checked: the signed-in tools answered ${bad.map(esc).join(', ')} in a form the MMT checks don't read yet. Press “Copy API samples” and send them to Claude Code to connect them.`, 'warn');
+    if (miss.length) log(`Not checked (no signed-in route yet): ${miss.map(([k, n]) => `${esc(k)} ×${n}`).join(', ')}.`, 'warn');
+    if (fail.length) log(`Signed-in tool calls that failed: ${fail.map(([k, n]) => `${esc(k)} ×${n}`).join(', ')}.`, 'warn');
+    log('The approved skips (skipping_validations sheet) are not loaded yet: an issue listed here may be one the quality team has approved.');
+    if (Object.keys(mmtApi.samples).length) {
+      const text = JSON.stringify({ mmtCommit: window.MMTValidate && window.MMTValidate.mmtCommit, samples: mmtApi.samples }, null, 1);
+      const b = btn('Copy API samples (to confirm the connection)', async () => { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; });
+      log('').appendChild(b);
+    }
+  }
+  function showIssues(title, groups) {
+    for (const [name, errs, kind] of groups) {
+      const real = (errs || []).filter(e => e && e !== '(skipped)');
       if (!real.length) continue;
       log(`${esc(name)}:`, 'h');
-      for (const e of real) log(`• ${esc(e)}${window.MTValidate.isAutoFixableIssue(e) ? ' <span class="d2m-pill">auto-fixable</span>' : ''}`, 'err');
+      for (const e of real.slice(0, 60)) log(`• ${esc(e)}${kind !== 'warn' && window.MTValidate && window.MTValidate.isAutoFixableIssue(e) ? ' <span class="d2m-pill">auto-fixable</span>' : ''}`, kind || 'err');
+      if (real.length > 60) log(`… and ${real.length - 60} more (in the CSV).`, kind || 'err');
     }
-    const skipped = r.steps.filter(([, e]) => e.length === 1 && e[0] === '(skipped)').map(([n]) => n.replace(/ - .*/, ''));
-    if (skipped.length) log(`Not checked yet (need the API connection, next version): season, ${skipped.join(', ')}, Rule 40/60.`);
-    if (rows.length) {
-      const q = v => `"${String(v).replace(/"/g, '""')}"`;
-      const csv = 'stage,category,auto_fixable,message,suggested_action\n' + rows.map(x => [x.stage, x.category, x.auto_fixable ? 'yes' : 'no', x.message, x.suggested_action].map(q).join(',')).join('\n');
-      log(`<a download="${esc(r.session_id || 'mt')}_validation.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent('﻿' + csv)}">Download the issues (CSV)</a>`);
+  }
+  const csvLink = (fileName, rows) => {
+    const q = v => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = 'stage,category,auto_fixable,message,suggested_action\n' + rows.map(x => [x.stage, x.category || '', x.auto_fixable ? 'yes' : 'no', x.message, x.suggested_action || ''].map(q).join(',')).join('\n');
+    log(`<a download="${esc(fileName)}" href="data:text/csv;charset=utf-8,${encodeURIComponent('﻿' + csv)}">Download the issues (CSV)</a>`);
+  };
+
+  // 5a. the deck, before anything is built (MMT "Validate only": tags, CSV rows, metasession, sections, QMS questions, XML)
+  async function validateDeckMmt(slides) {
+    if (!window.MMTValidate) { log(`The MMT validations are not loaded. Reload the page and ${HOW} again.`, 'err'); return null; }
+    if (!slides.pptx) return null;
+    mmtReset();
+    const line = log('Checking the deck with the MMT tool\'s rules…');
+    const r = await window.MMTValidate.validateDeck(slides.pptx, { name: slides.title || '', fetchFn: mmtFetch, log: (...a) => console.debug('[MMT]', ...a) });
+    line.remove();
+    // what depends on an API answer that couldn't be used is "not checked", not an issue
+    if (mmtUnusable(['questions-metadata']).length && r.missingQuestionErrors.length) {
+      log(`Not checked: whether ${r.missingQuestionErrors.length} question(s) exist in QMS (and so the package XML, which MMT only builds when none are missing).`, 'warn');
+      r.missingQuestionErrors = [];
     }
+    // MMT reads the slides only after it has the session details: without usable details almost nothing was checked
+    r.notChecked = mmtUnusable(['metasession']).length > 0;
+    if (r.notChecked) {
+      const dep = e => /metasession (data|API)|from API/i.test(e);
+      r.sectionErrors = r.sectionErrors.filter(e => !dep(e)); r.metasessionErrors = r.metasessionErrors.filter(e => !dep(e));
+      log('Not checked: the deck rules need the session details from the signed-in tools, and they could not be used (see below).', 'warn');
+    }
+    r.passed = ['pptxErrors', 'csvErrors', 'metasessionErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors'].every(k => !r[k].length);
+    const groups = [['Deck / slides', r.pptxErrors], ['Slide rows', r.csvErrors], ['Session details', r.metasessionErrors],
+      ['Sections', r.sectionErrors], ['Questions missing in QMS', r.missingQuestionErrors], ['Package XML (as it would be built)', r.xmlOutputErrors],
+      ['Sections (warnings)', r.sectionWarnings, 'warn'], ['Package XML (warnings)', r.xmlOutputWarnings, 'warn']];
+    const n = groups.filter(g => g[2] !== 'warn').reduce((a, g) => a + g[1].length, 0);
+    const verdict = !r.passed ? `${n} issue(s)` : r.notChecked ? 'NOT CHECKED' : 'PASSED';
+    log(`Deck check (MMT rules, deck name “${esc(r.pptxName.replace(/\.pptx$/, ''))}”): ${verdict}`, !r.passed ? 'err' : r.notChecked ? 'warn' : 'ok');
+    showIssues('deck', groups);
+    mmtApiReport();
+    const rows = groups.flatMap(([stage, errs, kind]) => errs.map(m => ({ stage: stage + (kind ? ' (warning)' : ''), message: m })));
+    if (rows.length) csvLink(`${r.metasessionId || 'deck'}_deck_check.csv`, rows);
+    return r;
+  }
+
+  // 5b. the exported MT package (MMT "MT Validation" = validate_mt.py all, with the API steps through mmtFetch)
+  async function validatePackage(bytes, sessionId) {
+    if (!window.MMTValidate && !window.MTValidate) { log(`The validator is not loaded. Reload the page and ${HOW} again.`, 'err'); return null; }
+    const line = log('Validating the MT package…');
+    mmtReset();
+    let r;
+    if (window.MMTValidate) {
+      r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: mmtFetch });
+      const unusable = mmtUnusable(['metasession', 'section', 'question']);
+      if (unusable.length) {  // results built on unusable answers would show false issues: run the offline checks only
+        r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: null });
+        log(`API checks not run (${unusable.map(esc).join(', ')} not usable yet): season, section API, Rule 40/60 and question API checks are “not checked”.`, 'warn');
+      }
+    }
+    // Deck → MT's own port of validate_mt.py (offline checks) is still run: it catches an empty .mp4, which MMT misses
+    const own = window.MTValidate ? await window.MTValidate.validateMtZip(bytes, { sessionId, api: null }) : null;
+    if (!r) r = own;
+    else if (own) {
+      const extra = own.errors.filter(e => !r.errors.includes(e) && !/^XML is not well-formed/.test(e) && !/question_id 'None'/.test(e));
+      if (extra.length) { r.steps.push(['Deck → MT own check', extra]); r.errors.push(...extra); r.status = 'invalid'; }
+    }
+    line.remove();
+    // a package that can't be opened at all (not a zip, XML missing or broken) has errors but no steps: show them as one
+    if (!(r.steps || []).length && (r.errors || []).length) r.steps = [['Package', r.errors.slice()]];
+    const rows = window.MTValidate ? window.MTValidate.issueRows(r) : r.errors.map(m => ({ stage: '', message: m }));
+    log(`Validation of ${esc(r.session_id || 'package')}: ${r.status === 'valid' ? 'VALID' : `INVALID, ${rows.length} issue(s)`} · PDF pages ${r.expected_pages ?? '?'} expected / ${r.actual_pages ?? '?'} found`, r.status === 'valid' ? 'ok' : 'err');
+    showIssues('package', r.steps.map(([name, errs]) => [name, errs]));
+    if (window.MMTValidate) mmtApiReport();
+    if (rows.length) csvLink(`${r.session_id || 'mt'}_validation.csv`, rows);
     return r;
   }
   $('d2m-val').onclick = () => $('d2m-val-file').click();
   $('d2m-val-file').onchange = async e => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
-    logEl.innerHTML = '';
+    logEl.innerHTML = ''; $('d2m-actions').innerHTML = '';
     const m = f.name.match(/(\d{12})/);
+    ui.busy(true); ui.stage('validate'); ui.status('running', 'Validating');
+    let ok = true;
     try { await validatePackage(new Uint8Array(await f.arrayBuffer()), m ? m[1] : ''); }
-    catch (err) { log(esc(err.message), 'err'); console.error(err); }
+    catch (err) { ok = false; log(esc(err.message), 'err'); console.error(err); }
+    finally { ui.busy(false); ui.stage(ok ? 'done' : 'validate'); ui.status(ok ? 'done' : 'error', ok ? 'Validated' : 'Error'); }
   };
 
   /* ---------- main flow ---------- */
-  $('d2m-read').onclick = () => run().catch(e => {
-    if (e instanceof Stopped) { log(esc(e.message), 'warn'); return; }
-    log(esc(e.message), 'err'); console.error(e);
-  });
-  async function run() {
+  // Dry run / Build: the same run; Dry run changes nothing. The status pill and steps follow the run; ■ Stop works any time.
+  async function start(dry) {
+    if (RUN.active) return;
+    Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '' });
+    try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}
+    ui.busy(true); ui.stage(null); ui.progress(0, 0); ui.status('running', dry ? 'Dry run' : 'Building');
+    try { await run(dry); }
+    catch (e) {
+      if (e instanceof Stopped) { log(esc(e.message), 'warn'); RUN.outcome = 'stopped'; }
+      else { log(esc(e.message), 'err'); console.error(e); RUN.outcome = 'error'; }
+    } finally {
+      RUN.active = false; ui.busy(false); ui.progress(0, 0);
+      const o = RUN.outcome || (RUN.stop ? 'stopped' : 'done');
+      if (o === 'done') ui.stage('done');
+      ui.status(o === 'done' ? 'done' : o, { done: dry ? 'Dry run done' : 'Done', stopped: 'Stopped', error: 'Error' }[o] || o);
+    }
+  }
+  $('d2m-dryrun').onclick = () => start(true);
+  $('d2m-build').onclick = () => start(false);
+  $('d2m-stop').onclick = () => {
+    RUN.stop = true; ui.status('stopped', RUN.critical ? 'Stopping after this step…' : 'Stopping…');
+    if (!RUN.critical) for (const z of [...sleepers]) if (!z.critical) z.stop(stoppedHere());
+    if (RUN.cancelAsk) RUN.cancelAsk();
+  };
+  async function run(dry) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0;
-    const dry = $('d2m-dry').checked, url = $('d2m-url').value.trim();
+    const url = $('d2m-url').value.trim();
+    ui.stage('read');
     // both tools have their own sign-in; check before doing anything
     const signedIn = async (path) => (await fetch(path, { credentials: 'include' })).status !== 401;
     const satOk = await signedIn(`${SAT}/auth/session`), qatOk = await signedIn(`${QAT}/session-tags`);
@@ -718,11 +980,16 @@
         }
       } catch (e) { log(`Could not read the deck's comments (${esc(e.message)}). Pictures without an ID or link in their alt text will be missing.`, 'warn'); }
     }
+    ui.stage('check');
     const pl = plan(slides);
     const sid = pl.metasessionId;
     if (!/^\d{12}$/.test(sid || '')) throw new Error('No 12-digit metasession_id found on the title slide.');
     const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
+    // the deck against the MMT tool's rules, before anything changes
+    const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
+    if (deckCheck && !deckCheck.passed && !dry &&
+      !await checkpoint('Deck checked with the MMT rules: issues found (above).', 'build anyway, or stop and fix the deck first', 'build anyway', 'Nothing was changed. Fix the deck, then press Read deck again.')) return;
     if (admin.language && admin.language !== 'en') pl.warnings.push(`Session language is “${admin.language}”. This version is built and tested for English sessions.`);
     const qs = pl.items.filter(i => i.kind === 'q'), sl = pl.items.filter(i => i.kind === 's');
     // Never create a question twice:
@@ -889,6 +1156,7 @@
     // new questions → QMS
     const idMap = [];
     if (newQs.length) {
+      ui.stage('qms');
       const bySec = new Map(); newQs.forEach(q => { const k = q.sec.sectionId; if (!bySec.has(k)) bySec.set(k, []); bySec.get(k).push(q); });
       const fr = await qatFrame();
       try {
@@ -919,10 +1187,11 @@
           // Sending is never repeated automatically (a second send could duplicate questions in QMS).
           // Retry is offered only when the job was never created (no job ID came back).
           const { jobId, job } = await attempt(`Send ${list.length} question(s) to QMS`, async () => {
-            try { return await qatSend(fr); }
-            catch (e) { if (e.notPosted) throw e; throw new Stopped(`Send to QMS stopped: ${e.message} The questions may already be in QMS, so the extension will not send them again by itself. Reading the deck again is safe only after checking QMS.`); }
+            try { return await critical(() => qatSend(fr)); }
+            catch (e) { if (e.notPosted) throw e; throw new Stopped(`Send to QMS stopped: ${e.message} The questions may already be in QMS, so Deck → MT will not send them again by itself. Reading the deck again is safe only after checking QMS.`); }
           }, 'The Send button did not send anything, so Retry cannot create duplicates.');
           const st = (job.job_status_payload || job.file_status_payload || {}).questions || [];
+          if (new Set(st.map(x => String(x.id || x.question_id || '').split('.')[0])).size !== list.length) log(`QMS job ${jobId} holds ${st.length} question(s) for the ${list.length} sent. ⚠ Check the job in QMS.`, 'warn');
           const bad = st.filter(x => x.status !== 'passed' && x.status !== 'pending_graphics');
           if (bad.length) throw new Error(`QMS job ${jobId}: ${bad.length} question(s) did not pass: ${bad.map(b => b.id + ' ' + (b.status) + (b.error ? ' (' + b.error + ')' : '')).join('; ')}`);
           st.filter(x => x.status === 'pending_graphics').forEach(x => pendingGraphics.add(x.id));
@@ -932,7 +1201,7 @@
           // put the real IDs back into the deck, on the slides where the temporary IDs were
           await writeIdsToDeck(url, list.map(q => [q.tmp, q.id]));
           const open = btn('Open the QMS job', () => window.open(`https://qms.nagwa.com/questions/${jobId}`, '_blank'));
-          log('Publish now: open the QMS job, click the extension icon there (it ticks every question), press Publish, then come back and press Continue.');
+          log(`Publish now: open the QMS job, ${HOW} there (it ticks every question), press Publish, then come back and press Continue.`);
           if (!await ask('I published them — Continue', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
         }
       } finally { fr.f.remove(); }
@@ -945,8 +1214,10 @@
       `add ${pl.sections.length} section(s) to the session${temp.size ? ` and ${temp.size} Temp section(s) for questions from other sections` : ''}.`,
       'add sections', `The session was not changed.${newQs.length ? ' The new questions stay in QMS.' : ''}`)) return;
     log('Building the session…', 'h');
+    ui.stage('sections');
     sess = await getSession(sid);
     const have = new Set((sess.sections || []).map(s => s.sectionId));
+    const secBefore = (sess.sections || []).length; let secAdded = 0;
     // say which section failed and what QMS says about it
     // the draft's own settings (everything except the big lists), for diagnosis
     function draftSettings(s) { return Object.fromEntries(Object.entries(s || {}).filter(([k]) => !/^(items|slideRefs|sections|slides|questions)$/.test(k))); }
@@ -994,25 +1265,30 @@
     const sectionIn = async id => ((await getSession(sid)).sections || []).some(x => x.sectionId === id);
     const addOnce = (id, type) => attempt(`Add section ${id}`, async () => { if (await sectionIn(id)) return; await addSection(id, type); });
     for (const s of pl.sections) {
-      if (!have.has(s.sectionId)) { await addOnce(s.sectionId, s.type && s.type !== 'regular' ? s.type : null); have.add(s.sectionId); }
+      if (!have.has(s.sectionId)) { await addOnce(s.sectionId, s.type && s.type !== 'regular' ? s.type : null); have.add(s.sectionId); secAdded++; }
       else await attempt(`Refresh section ${s.sectionId}`, async () => { sess = await getSession(sid); await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId: s.sectionId, expectedRevision: sess.revision, apply: true }); });
     }
-    for (const t of temp.keys()) if (!have.has(t)) { await addOnce(t, 'temp'); have.add(t); }
+    for (const t of temp.keys()) if (!have.has(t)) { await addOnce(t, 'temp'); have.add(t); secAdded++; }
     log(`Sections ready (${have.size}).`, 'ok');
+    countCheck('Sections in the session', secBefore, ((await getSession(sid)).sections || []).length, secAdded);
 
     // slides
     if (!await checkpoint(`${have.size} section(s) are in the session.`,
       `build and add ${sl.length} explanation slide(s) (text, tables${sl.some(s => (s.blocks || []).some(b => b.type === 'image')) ? ', images' : ''}).`,
       'build slides', 'The sections are in the session; no slides were built.' + RESTART)) return;
+    ui.stage('slides');
     sess = await getSession(sid);
     const titles = Object.fromEntries((sess.sections || []).map(s => [s.sectionId, s.title]));
     let placeholders = 0;
+    const slidesOf = x => (x.items || []).filter(i => i.kind === 'slide').length;
+    const slBefore = slidesOf(sess); let slBuilt = 0;
     for (const [i, s] of sl.entries()) {
       if (s.slideId) { // built by an earlier run that stopped part-way
         placeholders += (s.blocks || []).filter(b => b.type === 'image' && b.source && b.source.kind === 'link').length;
         log(`Slide ${s.n} (${i + 1}/${sl.length}): already built earlier as ${s.slideId}.`);
         continue;
       }
+      ui.progress(i, sl.length, 'Building slides');
       const line = log(`Slide ${s.n} (${i + 1}/${sl.length}): compiling…`);
       let ew = null, ph = 0; // kept across retries: a slide that was saved before the error is not built again
       const inSession = async () => !!ew && ((await getSession(sid)).items || []).some(x => x.kind === 'slide' && x.slideId === ew.slideId);
@@ -1026,9 +1302,11 @@
         await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
       });
       placeholders += ph;
-      s.slideId = ew.slideId; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓ <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
+      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓ <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
     }
 
+    ui.progress(0, 0);
+    countCheck('Slides in the session', slBefore, slidesOf(await getSession(sid)), slBuilt);
     // questions, in deck order, anchored after the item before them
     const useQs = qs.filter(q => !q.blocked);
     if (!await checkpoint(`${sl.length} slide(s) built and added.`,
@@ -1042,8 +1320,12 @@
       if (!run || run.sec !== it.sec.sectionId) { run = { sec: it.sec.sectionId, anchor, qs: [] }; runs.push(run); }
       run.qs.push(it); prev = { kind: 'q', questionId: it.id, role: it.role, sec: it.sec.sectionId };
     }
+    ui.stage('questions');
+    let qAdded = 0, runN = 0;
     const questionsInSession = async () => new Set(((await getSession(sid)).items || []).filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
+    const qBefore = (await questionsInSession()).size;  // distinct questions (a multi-part question counts once)
     for (const r of runs) {
+      ui.progress(runN++, runs.length, 'Adding questions');
       // one retryable step per run; on Retry only the questions not yet in the session are added (the exact order is set later)
       await attempt(`Add ${r.qs.length} question(s) to section ${r.sec}`, async () => {
         const inS = await questionsInSession();
@@ -1063,14 +1345,18 @@
           res = await api('/new-session/questions/add-batch', body(todo));
         }
         if ((res.addedCount || 0) !== todo.length) throw new Error(`Only ${res.addedCount || 0} of ${todo.length} question(s) were added (${todo.map(q => q.id).join(', ')}).`);
-      }, newQs.length ? 'If the new questions are not published in QMS yet, publish them now (open the QMS job, click the extension icon there, press Publish), then press Retry.' : '');
+        qAdded += todo.length;
+      }, newQs.length ? `If the new questions are not published in QMS yet, publish them now (open the QMS job, ${HOW} there, press Publish), then press Retry.` : '');
     }
+    ui.progress(0, 0);
     log(`${useQs.length} question(s) placed.`, 'ok');
+    countCheck('Questions in the session', qBefore, (await questionsInSession()).size, qAdded);
 
     // exact order + teacher notes in one save
     if (!await checkpoint(`${useQs.length} question(s) placed.`,
       `put every item in the exact deck order and save the teacher notes (${pl.items.filter(i => i.notes && !i.blocked).length} item(s) have notes).`,
       'save order & notes', 'Slides and questions are in the session, but the order may differ from the deck and teacher notes were not saved.' + RESTART)) return;
+    ui.stage('order');
     const key = x => x.kind === 'slide' ? 's:' + x.slideId : 'q:' + x.questionId;
     const want = pl.items.filter(i => !i.blocked && !i.later).map(i => i.kind === 's' ? 's:' + i.slideId : 'q:' + i.id);
     const notes = {};
@@ -1392,7 +1678,7 @@
         if (!await checkpoint(`checked the deck: ${found.filter(f => f.slides.length).map(f => `<span class="mono">${esc(f.tmp)}</span> on slide ${f.slides.join(', ')}`).join(' · ') || 'none found'}.${missing.length ? ` Not found: ${missing.map(f => esc(f.tmp)).join(', ')}.` : ''}`,
           `write the ${found.length - missing.length} real question ID(s) into the deck, replacing the temporary IDs on those slides (nothing else in the deck changes).`,
           'write IDs into the deck', 'The deck was not changed. The CSV lists the new IDs.')) return;
-        const done = await attempt('Write the IDs into the deck', () => callWriter(writer, { action: 'replace-question-ids', deck, pairs }), 'Check that you can edit the deck, then press Retry.');
+        const done = await attempt('Write the IDs into the deck', () => critical(() => callWriter(writer, { action: 'replace-question-ids', deck, pairs })), 'Check that you can edit the deck, then press Retry.');
         // check it really happened: read the deck again
         const slides = await readDeck(deckUrl);
         const text = new Map(slides.map(s => [s.n, s.shapes.flat().map(p => p.text).join('\n')]));
@@ -1422,7 +1708,8 @@
       'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.',
       'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;
     const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
-    const ex = await attempt('Start Export', () => api('/new-session/export', { sessionId: sid, idempotencyKey: exportKey, teacherNotes: notes }));
+    ui.stage('export');
+    const ex = await attempt('Start Export', () => critical(() => api('/new-session/export', { sessionId: sid, idempotencyKey: exportKey, teacherNotes: notes })));
     const line = log('Exporting…');
     const st = await attempt('Follow the Export', async () => {
       let st;
@@ -1438,6 +1725,7 @@
     window.__d2m = { pl, meta, idMap };
 
     // validate the exported package
+    ui.stage('validate');
     log('Checking the MT package with the quality team\'s rules…', 'h');
     try {
       const mr = await fetch(`${SAT}/session/download-mt?sessionId=${sid}&t=${Date.now()}`, { credentials: 'include' });

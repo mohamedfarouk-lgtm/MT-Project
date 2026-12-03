@@ -1,6 +1,6 @@
-# Deck → MT — Chrome extension (v1.9)
+# Deck → MT — Chrome extension (v1.13)
 
-Replaces the Deck → MT bookmark (v1.8). Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
+Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
 ## Install (each person, once)
 1. Chrome → `chrome://extensions` → turn on **Developer mode** (top right).
@@ -12,10 +12,25 @@ Replaces the Deck → MT bookmark (v1.8). Same engine, same stops for your OK be
 
 ## Use
 Since v1.9.6 the extension works on the **beta** tools: https://beta-content-tools.nagwa.com/session-authoring-tool/ (sign in there; the beta Questions tool is used for new questions).
-- **Session Authoring Tool** (beta) tab → click the extension icon → the panel opens (same as the bookmark). Paste the deck link → **Read deck** (tick **Dry run** first to check without changing anything).
+- **Session Authoring Tool** (beta) tab → click the extension icon → the panel opens. Paste the deck link (shared inside Nagwa or with you is enough) → **Dry run** to check without changing anything, or **Build** to make the package (it stops for your OK before every step that changes something). **■ Stop** stops at any time.
 - **QMS job page** → click the extension icon → it ticks every question; you press **Publish**.
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
+
+## What's new in v1.12
+- **New panel** (same layout as the science team's Session Builder): Data source / Run / Progress / Log, a status pill (Ready · Building · Waiting for you · Done · Stopped · Error), a step tracker (Read → Check → QMS → Sections → Slides → Questions → Order → Export → Validate) with a progress bar, a dark log, and a header you can drag. The panel is in its own shadow root, so the page and the panel never affect each other.
+- **Dry run** and **Build** are separate buttons (no tick box).
+- **■ Stop at any time**, not only at checkpoints. Sending to QMS, starting the Export and writing IDs into the deck always finish first, so nothing is left half-sent.
+- **"Still waiting…"** in the log when the tool hasn't answered for 90 s.
+- **Before/after counts**: after adding sections, slides and questions the session is counted again (e.g. `Slides in the session: 0 → 12 ✓`, or `⚠ expected +12, got +11`); the QMS job's size is checked against what was sent.
+- The last deck link is remembered.
+- **Decks shared only inside Nagwa**: if Chrome has several Google accounts, the download tries each signed-in account until one can open the deck.
+
+## What's new in v1.11
+- **The MMT tool's validations** (https://farouknagwa.github.io/mmt/) run inside the extension:
+  - **Deck check** right after Read deck, before anything changes: tags, slide rows, title and contents slides, deck name vs session, session details, sections vs QMS, questions missing in QMS, and the package XML as it would be built. If it finds issues, a checkpoint asks whether to build anyway.
+  - **MT package check** after Export and with "Validate an MT zip…": MMT's copy of the quality team's validator, now **with the API checks** (season, sections, Rule 40/60, questions), answered from your signed-in tools. Checks with no signed-in route yet are listed as "not checked".
+  - **Copy API samples** (after a check) copies the answers the tools gave, so the connection can be confirmed.
 
 ## What's new in v1.10
 - **New look:** soft colours, follows your system's dark mode, collapsible (▾), calmer status messages.
@@ -26,7 +41,7 @@ Since v1.9.6 the extension works on the **beta** tools: https://beta-content-too
 ## What's new in v1.9 (vs bookmark v1.8)
 - Decks shared **only inside Nagwa** now work: the extension downloads the deck with the Google account signed in to Chrome (case 37). Public decks still work as before.
 - After **Export**, the MT package is downloaded and **validated automatically** (`mtvalidate.js`, identical to the Python validator on 61 test packages).
-- Not yet: the API checks (season, section API, Rule 40/60, question API) show as "not checked" until the adapter to the signed-in tools is written; picture comments are still read through the comments API (runs as Farouk, so his account must be able to open the deck — any deck shared inside Nagwa is fine).
+- (v1.10.2 note; since v1.11 the API checks go through the signed-in tools, see "What's new in v1.11".) Picture comments are still read through the comments API (runs as Farouk, so his account must be able to open the deck — any deck shared inside Nagwa is fine).
 
 ## Files
 | File | Role |
@@ -35,4 +50,5 @@ Since v1.9.6 the extension works on the **beta** tools: https://beta-content-too
 | `background.js` | Toolbar click → opens the panel; downloads the deck export with your Google sign-in (only `docs.google.com/presentation/d/<id>/export/pptx` is allowed) |
 | `bridge.js` | Passes deck downloads from the background to the page |
 | `engine.js` | The Deck → MT engine (was `deck2mt.js` v1.8), runs in the page |
+| `mmt-validate.js` | The MMT tool's validations, bundled (built by `../mmt/build.sh`, do not edit) |
 | `mtvalidate.js` | MT validator (JS port of `tools/mt-validation/`); tested by `../mtvalidate-tests/run-tests.ps1` |
