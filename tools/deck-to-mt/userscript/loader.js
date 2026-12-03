@@ -7,6 +7,12 @@
 // @match        https://qms.nagwa.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_info
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_deleteValue
+// @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
+// @grant        GM_openInTab
 // @grant        unsafeWindow
 // @connect      docs.google.com
 // @connect      googleusercontent.com
@@ -23,7 +29,8 @@
  *  - a small “Deck → MT” button (bottom right); pressing it puts the engine into the page (it must run in the page itself);
  *  - downloads the deck WITH the person's Google sign-in (decks shared only inside Nagwa), trying each signed-in Google account;
  *  - Deck writer calls (only its /exec URL, only replace-question-ids);
- *  - checks GitHub for a newer version and shows “Update” (Tampermonkey also checks by itself about once a day).
+ *  - checks GitHub for a newer version and shows “Update” (Tampermonkey also checks by itself about once a day);
+ *  - publishes a move / update job in QMS when the person chose “publish it for me” in the panel (only that job's questions).
  * Nothing is stored and no keys are used.
  */
 (function () {
@@ -81,17 +88,84 @@
     try { return { ok: true, data: JSON.parse(r.responseText) }; } catch (e) { return { ok: false, error: 'the Deck writer did not answer with JSON' }; }
   }
 
+  /* ---------- publish a QMS update job (moves, updates) after the person said so in the panel ---------- */
+  // Session tool side: the request is kept in Tampermonkey's storage (not in a link, so a link alone can never publish), a QMS tab
+  // opens on the job, and the QMS side below answers in the same storage. Only questions this run sent, only that job.
+  const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const PUB = 'd2m-publish', PUB_RES = 'd2m-publish-result', PUB_MAX = 15 * 60000;
+  function qmsPublish(jobId, ids) {
+    if (!JOB_ID.test(String(jobId || '')) || !Array.isArray(ids) || !ids.length || ids.length > 200 || !ids.every(x => /^\d{12}$/.test(String(x))))
+      return Promise.resolve({ ok: false, error: 'request not allowed' });
+    const nonce = Math.random().toString(36).slice(2) + Date.now();
+    GM_deleteValue(PUB_RES);
+    GM_setValue(PUB, { jobId, ids: ids.map(String), nonce, at: Date.now() });
+    const tab = GM_openInTab(`https://qms.nagwa.com/questions/update/questions/${jobId}`, { active: false, insert: true });
+    return new Promise(resolve => {
+      let lid = null;
+      let fin = false;
+      const end = res => { if (fin) return; fin = true; clearTimeout(t); if (lid !== null) GM_removeValueChangeListener(lid); GM_deleteValue(PUB); try { if (tab && tab.close) tab.close(); } catch (e) {} resolve(res); };
+      const t = setTimeout(() => end({ ok: false, error: 'QMS did not answer within 15 minutes (is the QMS tab still open, are you signed in to QMS?)' }), PUB_MAX);
+      lid = GM_addValueChangeListener(PUB_RES, (k, o, v) => { if (v && v.nonce === nonce) end({ ok: !!v.ok, error: v.error || '', published: v.published || 0 }); });
+    });
+  }
+
+  // QMS side: runs on the job page that qmsPublish opened (and only while its request is fresh)
+  async function qmsAutoPublish() {
+    const req = GM_getValue(PUB);
+    if (!req || !req.nonce || Date.now() - req.at > PUB_MAX) return;
+    const say = (res) => { GM_setValue(PUB_RES, { nonce: req.nonce, ...res }); };
+    if (/^\/login/.test(location.pathname)) return say({ ok: false, error: 'you are not signed in to QMS in this browser. Sign in to QMS, then try again.' });
+    const m = location.pathname.match(/^\/questions\/update\/questions\/([0-9a-f-]{36})$/i);
+    if (!m || m[1] !== req.jobId) return;
+    const note = document.createElement('div');
+    note.style.cssText = 'all:initial;position:fixed;left:16px;bottom:16px;z-index:2147483646;font:600 13px system-ui,sans-serif;background:#4f46e5;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+    note.textContent = `Deck → MT: publishing ${req.ids.length} question(s) of this job…`; document.body.appendChild(note);
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const cards = () => [...document.querySelectorAll('.question-card')].map(c => {
+      const id = ((c.querySelector('.question-card__id') || {}).textContent || '').replace(/\D/g, ''), b = c.querySelector('.question-card__publish-btn');
+      return { id, b, label: b ? b.textContent.trim() : '' };
+    });
+    const tabCount = name => { const b = [...document.querySelectorAll('.filter-tabs__button')].find(x => new RegExp('^\\s*' + name + '\\s*\\(').test(x.textContent)); const n = b && /\((\d+)\)/.exec(b.textContent); return n ? +n[1] : null; };
+    const want = new Set(req.ids), again = (what) => { GM_setValue(PUB, { ...req, [what]: (req[what] || 0) + 1 }); location.reload(); };
+    if (req.phase !== 'verify') {
+      // the job may still be processing: wait for all its questions (60 s per page load, reload up to 12 times).
+      // A card shows before QMS has finished the job (seen 2026-12-03: Publish then fails); ready = the job's questions are
+      // counted as Unpublished (or Published).
+      let cs = [];
+      const ready = () => (tabCount('Unpublished') || 0) + (tabCount('Published') || 0) >= want.size;
+      for (let i = 0; i < 60; i++) { cs = cards(); if ([...want].every(id => cs.some(c => c.id === id)) && ready()) break; await wait(1000); }
+      const missing = [...want].filter(id => !cs.some(c => c.id === id));
+      if (missing.length || !ready()) {
+        const all = tabCount('All'), pub = tabCount('Published');
+        if (all === want.size && pub === want.size) return say({ ok: true, published: pub });  // already published
+        if ((req.reloads || 0) < 12) return again('reloads');
+        return say({ ok: false, error: `the QMS job is not ready to publish${missing.length ? ` (question(s) ${missing.join(', ')} not shown)` : ''}: still processing, or it failed. Look at the job in QMS.` });
+      }
+      for (const c of cs.filter(c => want.has(c.id) && /^publish$/i.test(c.label))) { note.textContent = `Deck → MT: publishing ${c.id}…`; c.b.click(); await wait(2500); }
+      GM_setValue(PUB, { ...req, phase: 'verify' }); await wait(1500); location.reload(); return;
+    }
+    // after a reload: the job's questions must all be published (the job holds only the questions Deck → MT sent)
+    let all = null, pub = null;
+    for (let i = 0; i < 30; i++) { all = tabCount('All'); pub = tabCount('Published'); if (all) break; await wait(1000); }
+    const left = cards().filter(c => want.has(c.id) && /^publish$/i.test(c.label)).map(c => c.id);
+    if (all && pub === all && !left.length) { note.textContent = 'Deck → MT: published. You can close this tab.'; return say({ ok: true, published: pub }); }
+    if ((req.tries || 0) < 2) { GM_setValue(PUB, { ...req, phase: 'publish', tries: (req.tries || 0) + 1 }); location.reload(); return; }
+    say({ ok: false, error: `QMS shows ${pub ?? '?'} of ${all ?? '?'} question(s) published${left.length ? `; still unpublished: ${left.join(', ')}` : ''}.` });
+  }
+  if (location.host === 'qms.nagwa.com') qmsAutoPublish().catch(e => { const req = GM_getValue(PUB); if (req && req.nonce) GM_setValue(PUB_RES, { nonce: req.nonce, ok: false, error: String((e && e.message) || e) }); });
+
   // The engine (in the page) asks with window.postMessage, exactly as it asks the extension's bridge.js.
   page.addEventListener('message', async e => {
     if ((e.source !== page && e.source !== window) || e.origin !== location.origin || !e.data) return;
     const { __d2m: type, id } = e.data;
-    if (type !== 'deck-fetch' && type !== 'writer-call') return;
+    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish') return;
+    if (type === 'qms-publish' && !onSat()) return;
     let res;
-    try { res = type === 'deck-fetch' ? await deckFetch(e.data.url) : await writerCall(e.data.url, e.data.payload); }
+    try { res = type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
     catch (err) { res = { ok: false, error: String((err && err.message) || err) }; }
     page.postMessage({ __d2m: type + '-result', id, ...res }, location.origin);
   });
-  if (onSat()) root.dataset.d2mBridge = '1';
+  if (onSat()) { root.dataset.d2mBridge = '1'; root.dataset.d2mPublish = '1'; }
 
   /* ---------- the engine, put into the page on demand ---------- */
   const SAT_CODE = __SAT_CODE__;

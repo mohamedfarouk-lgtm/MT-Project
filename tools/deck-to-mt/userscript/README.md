@@ -15,6 +15,7 @@ If you used the Deck → MT Chrome extension before, remove it or leave it alone
 ## Use
 - Open the **Session Authoring Tool** (beta-content-tools.nagwa.com/session-authoring-tool/). A **Deck → MT** button is at the bottom right: press it to open the panel.
 - On a **QMS job page** the button is **Deck → MT: tick all questions** (it ticks every question; you press Publish yourself).
+- **Moves (Full Curriculum) and updates are published for you when you choose “publish it for me”**: a QMS tab opens in the background on that job, presses Publish only on the questions the tool sent, checks them and closes. Be signed in to QMS in Chrome. If anything goes wrong, the panel asks you to publish it yourself.
 - The deck only needs to be shared inside Nagwa or with you: your own Google sign-in is used. With several Google accounts in Chrome, each one is tried.
 
 ## Updates
@@ -36,7 +37,7 @@ Never edit `deck-to-mt.user.js` by hand: edit `loader.js` (the Tampermonkey part
 ## How it works
 | File | What |
 |---|---|
-| `loader.js` | The Tampermonkey part: the button, the update check, and what the extension's `background.js` + `bridge.js` do (deck download and Deck writer calls with your Google sign-in, same limits) |
+| `loader.js` | The Tampermonkey part: the button, the update check, what the extension's `background.js` + `bridge.js` do (deck download and Deck writer calls with your Google sign-in, same limits), and publishing a move/update job in a QMS tab when asked from the panel |
 | `build.js` | Puts `loader.js` + the extension's `mmt-validate.js`, `mtvalidate.js`, `engine.js` into one file |
 | `deck-to-mt.user.js` | The built script (what members install) |
 | `deck-to-mt.meta.js` | Only its header, for update checks |

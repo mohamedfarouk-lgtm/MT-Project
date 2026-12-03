@@ -43,6 +43,12 @@
  * v1.13: also runs as a Tampermonkey script (tools/deck-to-mt/userscript/): installed once from a link, an “Update” button in the
  *       panel when a newer version is on GitHub. Deck download and the Deck writer then go through Tampermonkey instead of the extension.
  *       Links like /presentation/u/1/d/… are accepted.
+ * v1.14: Full Curriculum sessions: questions from sections outside the session are MOVED into the section whose slides use them
+ *       (the move tool / QSA, same IDs) instead of adding their sections as Temp: checkpoint → one QMS update job with your own
+ *       email → you publish it in QMS (Update Published Questions) → each question's new section is checked before sections are added.
+ *       Sent moves are remembered per session and never sent twice. Other session types keep Temp sections.
+ *       Publishing: asked first (“publish it for me” / “I’ll publish it myself”); with the Tampermonkey script, “for me” publishes
+ *       that job's questions in a background QMS tab. The extension leaves publishing to the person.
  * v1.13.4: sections: the signed-in Questions tool gives no question list, so questions are checked one by one against QMS (no false "NOT in section.question_ids").
  * v1.13.3: grade / subject IDs passed to MMT too (confirmed the same IDs as QMS), so sections are compared with the session.
  * v1.13.2: Questions tool answers (type per part in content.parts, language_code / country_code) translated for MMT's question checks.
@@ -126,7 +132,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.13.4 · beta';
+  const VERSION = 'v1.14 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -381,6 +387,20 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       window.addEventListener('message', on);
       window.postMessage({ __d2m: type, id, ...data }, location.origin);
     });
+  }
+  // Publish a QMS update job (moves, updates) through Tampermonkey, which opens the job in a QMS tab and presses Publish for
+  // the given questions only. Only with the Tampermonkey script (it can act on the QMS site); the extension leaves it to the person.
+  const canPublish = () => VIA_US && !!document.documentElement.dataset.d2mPublish;
+  async function qmsPublish(jobId, ids) {
+    const r = await bridgeCall('qms-publish', { jobId, ids }, 16 * 60000).catch(e => ({ ok: false, error: e.message }));
+    return r && r.ok ? r : { ok: false, error: (r && r.error) || 'no answer' };
+  }
+  // Ask before publishing: Continue = publish it for me; the other button = I'll publish it myself. Returns 'auto', 'self' or null (stopped).
+  async function askPublish(done, what, ifStopped, extra = []) {
+    let self = false;
+    const sb = btn('I’ll publish it myself', () => { self = true; const p = $('d2m-actions').querySelector('.primary'); if (p) p.click(); });
+    const go = await checkpoint(done, `publish ${what} in QMS for you: a QMS tab opens in the background, presses Publish for these question(s) only, checks that they are published and closes. Or press “I’ll publish it myself”.`, 'publish it for me', ifStopped, [sb, ...extra]);
+    return !go ? null : self ? 'self' : 'auto';
   }
   // "Deck writer": a small Apps Script web app that runs as the person using it (their own edit rights on the deck) and
   // only replaces question_id values (tools/deck-to-mt/deck-writer/). Set once per browser, or fill DECK_WRITER_URL.
@@ -766,6 +786,75 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return { jobId, job };
   }
 
+  /* ---------- 4b. move questions between sections (Full Curriculum sessions) ---------- */
+  // Done exactly as the team's move tool does it (JSON Editor Tool → "QSA Section Mover", same site, the person's own sign-in):
+  // the question's package (JSON + pictures) → section_id and the target section's subject/grade/country/language fields set
+  // (the tool's own mapping, read 2026-12-03) → zip with one folder per question → "Send to QMS" as an update job, tool "qsa".
+  // QMS then lists the job under Update Published Questions; the move happens when the person publishes it (tested 2026-12-03).
+  const JET = '/questions-update-clone-convert-tool/api', JET_PAGE = '/questions-update-clone-convert-tool/qsa';
+  async function jetFetch(path, init) {
+    if (RUN.stop && !RUN.critical) throw stoppedHere();
+    RUN.last = Date.now(); RUN.lastCall = path.split('?')[0];
+    const r = await fetch(JET + path, { credentials: 'include', ...(init || {}) });
+    if (r.status === 401 || r.status === 403) throw Object.assign(new Error(`the move tool (JSON Editor Tool) says you are not signed in (HTTP ${r.status}).`), { status: r.status, openUrl: JET_PAGE, openLabel: 'Open the move tool to sign in' });
+    if (!r.ok) { const t = await r.text().catch(() => ''); let m = t; try { const j = JSON.parse(t); m = j.error || j.detail || t; } catch (e) {} throw Object.assign(new Error(`${path.split('?')[0]}: ${String(m || 'HTTP ' + r.status).slice(0, 200)}`), { status: r.status }); }
+    return r;
+  }
+  async function jetEmail() {
+    const j = await (await jetFetch('/auth/me')).json().catch(() => ({}));
+    const em = j && j.user && j.user.email;
+    if (!em) throw Object.assign(new Error('the move tool did not say who is signed in.'), { openUrl: JET_PAGE, openLabel: 'Open the move tool to sign in' });
+    return em;
+  }
+  // the move tool's own mapping (SA in its code): section_id + the target section's details; the question's content is not touched
+  function qsaApply(q, secId, s) {
+    const h = { ...q }; h.section_id = secId;
+    if (s.subject_id) h.subject_id = s.subject_id.toString();
+    if (s.subject_name) h.subject = s.subject_name;
+    if (s.subject_language_iso_code) h.language_code = s.subject_language_iso_code;
+    if (s.grade_id) h.grade_id = s.grade_id.toString();
+    if (s.grade_url_text) h.grade = s.grade_url_text;
+    if (s.country_iso_code) h.country_code = s.country_iso_code;
+    if (s.country_localization_key) h.country = s.country_localization_key;
+    if (s.language_name) h.language = s.language_name;
+    return h;
+  }
+  // moves: [{ id, to }] → { blob, ids }. Safe to repeat (reads only).
+  async function qsaZip(moves) {
+    const JSZip = window.JSZip;
+    if (!JSZip) throw new Error('the zip library is not loaded (open Deck → MT again from the button).');
+    const secs = {}, out = new JSZip();
+    for (const { id, to } of moves) {
+      if (!secs[to]) secs[to] = await (await jetFetch(`/section/${to}`)).json();
+      if (String(secs[to].section_id || to) !== String(to)) throw new Error(`the move tool gave section ${secs[to].section_id} for ${to}.`);
+      const pkg = await JSZip.loadAsync(await (await jetFetch(`/questions/package/${id}`)).arrayBuffer());
+      const names = Object.keys(pkg.files).filter(n => !pkg.files[n].dir);
+      const jn = names.find(n => n.split('/').pop().toLowerCase() === `${id}.json`);
+      if (!jn) throw new Error(`question ${id}: its package has no ${id}.json.`);
+      let data = JSON.parse(await pkg.file(jn).async('string'));
+      data = Array.isArray(data) ? data.map(x => qsaApply(x, to, secs[to])) : qsaApply(data, to, secs[to]);
+      const first = Array.isArray(data) ? data[0] : data;
+      if (String(first.question_id) !== String(id)) throw new Error(`question ${id}: its package holds question ${first.question_id}.`);
+      out.folder(id);
+      out.file(`${id}/${id}.json`, JSON.stringify(data, null, 2));
+      for (const n of names) if (n !== jn) out.file(`${id}/${n.split('/').pop()}`, await pkg.file(n).async('uint8array'));
+    }
+    return { blob: await out.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }), ids: moves.map(m => m.id) };
+  }
+  // Sends once. Throws { notPosted } only when the job was surely not created (the tool answered with an error).
+  async function qsaSend(blob, ids, email) {
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+    const fd = new FormData();
+    fd.append('zipFile', blob, `qsa-${stamp}.zip`); fd.append('email', email); fd.append('jobType', 'update'); fd.append('tool', 'qsa'); fd.append('questionIds', ids.join(','));
+    let r;
+    try { r = await fetch(JET + '/qms/jobs/update', { method: 'POST', credentials: 'include', body: fd }); }
+    catch (e) { throw new Error(`the move was sent but no answer came back (${e.message}), so the job may or may not be in QMS. Look at QMS → Update Published Questions before doing anything else.`); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(`the move tool refused the move: ${j.error || 'HTTP ' + r.status}`), { notPosted: true });
+    if (!j.job_id) throw new Error('the move was sent, but no QMS job ID came back. Look at QMS → Update Published Questions before doing anything else.');
+    return j.job_id;
+  }
+
   /* ---------- 5. validations from the MMT tool (mmt-validate.js) ---------- */
   // The MMT tool (github.com/farouknagwa/mmt) holds the team's full validations: the deck before anything is built,
   // and the exported MT package. Its code calls Nagwa's APIs with keys; here every call it makes goes through mmtFetch,
@@ -865,16 +954,23 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // section a question belongs to. Real problems stay (with the same wording); false ones are removed. The other direction
   // (section questions the session doesn't use) can't be checked without the list: reported as not checked.
   const SECTION_LIST_ERR = /^\[section_id=(\d{12})\] (\d+) question_id\(s\) used in (XML|processing) but NOT in section\.question_ids: (.*)$/;
-  async function mmtSectionLists(errs) {
-    const out = [];
+  // Full Curriculum deck check: the deck's sections (set by run before the check). A used question that QMS has in a section
+  // outside them is moved into the deck's section before building (v1.14), so the deck check notes it instead of counting it.
+  let deckMoveSections = null;
+  async function mmtSectionLists(errs, moveInto = null) {
+    const out = [], moved = [];
     for (const e of errs) {
       const m = SECTION_LIST_ERR.exec(String(e));
       if (!m || !mmtApi.emptyLists.has(m[1])) { out.push(e); continue; }
       const ids = [...new Set((m[4].match(/\d{12}(?:\.\d+)?/g) || []))], wrong = [];
       for (const id of ids) {
         const r = await mmtQuestion(id.split('.')[0]).catch(() => ({}));
-        if (!r.q || String(r.q.section_id) !== m[1]) wrong.push(id);
+        if (!r.q || String(r.q.section_id) !== m[1]) {
+          if (moveInto && r.q && r.q.section_id && moveInto.has(m[1]) && !moveInto.has(String(r.q.section_id))) moved.push(`${id} (now in ${r.q.section_id})`);
+          else wrong.push(id);
+        }
       }
+      if (moved.length) log(`Section ${m[1]}: ${moved.length} question(s) are in a section outside this session in QMS: ${moved.join(', ')}. Full Curriculum session: they will be moved into this section before building, so the deck check doesn't count them.`, 'warn');
       if (wrong.length) out.push(`[section_id=${m[1]}] ${wrong.length} question_id(s) used in ${m[3]} but NOT in this section in QMS (checked question by question): ${JSON.stringify(wrong)}`);
     }
     return out;
@@ -929,7 +1025,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       r.sectionErrors = r.sectionErrors.filter(e => !dep(e)); r.metasessionErrors = r.metasessionErrors.filter(e => !dep(e));
       log('Not checked: the deck rules need the session details from the signed-in tools, and they could not be used (see below).', 'warn');
     }
-    r.sectionErrors = await mmtSectionLists(r.sectionErrors); r.missingQuestionErrors = await mmtSectionLists(r.missingQuestionErrors);
+    r.sectionErrors = await mmtSectionLists(r.sectionErrors, deckMoveSections); r.missingQuestionErrors = await mmtSectionLists(r.missingQuestionErrors, deckMoveSections);
     r.passed = ['pptxErrors', 'csvErrors', 'metasessionErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors'].every(k => !r[k].length);
     const groups = [['Deck / slides', r.pptxErrors], ['Slide rows', r.csvErrors], ['Session details', r.metasessionErrors],
       ['Sections', r.sectionErrors], ['Questions missing in QMS', r.missingQuestionErrors], ['Package XML (as it would be built)', r.xmlOutputErrors],
@@ -1052,6 +1148,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
     // the deck against the MMT tool's rules, before anything changes
+    deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
     if (deckCheck && !deckCheck.passed && !dry &&
       !await checkpoint('Deck checked with the MMT rules: issues found (above).', 'build anyway, or stop and fix the deck first', 'build anyway', 'Nothing was changed. Fix the deck, then press Read deck again.')) return;
@@ -1110,6 +1207,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     // existing questions: where do they live?
     log('Checking existing questions in QMS…');
     const classIds = new Set(pl.sections.map(s => s.sectionId)); const temp = new Map(); const blocked = [];
+    const fullCurr = /full\s*curriculum/i.test(courseType), moves = [], moving = new Map(); let movesDone = false; const crossUse = [];
+    // moves this browser already sent for this session (sent but maybe not published yet): never sent twice
+    const movesKey = `d2m-moves:${sid}`;
+    let movesSent = {}; try { movesSent = JSON.parse(localStorage.getItem(movesKey) || '{}'); } catch (e) { movesSent = {}; }
     const secInfo = {};
     for (const s of pl.sections) { try { secInfo[s.sectionId] = (await api(`/fetch-section/${s.sectionId}`, undefined, QAT)).data; } catch (e) { throw new Error(`Section ${s.sectionId} could not be read from QMS (${e.message}).`); } }
     for (const q of oldQs) {
@@ -1118,7 +1219,32 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if ((!pq || !pq.section_id) && q.fromMemory) { q.source = q.sec.sectionId; log(`${q.id} (slide ${q.n}) was sent to QMS earlier (job ${esc(q.fromMemory.jobId || '?')}) but is not visible yet. If it isn't published, publish it in QMS; adding it to the session will wait for that (with Retry).`, 'warn'); continue; }
       if (!pq || !pq.section_id) { blocked.push(`${q.id} (slide ${q.n}): not found in QMS.`); q.blocked = true; continue; }
       if (pq.subject_id && secInfo[q.sec.sectionId].subject_id && pq.subject_id !== secInfo[q.sec.sectionId].subject_id) { blocked.push(`${q.id} (slide ${q.n}): it is a ${pq.subject} Grade ${pq.grade} question, so the session will refuse it.`); q.blocked = true; continue; }
-      q.source = pq.section_id; if (!classIds.has(pq.section_id)) temp.set(pq.section_id, true);
+      q.source = pq.section_id;
+      const home = String(moving.get(q.id) || pq.section_id);  // where it is (or will be, after its move)
+      if (fullCurr && home !== q.sec.sectionId && (classIds.has(pq.section_id) || moving.has(q.id))) crossUse.push(`${q.id} (slide ${q.n}, section ${q.sec.sectionId}) is in section ${home}`);
+      if (classIds.has(pq.section_id)) { if (movesSent[q.id] && movesSent[q.id].to === pq.section_id) { delete movesSent[q.id]; movesDone = true; } continue; }
+      // Full Curriculum: a question from a section outside this session is moved into the section whose slides use it
+      // (same ID; it leaves its old section). Other session types add its section as Temp.
+      if (fullCurr) {
+        if (moving.has(q.id)) { q.source = moving.get(q.id); continue; }  // used again in another section: it is in this session after the move
+        moving.set(q.id, q.sec.sectionId); q.source = q.sec.sectionId;
+        const was = movesSent[q.id];
+        moves.push({ q, id: q.id, from: pq.section_id, to: q.sec.sectionId, jobId: was && was.to === q.sec.sectionId ? was.jobId : null });
+      } else temp.set(pq.section_id, true);
+    }
+    if (crossUse.length) log(`Full Curriculum session: question(s) used on one section's slides but kept in another section of this session (not moved, so that section keeps them): ${crossUse.join('; ')}. The MT validation may report them as not in their section.`, 'warn');
+    const saveMoves = () => { try { localStorage.setItem(movesKey, JSON.stringify(movesSent)); } catch (e) { /* storage blocked */ } };
+    if (movesDone) saveMoves();  // moves published since the last run
+    if (moves.length) {
+      log(`Full Curriculum session: ${moves.length} question(s) from other sections will be <b>moved</b> into this session's sections with the move tool (same IDs; they leave their old sections; no Temp sections):<br>${moves.map(m => `• <b class="mono">${m.id}</b> (slide ${m.q.n}): ${m.from} → ${m.to}${m.jobId ? ` <i>(already sent, job ${esc(m.jobId)}: waiting to be published)</i>` : ''}`).join('<br>')}`, 'warn');
+      const earlier = moves.filter(m => m.jobId);
+      if (earlier.length) {
+        const line = log(`${earlier.length} of these move(s) were sent by an earlier run and are waiting to be published, so they are not sent again. If that job was deleted or failed in QMS, press the button below, then start the run again: the move is then sent anew.`, 'warn');
+        const fb = btn('Forget the earlier move job (deleted or failed in QMS)', () => { earlier.forEach(m => { delete movesSent[m.id]; }); saveMoves(); fb.disabled = true; log('Forgotten. Stop this run (if it is still going) and start it again: the move will be sent anew.', 'ok'); });
+        line.appendChild(document.createElement('br')); line.appendChild(fb);
+      }
+      const others = Object.entries(movesSent).filter(([id, v]) => !moves.some(m => m.id === id) && v && v.jobId);
+      if (others.length) log(`An earlier run sent move(s) that this deck no longer needs: ${others.map(([id, v]) => `${id} → ${v.to} (job ${esc(v.jobId)})`).join(', ')}. If they are still unpublished in QMS, delete them there.`, 'warn');
     }
     if (temp.size) log(`${temp.size} other section(s) will be added as Temp (question sources): ${[...temp.keys()].join(', ')}`);
 
@@ -1157,6 +1283,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
     }
     if (dry) {
+      if (moves.length) {
+        try { const em = await jetEmail(); log(`Dry run: the move tool is reachable; the move job would be sent with your email ${esc(em)}. Nothing was moved.`, 'ok'); }
+        catch (e) { log(`Dry run: the moves above need the move tool, which says: ${esc(e.message)} Open <a target="_blank" href="${JET_PAGE}">the move tool</a> and sign in before the real run.`, 'warn'); }
+      }
       if (newQs.length) {
         log(`Dry run: checking the ${newQs.length} new question(s) with the Questions tool's Preview (no IDs reserved, nothing sent)…`, 'h');
         const fr = await qatFrame();
@@ -1272,6 +1402,65 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       } finally { fr.f.remove(); }
       const csv = 'deck_placeholder,qms_id,slide\n' + idMap.map(r => r.join(',')).join('\n');
       log(`New IDs: <a download="${sid}_new_question_ids.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(csv)}">download the ID map (CSV)</a>.`, 'ok');
+    }
+
+    // Full Curriculum: move the questions from other sections into this session's sections (before the sections are added)
+    if (moves.length) {
+      ui.stage('qms');
+      log(`Moving ${moves.length} question(s) into this session's sections…`, 'h');
+      const email = await attempt('Check your sign-in to the move tool', jetEmail, 'The move tool is the JSON Editor Tool on this site; sign in there with your Nagwa account, then Retry.');
+      const toSend = moves.filter(m => !m.jobId);
+      if (toSend.length) {
+        if (!await checkpoint(`${newQs.length ? 'the new questions are in QMS. ' : ''}${toSend.length} question(s) are in sections outside this session (listed above).`,
+          `move them with the move tool: one update job to QMS with your email ${esc(email)}. Same IDs; each question leaves its old section once you publish the job in QMS.`,
+          `move ${toSend.length} question(s)`, 'Nothing was moved and the session was not changed.')) return;
+        const zip = await attempt('Prepare the move (read the questions and sections)', () => qsaZip(toSend));
+        const jobId = await attempt('Send the move to QMS', async () => {
+          try { return await critical(() => qsaSend(zip.blob, zip.ids, email)); }
+          catch (e) { if (e.notPosted) throw e; throw new Stopped(`Move stopped: ${e.message}`); }
+        }, 'The move tool refused it, so nothing was sent; Retry is safe.');
+        toSend.forEach(m => { m.jobId = jobId; movesSent[m.id] = { to: m.to, from: m.from, jobId, at: new Date().toISOString() }; });
+        saveMoves();
+        log(`Move job ${esc(jobId)} sent to QMS (${toSend.length} question(s)).`, 'ok');
+      }
+      const jobs = [...new Set(moves.map(m => m.jobId))];
+      const opens = jobs.map((j, k) => btn(jobs.length > 1 ? `Open move job ${k + 1} in QMS` : 'Open the move job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
+      const stopMsg = 'Stopped before building the session. The move job is in QMS, unpublished; once it is published, reading the deck again goes on from there (it is not sent twice).';
+      let published = false;
+      if (canPublish()) {
+        const how = await askPublish(`move job${jobs.length > 1 ? 's' : ''} ${jobs.map(esc).join(', ')} ${jobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the move (${moves.length} question(s))`, stopMsg.replace('Stopped before building the session. ', ''), opens);
+        if (!how) return;
+        if (how === 'auto') {
+          published = true;
+          for (const j of jobs) {
+            const ids = moves.filter(m => m.jobId === j).map(m => m.id);
+            log(`Publishing move job ${esc(j)} in QMS (${ids.length} question(s))…`);
+            const r = await critical(() => qmsPublish(j, ids));
+            if (r.ok) log(`Move job ${esc(j)} published in QMS.`, 'ok');
+            else { published = false; log(`Publishing move job ${esc(j)} did not work: ${esc(r.error)} Publish it yourself (button below).`, 'warn'); }
+          }
+        }
+      }
+      if (!published) {
+        log(`Publish the move now: open the job in QMS (Update Published Questions; wait until it is no longer “Processing…”), press Publish on the question(s), then come back and press Continue.`);
+        if (!await ask('I published the move — Continue', opens)) { log(stopMsg, 'warn'); return; }
+      }
+      await attempt('Check the moved questions in QMS', async () => {
+        let late = [];
+        for (let k = 0; k < 6; k++) {  // QMS may take a moment to show a published move
+          late = [];
+          for (const m of moves) {
+            const pq = await api(`/fetch-parent-question/${m.id}`, undefined, QAT).catch(() => null);
+            const q = pq && (isObj(pq.data) ? pq.data : pq);
+            if (!q || String(q.section_id) !== String(m.to)) late.push(`${m.id} (still in ${q ? q.section_id : '?'}, should be in ${m.to})`);
+          }
+          if (!late.length) break;
+          await sleep(5000);
+        }
+        if (late.length) throw Object.assign(new Error(`not moved yet: ${late.join(', ')}.`), { openUrl: `https://qms.nagwa.com/questions/update/questions/${moves[0].jobId}`, openLabel: 'Open the move job in QMS' });
+        moves.forEach(m => { delete movesSent[m.id]; }); saveMoves();
+      }, 'Publish the move job in QMS (Update Published Questions), then Retry.');
+      log(`${moves.length} question(s) moved: ${moves.map(m => `${m.id} → ${m.to}`).join(', ')}.`, 'ok');
     }
 
     // sections

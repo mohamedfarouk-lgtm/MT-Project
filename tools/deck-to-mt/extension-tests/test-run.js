@@ -10,6 +10,8 @@
 // Needs jsdom (installed in ../mmt: cd ../mmt && npm ci).
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
+const JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip'));
+const moveJobs = [], pendingJobs = {}, qmsTabs = [];
 
 const usIdx = process.argv.indexOf('--userscript'), userscript = usIdx > 0 ? path.resolve(process.argv[usIdx + 1]) : null;
 const extDir = path.resolve(userscript ? path.join(__dirname, '../extension') : (process.argv[2] || path.join(__dirname, '../extension')));
@@ -25,7 +27,8 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 /* ---------- the simulated tools ---------- */
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
 let slideN = 0, metaReads = 0;
-const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
+const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
+const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
 const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
   ...(process.env.MMT_SHAPES === 'real' ? { subject_name: 'English', subject_language_iso_code: 'en', grade_url_text: '4', country_iso_code: 'eg', country_localization_key: 'Egypt', language_name: 'English' } : {}) });  // real: the Questions tool's section layout (sample 2026-12-03)
 function route(method, p, body) {
@@ -36,7 +39,7 @@ function route(method, p, body) {
   if (P === 'SAT/session-metadata') {  // MMT_SHAPES=1: the MMT deck check's read (the 2nd) gets MMT's nested shape, so the deck rules really run
     metaReads++;
     // MMT_SHAPES=real: the layout the Session tool really sends (sample from a Chrome run, 2026-12-03; session id/title changed to the test session)
-    if (process.env.MMT_SHAPES === 'real') return { adminMetadata: { metasession_id: SID, metasession_number: '21', session_number: '21', metaclass_id: '768148626092', metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', metasession_title: admin.metasession_title, language: 'en', country: 'eg', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', term: '1', season: '2', academic_year: '26-27' } };
+    if (process.env.MMT_SHAPES === 'real') return { adminMetadata: { metasession_id: SID, metasession_number: '21', session_number: '21', metaclass_id: '768148626092', metasession_type: CT, course_type: CT, metasession_title: admin.metasession_title, language: 'en', country: 'eg', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', term: '1', season: '2', academic_year: '26-27' } };
     if (process.env.MMT_SHAPES && metaReads === 2) return { adminMetadata: { ...admin, subject: { id: 7, name: 'English' }, language: { iso_code: 'en', name: 'English' }, country: { iso_code: 'eg', name: 'egypt' }, grade: { id: 4, url_text: 'grade-4', title: 'Grade 4' }, term: { id: 1 }, metasession_number: 21 } };
     return { adminMetadata: admin };
   }
@@ -78,6 +81,29 @@ w.fetch = async (input, init = {}) => {
   const url = String(input), method = (init.method || 'GET').toUpperCase();
   if (/docs\.google\.com\/presentation\/d\/[\w-]+\/export\/pptx/.test(url)) { calls.push('GET deck export'); return userscript ? new Response('', { status: 403 }) : new Response(deckBytes, { status: 200 }); }  // userscript: like a Nagwa-only deck, the plain download is refused
   if (/^https:\/\/script\.google/.test(url)) { calls.push('GET comments api'); return new Response(JSON.stringify({ slides: [] }), { status: 200 }); }
+  // the move tool (JSON Editor Tool): sign-in, section, question package, and the QMS update job (its multipart fields and zip are recorded)
+  if (url.includes('/questions-update-clone-convert-tool/api/')) {
+    const J = url.replace(/^.*\/questions-update-clone-convert-tool\/api/, '');
+    let m;
+    if (J === '/auth/me') { calls.push(`${method} JET${J}`); return process.env.JET_SIGNED_OUT ? new Response('{"error":"unauthorized"}', { status: 401 }) : Response.json({ user: { email: 'tester@nagwa.com', name: 'Tester' } }); }
+    if ((m = J.match(/^\/section\/(\d{12})$/))) { calls.push(`${method} JET${J}`); return Response.json({ section_id: m[1], ...section(m[1]), subject_id: '817120207197', subject_name: 'English', subject_language_iso_code: 'en', grade_id: '923158968214', grade_url_text: '4', country_iso_code: 'eg', country_localization_key: 'Egypt', language_name: 'English', term_code: 't1' }); }
+    if ((m = J.match(/^\/questions\/package\/(\d{12})$/))) { calls.push(`${method} JET${J}`);
+      const z = new JSZip(); z.file(`${m[1]}.json`, JSON.stringify({ question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '3', grade_id: '111111111111', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: { parts: [{ n: 1, type: 'mcq', stem: '<p>Old</p>' }] } }, null, 2)); z.file(`${m[1]}_01.svg`, '<svg/>');
+      return new Response(await z.generateAsync({ type: 'nodebuffer' }), { status: 200, headers: { 'content-type': 'application/zip' } }); }
+    if (J === '/qms/jobs/update' && method === 'POST') {
+      const fd = init.body, f = {}; for (const [k, v] of fd.entries()) f[k] = typeof v === 'string' ? v : `<file ${v.name}>`;
+      const z = await JSZip.loadAsync(Buffer.from(await fd.get('zipFile').arrayBuffer()));
+      const files = Object.keys(z.files).filter(n => !z.files[n].dir).sort();
+      const jsons = await Promise.all(files.filter(n => n.endsWith('.json')).map(async n => JSON.parse(await z.file(n).async('string'))));
+      moveJobs.push({ fields: f, files, jsons });
+      calls.push(`POST JET${J} ${JSON.stringify({ ...f, zipFile: files })}`);
+      const jobId = `00000000-0000-4000-8000-${String(moveJobs.length).padStart(12, '0')}`;
+      if (userscript) pendingJobs[jobId] = jsons;  // published later through the (simulated) QMS tab
+      else if (!process.env.MOVE_UNPUBLISHED) jsons.forEach(j => { QS[j.question_id] = j.section_id; });  // the person publishes the job in QMS
+      return Response.json({ user_id: '1', original_filename: f.zipFile, job_type: 'update', job_id: jobId });
+    }
+    calls.push(`${method} JET${J} (not simulated)`); return new Response('{}', { status: 404 });
+  }
   let body = null; try { body = init.body ? JSON.parse(init.body) : null; } catch (e) { body = init.body; }
   const strip = b => b && typeof b === 'object' ? JSON.stringify(b, (k, v) => (k === 'session' || k === 'tex' || k === 'widgetCanvas' || k === 'metadata') ? '…' : v) : '';
   calls.push(norm(`${method} ${url.replace(/^https:\/\/beta-content-tools\.nagwa\.com/, '')} ${strip(body)}`).trim());
@@ -87,7 +113,7 @@ w.fetch = async (input, init = {}) => {
   return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 // Node's web APIs (jsdom's Blob has no stream(); the engine's unzip needs it), fast timers
-Object.assign(w, { Response, Blob, DecompressionStream, TextDecoder, TextEncoder, ReadableStream, AbortController });
+Object.assign(w, { Response, Blob, FormData, ArrayBuffer, Uint8Array, DecompressionStream, TextDecoder, TextEncoder, ReadableStream, AbortController });
 if (!w.crypto || !w.crypto.randomUUID) Object.defineProperty(w, "crypto", { value: globalThis.crypto, configurable: true });
 const realSetTimeout = setTimeout;
 // fast clock: every timer fires at once and the page's clock jumps ahead by its delay (waits cost no real time)
@@ -104,6 +130,19 @@ const gmCalls = [];
 if (userscript) {
   // simulated Tampermonkey: GM_xmlhttpRequest answers the deck export (with the person's Google sign-in) and the GitHub version check
   w.unsafeWindow = w; w.GM_info = { script: { version: 'test' } };
+  // Tampermonkey storage + tabs; the QMS job tab is simulated: PUBLISH_FAILS=1 → it reports a failure; else it publishes the job's questions
+  const store = {}, listeners = new Map(); let lid = 0;
+  w.GM_getValue = k => store[k]; w.GM_deleteValue = k => { delete store[k]; };
+  w.GM_setValue = (k, v) => { const o = store[k]; store[k] = v; for (const [, l] of listeners) if (l.k === k) realSetTimeout(() => l.f(k, o, v, true), 0); };
+  w.GM_addValueChangeListener = (k, f) => { listeners.set(++lid, { k, f }); return lid; };
+  w.GM_removeValueChangeListener = id => listeners.delete(id);
+  w.GM_openInTab = url => { qmsTabs.push(url); realSetTimeout(() => {
+    const req = store['d2m-publish'], job = (url.match(/questions\/update\/questions\/([0-9a-f-]{36})$/) || [])[1];
+    if (!req || req.jobId !== job) return;
+    if (process.env.PUBLISH_FAILS) return w.GM_setValue('d2m-publish-result', { nonce: req.nonce, ok: false, error: 'simulated: QMS shows 0 of 1 question(s) published.' });
+    (pendingJobs[job] || []).filter(j => req.ids.includes(j.question_id)).forEach(j => { QS[j.question_id] = j.section_id; });
+    w.GM_setValue('d2m-publish-result', { nonce: req.nonce, ok: true, published: req.ids.length });
+  }, 50); return { close: () => qmsTabs.push('closed') }; };
   w.GM_xmlhttpRequest = o => realSetTimeout(() => {
     gmCalls.push(`${o.method} ${o.url.replace(/\?t=\d+$/, '')}`);
     if (/docs\.google\.com\/presentation\/d\/[\w-]+\/export\/pptx/.test(o.url)) {
@@ -134,6 +173,8 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
     await new Promise(r => realSetTimeout(r, 20));
     if (stopWhen && !stopped && [...root().querySelectorAll('#d2m-log .d2m-line')].some(l => stopWhen.test(text(l)))) { stopped = calls.length; q('#d2m-stop').click(); }
     const btns = [...root().querySelectorAll('#d2m-actions button')];
+    const self = process.env.SELF_PUBLISH && btns.find(b => /publish it myself/i.test(text(b)));  // SELF_PUBLISH=1: answer “I’ll publish it myself”
+    if (self) { checkpoints.push(text(self)); self.click(); continue; }
     const go = btns.find(b => /^(Continue|I published|build anyway)/i.test(text(b)));
     const retry = btns.find(b => /^Retry/.test(text(b)));
     if (retry) { failed = text(retry); break; }
@@ -144,7 +185,7 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   }
   const log = [...root().querySelectorAll('#d2m-log .d2m-line')].map(text).filter(Boolean);
   const upd = q('#d2m-upd'), launcher = w.document.querySelector('#d2m-launcher');
-  const out = { dry, failed, checkpoints, calls, log, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null,
+  const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null,
     userscript: userscript ? { gmCalls, panelUpdate: upd && !upd.hidden ? text(upd) : null, launcherUpdate: launcher ? (b => b.hidden ? null : text(b))(launcher.shadowRoot.querySelector('#u')) : null } : undefined };
   if (outFile) fs.writeFileSync(outFile, JSON.stringify(out, null, 1));
   if (stopped) console.log(`pressed Stop; calls after it: ${out.callsAfterStop.length ? out.callsAfterStop.join(' | ') : 'none'}; status pill: ${out.status}`);

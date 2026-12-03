@@ -11,10 +11,17 @@ const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 13) & 255);
 let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
 const PPTX_H = 'content-type: application/vnd.openxmlformats-officedocument.presentationml.presentation\r\ncontent-disposition: attachment; filename*=UTF-8\'\'EG_G04_T1_English_S21_Regular.pptx\r\n';
 
-function page(url, google, version = '0.1') {
-  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url, runScripts: 'outside-only' });
+// Tampermonkey storage shared by every simulated tab (as in the browser)
+const store = {}, listeners = new Map(); let lid = 0; const tabs = [];
+function page(url, google, version = '0.1', body = '', before = null) {
+  const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>${body}</body></html>`, { url, runScripts: 'outside-only' });
   const w = dom.window, seen = [];
   w.unsafeWindow = w; w.GM_info = { script: {} };
+  w.GM_getValue = k => store[k]; w.GM_deleteValue = k => { delete store[k]; };
+  w.GM_setValue = (k, v) => { const o = store[k]; store[k] = v; for (const [, l] of listeners) if (l.k === k) setTimeout(() => l.f(k, o, v, true), 0); };
+  w.GM_addValueChangeListener = (k, f) => { listeners.set(++lid, { k, f }); return lid; };
+  w.GM_removeValueChangeListener = id => listeners.delete(id);
+  w.GM_openInTab = u => { const t = { url: u, closed: false, close() { t.closed = true; } }; tabs.push(t); return t; };
   w.GM_xmlhttpRequest = o => setTimeout(() => {
     seen.push(o.url);
     if (/raw\.githubusercontent/.test(o.url)) return o.onload({ status: 200, responseText: `// @version      ${version}\n` });
@@ -22,6 +29,7 @@ function page(url, google, version = '0.1') {
   }, 1);
   w.postMessage = (data) => setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
   w.open = u => { w.opened = u; };
+  if (before) before(w);
   w.eval(src);
   const ask = (type, data) => new Promise(res => {
     const on = e => { if (e.data && e.data.__d2m === type + '-result') { w.removeEventListener('message', on); res(e.data); } };
@@ -68,5 +76,49 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   { const p = page(SAT, pptx, '9.9'); await wait(20); const u = p.w.document.querySelector('#d2m-launcher').shadowRoot.querySelector('#u');
     ok('newer version on GitHub → "Update to v9.9" button', !u.hidden && /9\.9/.test(u.textContent) && p.w.document.documentElement.dataset.d2mUpdate === '9.9');
     u.click(); ok('Update opens the install link (Tampermonkey shows Update)', /deck-to-mt\.user\.js$/.test(p.w.opened || '')); }
+  /* ---------- publishing a QMS update job (moves / updates) ---------- */
+  const JOB = '257557f8-fada-4f24-9e86-fc45f50c2d12', JOBURL = `https://qms.nagwa.com/questions/update/questions/${JOB}`;
+  const card = (id, label = 'Publish') => `<div class="question-card"><h3 class="question-card__title">Question <span class="question-card__id">(${id})</span></h3><button class="question-card__publish-btn"><span>${label}</span></button></div>`;
+  const tabsBar = (all, pub) => `<button class="filter-tabs__button">All (${all})</button><button class="filter-tabs__button">Published (${pub})</button><button class="filter-tabs__button">Unpublished (${all - pub})</button>`;
+  { const p = page(SAT, pptx);
+    ok('Session tool: says it can publish', p.w.document.documentElement.dataset.d2mPublish === '1');
+    const bad = []; for (const d of [{ jobId: 'x', ids: ['974159753023'] }, { jobId: JOB, ids: ['abc'] }, { jobId: JOB, ids: [] }]) bad.push(await p.ask('qms-publish', d));
+    ok('publish: bad job ID / question IDs refused, no tab opened', bad.every(r => !r.ok && /not allowed/.test(r.error)) && !tabs.length);
+    const pr = p.ask('qms-publish', { jobId: JOB, ids: ['974159753023'] });
+    await wait(10);
+    ok('publish: request kept in Tampermonkey storage (not in the link), QMS job tab opened', tabs.length === 1 && tabs[0].url === JOBURL && store['d2m-publish'] && store['d2m-publish'].jobId === JOB);
+    const req = store['d2m-publish'];
+    store['d2m-publish-result'] = undefined; p.w.GM_setValue('d2m-publish-result', { nonce: 'someone-else', ok: true });
+    await wait(20); ok('publish: an answer for another request is ignored', store['d2m-publish'] && !tabs[0].closed);
+    p.w.GM_setValue('d2m-publish-result', { nonce: req.nonce, ok: true, published: 1 });
+    const r = await pr; ok('publish: the QMS answer comes back, the tab is closed, the request removed', r.ok && tabs[0].closed && !store['d2m-publish']);
+  }
+  { // QMS side, job page: only the requested question is published
+    store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N1', at: Date.now() };
+    const clicked = [];
+    page(JOBURL, pptx, '0.1', tabsBar(2, 0) + card('974159753023') + card('111111111111'), w => w.document.querySelectorAll('.question-card__publish-btn').forEach(b => b.addEventListener('click', () => clicked.push(b.closest('.question-card').querySelector('.question-card__id').textContent))));
+    await wait(4500);
+    ok('QMS: presses Publish only for the requested question, then checks after reloading', clicked.join() === '(974159753023)' && store['d2m-publish'].phase === 'verify');
+  }
+  { // seen in QMS 2026-12-03: the card shows while the job is still processing (Unpublished 0); pressing Publish then fails
+    store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N1b', at: Date.now(), reloads: 12 }; delete store['d2m-publish-result'];
+    let n = 0; page(JOBURL, pptx, '0.1', tabsBar(1, 0).replace('Unpublished (1)', 'Unpublished (0)') + card('974159753023'), w => w.document.querySelector('.question-card__publish-btn').addEventListener('click', () => n++));
+    await wait(62000);
+    ok('QMS: job still processing (card shown, Unpublished 0) → nothing pressed, says it is not ready', n === 0 && store['d2m-publish-result'] && !store['d2m-publish-result'].ok && /not ready/.test(store['d2m-publish-result'].error)); }
+  { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N2', at: Date.now(), phase: 'verify' }; delete store['d2m-publish-result'];
+    page(JOBURL, pptx, '0.1', tabsBar(1, 1)); await wait(50);
+    ok('QMS: all of the job published → answers ok', store['d2m-publish-result'] && store['d2m-publish-result'].nonce === 'N2' && store['d2m-publish-result'].ok); }
+  { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N3', at: Date.now(), phase: 'verify', tries: 2 }; delete store['d2m-publish-result'];
+    page(JOBURL, pptx, '0.1', tabsBar(1, 0) + card('974159753023')); await wait(50);
+    ok('QMS: still unpublished after the tries → answers with the problem', store['d2m-publish-result'] && !store['d2m-publish-result'].ok && /974159753023/.test(store['d2m-publish-result'].error)); }
+  { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N4', at: Date.now() }; delete store['d2m-publish-result'];
+    page('https://qms.nagwa.com/login', pptx); await wait(50);
+    ok('QMS: signed out → answers "not signed in"', store['d2m-publish-result'] && !store['d2m-publish-result'].ok && /not signed in/.test(store['d2m-publish-result'].error)); }
+  { delete store['d2m-publish']; delete store['d2m-publish-result'];
+    let n = 0; page(JOBURL, pptx, '0.1', tabsBar(1, 0) + card('974159753023'), w => w.document.querySelector('.question-card__publish-btn').addEventListener('click', () => n++));
+    await wait(1500); ok('QMS: without a request from the panel, nothing is pressed', n === 0 && !store['d2m-publish-result']); }
+  { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N5', at: Date.now() - 16 * 60000 }; delete store['d2m-publish-result'];
+    let n = 0; page(JOBURL, pptx, '0.1', tabsBar(1, 0) + card('974159753023'), w => w.document.querySelector('.question-card__publish-btn').addEventListener('click', () => n++));
+    await wait(1500); ok('QMS: an old request (over 15 min) is ignored', n === 0 && !store['d2m-publish-result']); }
   process.exit(fail ? 1 : 0);
 })();
