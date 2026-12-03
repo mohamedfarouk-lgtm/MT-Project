@@ -43,6 +43,7 @@
  * v1.13: also runs as a Tampermonkey script (tools/deck-to-mt/userscript/): installed once from a link, an “Update” button in the
  *       panel when a newer version is on GitHub. Deck download and the Deck writer then go through Tampermonkey instead of the extension.
  *       Links like /presentation/u/1/d/… are accepted.
+ * v1.13.1: the session details (flat in the Session tool) are translated into MMT's layout, so the MMT deck and package checks run.
  * v1.8: multi-part questions (BASE.1 … BASE.n, one slide per part) become one question; line breaks inside a paragraph are kept.
  * v1.7: a slide with only question_id + question_role is an existing question.
  * v1.6: picture IDs are read from the deck's comments by the script itself (no comments page to run).
@@ -122,7 +123,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.13 · beta';
+  const VERSION = 'v1.13.1 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -778,13 +779,29 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!Array.isArray(q.type)) return { bad: true, sample: j };
     return { q: { question_id: id, ...q } };
   }
+  // The Session tool gives the session details flat (seen 2026-12-03: grade "3", term "1", language "en", subject "English", country "eg");
+  // MMT reads nested objects (grade.url_text / grade.title, term.id, language.iso_code, subject.name, country.iso_code).
+  // Only what is certain is filled in: grade.id, grade.url_text, subject.id, country.name and language.name are left out, because
+  // the Session tool's IDs (e.g. grade_id 923158968214) may not be the ones QMS uses; MMT skips a comparison when one side is empty.
+  function mmtMetaFromFlat(d) {
+    if (!isObj(d) || isObj(d.grade)) return d;  // already nested
+    const out = { ...d }, txt = v => (v === null || v === undefined ? '' : String(v).trim());
+    const g = (txt(d.grade).match(/\d+/) || [])[0];
+    if (g) out.grade = { title: `Grade ${parseInt(g, 10)}` };
+    if (txt(d.term) !== '') out.term = { id: txt(d.term) };
+    if (txt(d.language)) out.language = { iso_code: txt(d.language).toLowerCase() };
+    if (txt(d.subject)) out.subject = { name: txt(d.subject) };
+    if (txt(d.country)) out.country = { iso_code: txt(d.country).toLowerCase() };
+    return out;
+  }
   const MMT_ROUTES = [
     // metasession details (MMT: admin.classes.nagwa.com/api/v1/metasessions/{id}/ → {success, data}); MMT reads nested objects (grade.url_text, language.iso_code…)
     { kind: 'metasession', re: /^https:\/\/admin\.classes\.nagwa\.com\/api\/v1\/metasessions\/(\d{12})\/?$/,
-      get: async m => { const j = await api(`/session-metadata?session_id=${m[1]}`); const d = j.adminMetadata;
-        if (!d) return { notFound: true };
+      get: async m => { const j = await api(`/session-metadata?session_id=${m[1]}`); const raw = j.adminMetadata;
+        if (!raw) return { notFound: true };
+        const d = mmtMetaFromFlat(raw);
         if (!isObj(d.grade) || !(isObj(d.language) || /^[a-z]{2}$/.test(String(d.language || '')))) return { bad: true, sample: d };
-        return { body: { success: true, data: d }, sample: d }; } },
+        return { body: { success: true, data: d }, sample: raw }; } },
     // QMS section (MMT: qms-api.nagwa.com/v1/sections/{id}) — the Questions tool's fetch-section
     { kind: 'section', re: /^https:\/\/qms-api\.nagwa\.com\/v1\/sections\/(\d{12})$/,
       get: async m => { const d = (await api(`/fetch-section/${m[1]}`, undefined, QAT)).data;

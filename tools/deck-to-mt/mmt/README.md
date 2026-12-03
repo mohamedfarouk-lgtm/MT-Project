@@ -41,7 +41,7 @@ MMT calls `qms-api.nagwa.com` and `admin.classes.nagwa.com` with API keys. Our c
 | `12digit.nagwa.com` (new slide IDs while building the XML) | **never answered on purpose**: a check must not use up IDs |
 | skipping_validations sheet | **not loaded yet** (planned: through an Apps Script page) |
 
-The mapped answers are passed through unchanged, but each is **shape-checked** first (metasession: `grade` must be an object; section: `question_ids` a list; question: `type` a list). An answer that doesn't fit is never used: that check shows as "not checked" instead of producing false issues (the package check then re-runs without API steps). **The real shapes are not confirmed yet**: after a run, "Copy API samples" gives the answers the tools sent.
+The mapped answers are passed through unchanged, but each is **shape-checked** first (metasession: `grade` must be an object; section: `question_ids` a list; question: `type` a list). An answer that doesn't fit is never used: that check shows as "not checked" instead of producing false issues (the package check then re-runs without API steps). **Session details: confirmed 2026-12-03** (flat: `grade: "3"`, `term: "1"`, `language: "en"`…); `mmtMetaFromFlat` in `engine.js` turns them into MMT's nested layout (grade/subject IDs left out on purpose). **Sections and questions: not confirmed yet**: after a run, "Copy API samples" gives the answers the tools sent.
 
 The deck path was run headless on a small test deck (`test-bundle.mjs deck … --fixture`): it calls metasession (GET) and questions/metadata (POST), then sections, and applies the real content rules (worksheet 20–40 questions, two examples and two interactive examples per section, a non-MCQ live question, session duration).
 

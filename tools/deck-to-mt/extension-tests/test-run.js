@@ -34,6 +34,8 @@ function route(method, p, body) {
   if (P === 'SAT/auth/session' || P === 'QAT/session-tags') return {};
   if (P === 'SAT/session-metadata') {  // MMT_SHAPES=1: the MMT deck check's read (the 2nd) gets MMT's nested shape, so the deck rules really run
     metaReads++;
+    // MMT_SHAPES=real: the layout the Session tool really sends (sample from a Chrome run, 2026-12-03; session id/title changed to the test session)
+    if (process.env.MMT_SHAPES === 'real') return { adminMetadata: { metasession_id: SID, metasession_number: '21', session_number: '21', metaclass_id: '768148626092', metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', metasession_title: admin.metasession_title, language: 'en', country: 'eg', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', term: '1', season: '2', academic_year: '26-27' } };
     if (process.env.MMT_SHAPES && metaReads === 2) return { adminMetadata: { ...admin, subject: { id: 7, name: 'English' }, language: { iso_code: 'en', name: 'English' }, country: { iso_code: 'eg', name: 'egypt' }, grade: { id: 4, url_text: 'grade-4', title: 'Grade 4' }, term: { id: 1 }, metasession_number: 21 } };
     return { adminMetadata: admin };
   }
