@@ -26,7 +26,7 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
 let slideN = 0, metaReads = 0;
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
-const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: 7, subject: 'English', term_code: 't1', grade_id: '4', section_type: 'regular' });
+const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: '4', section_type: 'regular' });
 function route(method, p, body) {
   const u = new URL(p, 'https://beta-content-tools.nagwa.com');
   const P = u.pathname.replace('/session-authoring-tool/api', 'SAT').replace('/questions-authoring-tool/api', 'QAT');
@@ -40,7 +40,11 @@ function route(method, p, body) {
     return { adminMetadata: admin };
   }
   let m;
-  if ((m = P.match(/^QAT\/fetch-parent-question\/(\d{12})$/))) return QS[m[1]] ? { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(process.env.MMT_SHAPES ? { type: [m[1] === '777788880000' ? 'frq' : 'mcq'], number_of_parts: 1, language: 'en', country: 'eg' } : {}) } : [404];
+  if ((m = P.match(/^QAT\/fetch-parent-question\/(\d{12})$/))) { if (!QS[m[1]]) return [404];
+    const qtype = m[1] === '777788880000' ? 'frq' : 'mcq';
+    // MMT_SHAPES=real: the Questions tool's real layout (sample from a Chrome run, 2026-12-03): type per part in content.parts
+    if (process.env.MMT_SHAPES === 'real') return { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: { parts: [{ n: 1, type: qtype, stem: '<p>…</p>' }] } };
+    return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
   if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
   if (P === 'SAT/new-session') return { session: JSON.parse(JSON.stringify(sess)) };
   if (P === 'SAT/new-session/open') return { ok: true };

@@ -43,6 +43,7 @@
  * v1.13: also runs as a Tampermonkey script (tools/deck-to-mt/userscript/): installed once from a link, an “Update” button in the
  *       panel when a newer version is on GitHub. Deck download and the Deck writer then go through Tampermonkey instead of the extension.
  *       Links like /presentation/u/1/d/… are accepted.
+ * v1.13.2: Questions tool answers (type per part in content.parts, language_code / country_code) translated for MMT's question checks.
  * v1.13.1: the session details (flat in the Session tool) are translated into MMT's layout, so the MMT deck and package checks run.
  * v1.8: multi-part questions (BASE.1 … BASE.n, one slide per part) become one question; line breaks inside a paragraph are kept.
  * v1.7: a slide with only question_id + question_role is an existing question.
@@ -123,7 +124,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.13.1 · beta';
+  const VERSION = 'v1.13.2 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -776,8 +777,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const j = await api(`/fetch-parent-question/${id}`, undefined, QAT).catch(e => { if (e.status === 404) return null; throw e; });
     const q = j && (isObj(j.data) ? j.data : j);
     if (!q || (!q.section_id && !q.type && !q.question_id)) return { notFound: true };
-    if (!Array.isArray(q.type)) return { bad: true, sample: j };
-    return { q: { question_id: id, ...q } };
+    const m = mmtQuestionFromQat(q);
+    if (!Array.isArray(m.type) || !m.type.length) return { bad: true, sample: j };
+    return { q: { question_id: id, ...m } };
   }
   // The Session tool gives the session details flat (seen 2026-12-03: grade "3", term "1", language "en", subject "English", country "eg");
   // MMT reads nested objects (grade.url_text / grade.title, term.id, language.iso_code, subject.name, country.iso_code).
@@ -792,6 +794,19 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (txt(d.language)) out.language = { iso_code: txt(d.language).toLowerCase() };
     if (txt(d.subject)) out.subject = { name: txt(d.subject) };
     if (txt(d.country)) out.country = { iso_code: txt(d.country).toLowerCase() };
+    return out;
+  }
+  // The Questions tool's question (seen 2026-12-03): language "English" + language_code "en", country "Egypt" + country_code "eg",
+  // grade "3", subject "English", number_of_parts, and the type of each part in content.parts[].type. MMT reads QMS's layout:
+  // language / country as codes (compared with the package's language="en" country="eg") and a type list, one per part.
+  function mmtQuestionFromQat(q) {
+    if (Array.isArray(q.type)) return q;  // already QMS's layout
+    const parts = q.content && Array.isArray(q.content.parts) ? [...q.content.parts].sort((a, b) => (a.n || 0) - (b.n || 0)) : [];
+    const out = { ...q, type: parts.map(p => p && p.type).filter(Boolean) };
+    if (q.language_code) out.language = String(q.language_code).toLowerCase();
+    if (q.country_code) out.country = String(q.country_code).toLowerCase();
+    if (out.number_of_parts == null && parts.length) out.number_of_parts = parts.length;
+    delete out.content;  // the question text isn't needed by the checks
     return out;
   }
   const MMT_ROUTES = [
