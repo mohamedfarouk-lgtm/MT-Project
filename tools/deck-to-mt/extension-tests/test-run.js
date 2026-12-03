@@ -26,7 +26,8 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
 let slideN = 0, metaReads = 0;
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
-const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: '4', section_type: 'regular' });
+const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
+  ...(process.env.MMT_SHAPES === 'real' ? { subject_name: 'English', subject_language_iso_code: 'en', grade_url_text: '4', country_iso_code: 'eg', country_localization_key: 'Egypt', language_name: 'English' } : {}) });  // real: the Questions tool's section layout (sample 2026-12-03)
 function route(method, p, body) {
   const u = new URL(p, 'https://beta-content-tools.nagwa.com');
   const P = u.pathname.replace('/session-authoring-tool/api', 'SAT').replace('/questions-authoring-tool/api', 'QAT');

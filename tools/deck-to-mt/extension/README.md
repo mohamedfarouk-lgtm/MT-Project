@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.13.2)
+# Deck → MT — Chrome extension (v1.13.3)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 

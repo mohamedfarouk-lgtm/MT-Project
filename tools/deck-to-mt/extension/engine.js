@@ -43,6 +43,7 @@
  * v1.13: also runs as a Tampermonkey script (tools/deck-to-mt/userscript/): installed once from a link, an “Update” button in the
  *       panel when a newer version is on GitHub. Deck download and the Deck writer then go through Tampermonkey instead of the extension.
  *       Links like /presentation/u/1/d/… are accepted.
+ * v1.13.3: grade / subject IDs passed to MMT too (confirmed the same IDs as QMS), so sections are compared with the session.
  * v1.13.2: Questions tool answers (type per part in content.parts, language_code / country_code) translated for MMT's question checks.
  * v1.13.1: the session details (flat in the Session tool) are translated into MMT's layout, so the MMT deck and package checks run.
  * v1.8: multi-part questions (BASE.1 … BASE.n, one slide per part) become one question; line breaks inside a paragraph are kept.
@@ -124,7 +125,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.13.2 · beta';
+  const VERSION = 'v1.13.3 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -783,16 +784,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
   // The Session tool gives the session details flat (seen 2026-12-03: grade "3", term "1", language "en", subject "English", country "eg");
   // MMT reads nested objects (grade.url_text / grade.title, term.id, language.iso_code, subject.name, country.iso_code).
-  // Only what is certain is filled in: grade.id, grade.url_text, subject.id, country.name and language.name are left out, because
-  // the Session tool's IDs (e.g. grade_id 923158968214) may not be the ones QMS uses; MMT skips a comparison when one side is empty.
+  // grade_id / subject_id are the same IDs QMS uses (confirmed 2026-12-03: a Grade 3 session's subject_id 817120207197 and
+  // grade_id 923158968214 are on its QMS questions too), and QMS sections give grade_url_text as the grade number ("8").
+  // country.name and language.name are left out (MMT skips a comparison when one side is empty).
   function mmtMetaFromFlat(d) {
     if (!isObj(d) || isObj(d.grade)) return d;  // already nested
     const out = { ...d }, txt = v => (v === null || v === undefined ? '' : String(v).trim());
     const g = (txt(d.grade).match(/\d+/) || [])[0];
-    if (g) out.grade = { title: `Grade ${parseInt(g, 10)}` };
+    if (g) out.grade = { title: `Grade ${parseInt(g, 10)}`, url_text: String(parseInt(g, 10)), ...(txt(d.grade_id) ? { id: txt(d.grade_id) } : {}) };
     if (txt(d.term) !== '') out.term = { id: txt(d.term) };
     if (txt(d.language)) out.language = { iso_code: txt(d.language).toLowerCase() };
-    if (txt(d.subject)) out.subject = { name: txt(d.subject) };
+    if (txt(d.subject)) out.subject = { name: txt(d.subject), ...(txt(d.subject_id) ? { id: txt(d.subject_id) } : {}) };
     if (txt(d.country)) out.country = { iso_code: txt(d.country).toLowerCase() };
     return out;
   }
