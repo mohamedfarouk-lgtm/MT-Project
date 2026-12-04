@@ -3,7 +3,8 @@
    python3 make_deck.py --more    → deck-more.pptx (adds a Pictogram-ID picture and an existing two-part question).
    python3 make_deck.py --update  → deck-update.pptx (two existing questions marked question_status: update, with their new text).
    python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01).
-   python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know)."""
+   python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know).
+   python3 make_deck.py --cards   → deck-cards.pptx (adds a flash-card slide: 4 rounded boxes, each with a picture and a label)."""
 from pptx import Presentation
 from pptx.util import Inches
 import sys, io, base64
@@ -11,6 +12,7 @@ MORE = "--more" in sys.argv
 UPD = "--update" in sys.argv
 NEW = "--new" in sys.argv
 UNK = "--unknown" in sys.argv
+CARDS = "--cards" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -51,7 +53,21 @@ if UNK:  # deck-unknown.pptx: an ID in the alt text that the library lookup does
     s = slide(["slide_id: new", "This is ginger."])
     pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))
     pic._element.nvPicPr.cNvPr.set("descr", "Graphics: 865174687891")
+if CARDS:  # deck-cards.pptx: flash cards as the writers draw them (S07 slide 5, 2026-12-03): empty rounded boxes, a picture and a label inside each
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.dml.color import RGBColor
+    from pptx.util import Pt
+    s = slide(["slide_id: new"])
+    t = s.shapes.add_textbox(400000, 330000, 6000000, 420000).text_frame; t.text = "Shapes We Know"; t.paragraphs[0].runs[0].font.size = Pt(15); t.paragraphs[0].runs[0].font.bold = True
+    for i, name in enumerate(["the C___e", "the S____e", "the C____e", "the T______e"]):
+        x = 1202000 + i * 1730000
+        f = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, 900000, 1550000, 1720000)
+        f.fill.solid(); f.fill.fore_color.rgb = RGBColor(0xFF, 0xFF, 0xFF); f.line.color.rgb = RGBColor(0x59, 0x59, 0x59); f.line.width = 9525
+        pic = s.shapes.add_picture(io.BytesIO(PNG), x + 300000, 970000, 950000, 1000000)
+        pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
+        lb = s.shapes.add_textbox(x, 2190000, 1550000, 420000).text_frame; lb.text = name
+        lb.paragraphs[0].alignment = 2; lb.paragraphs[0].runs[0].font.size = Pt(13)
 slide(["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck.pptx"))

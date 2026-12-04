@@ -23,6 +23,13 @@
     try { res = await send({ type: 'picture-fetch', url }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
     window.postMessage({ __d2m: 'picture-fetch-result', id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
   });
+  // The quality team's approved skips (skipping_validations sheet): the background reads only that one sheet (v1.20)
+  window.addEventListener('message', async e => {
+    if (e.source !== window || !e.data || e.data.__d2m !== 'skips-fetch') return;
+    let res;
+    try { res = await send({ type: 'skips-fetch' }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
+    window.postMessage({ __d2m: 'skips-fetch-result', id: e.data.id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
+  });
   window.addEventListener('message', async e => {
     if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch') return;
     const { id, url } = e.data;

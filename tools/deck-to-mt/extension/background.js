@@ -22,6 +22,8 @@ const CHUNK = 4 * 1024 * 1024;
 const DECK_EXPORT = /^https:\/\/docs\.google\.com\/presentation\/d\/[\w-]{20,}\/export\/pptx$/;
 const WRITER = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 const PICTOGRAM = /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/;
+// The quality team's approved skips (the skipping_validations sheet validate_mt.py reads): read only, this one fixed URL (v1.20)
+const SKIPS_CSV = 'https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C';
 
 function b64(u8) {
   let s = '';
@@ -56,6 +58,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return { ok: true, token, size: u8.length, fileName: fn };
     }
     if (msg.type === 'writer-call') {
+      // Edit log (Apps Script, runs as its owner): only an /exec URL, only rows of 11 short texts (v1.19)
+      if ((msg.payload || {}).action === 'log-edits') {
+        const p = msg.payload;
+        if (!WRITER.test(msg.url) || !(Array.isArray(p.rows) && p.rows.length > 0 && p.rows.length <= 100 && p.rows.every(r => Array.isArray(r) && r.length === 11 && r.every(x => typeof x === 'string' && x.length <= 2000)))) return { ok: false, error: 'request not allowed' };
+        let r;
+        try { r = await fetch(msg.url, { method: 'POST', credentials: 'include', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'log-edits', rows: p.rows }) }); }
+        catch (e) { return { ok: false, error: String(e.message || e) }; }
+        if (/text\/html/.test(r.headers.get('content-type') || '')) return { ok: false, needsAuth: true, status: r.status };
+        if (!r.ok) return { ok: false, status: r.status };
+        try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'the Edit log did not answer with JSON' }; }
+      }
       // Deck writer (Apps Script, runs as the person): only its /exec URL, only the one action, only well-formed ID pairs
       const p = msg.payload || {};
       const pairsOk = Array.isArray(p.pairs) && p.pairs.length > 0 && p.pairs.length <= 200 &&
@@ -71,6 +84,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (/text\/html/.test(ct)) return { ok: false, needsAuth: true, status: r.status };  // Google sign-in / "Allow" page
       if (!r.ok) return { ok: false, status: r.status };
       try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'the Deck writer did not answer with JSON' }; }
+    }
+    if (msg.type === 'skips-fetch') {  // no URL comes from the page: always the one sheet, with the person's Google sign-in
+      let lastStatus = 0;
+      for (const au of ['', '0', '1', '2', '3', '4']) {
+        let r;
+        try { r = await fetch(SKIPS_CSV + (au ? `&authuser=${au}` : ''), { credentials: 'include', redirect: 'follow' }); }
+        catch (e) { return { ok: false, error: String(e.message || e) }; }
+        if (r.ok && /text\/csv/.test(r.headers.get('content-type') || '')) { const text = await r.text(); return text.length > 2e6 ? { ok: false, error: 'the sheet is too big' } : { ok: true, text }; }
+        if (!r.ok && r.status !== 401 && r.status !== 403 && r.status !== 404) return { ok: false, status: r.status, error: `HTTP ${r.status}` };
+        lastStatus = r.ok ? 403 : r.status;
+      }
+      return { ok: false, status: lastStatus, error: 'no access to the skipping_validations sheet with any Google account signed in to Chrome' };
     }
     if (msg.type === 'picture-fetch') {
       // a pictogram's SVG only (public, no sign-in sent), up to 5 MB

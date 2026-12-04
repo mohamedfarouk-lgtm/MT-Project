@@ -62,9 +62,11 @@ function route(method, p, body) {
   // PNG_UPLOAD=1: a picture uploaded to the slide (v1.17.1: a pictogram the Session tool can't decode, made into a PNG in Chrome)
   if (P === 'SAT/new-session/slide-canvas/upload-image') { const f = body.get('file'); uploads.push(`${body.get('slideId')} ${f.name} ${f.type}`); return { ok: true, src: `${body.get('slideId')}_${f.name}`, filename: f.name }; }
   if (P === 'SAT/new-session/slide-widget/ensure-workspace') return { slideId: 'SLD' + String(++slideN).padStart(9, '0') };
-  if (P === 'SAT/new-session/slide-widget/compile') return { previewPngPath: 'p/' + body.slideId + '.png' };
+  if (P === 'SAT/new-session/slide-widget/compile') { compiles.push(body);
+    if (process.env.CARDS_FAIL && body.widgetCanvas.exportMode === 'absolute') return [400];  // CARDS_FAIL=1: the tool refuses the card layout
+    return { previewPngPath: 'p/' + body.slideId + '.png' }; }
   if (P === 'SAT/new-session/slide-widget/save' && process.env.DROP_SLIDE && body.slideId.endsWith('2')) return { ok: true };  // test: a save that silently did nothing
-  if (P === 'SAT/new-session/slide-widget/save') { sess.items.push({ kind: 'slide', slideId: body.slideId, inRecapZone: !!body.inRecapZone }); sess.slideRefs[body.slideId] = { slideId: body.slideId }; bump(); return { ok: true }; }
+  if (P === 'SAT/new-session/slide-widget/save') { saves.push(body); sess.items.push({ kind: 'slide', slideId: body.slideId, inRecapZone: !!body.inRecapZone }); sess.slideRefs[body.slideId] = { slideId: body.slideId }; bump(); return { ok: true }; }
   if (P === 'SAT/new-session/questions/add-batch') { for (const q of body.questions) { sess.items.push({ kind: 'question', questionId: q.questionId, role: q.role }); sess.slideRefs['Q' + q.questionId] = { questionId: q.questionId }; } bump(); return { addedCount: body.questions.length }; }
   if (P === 'SAT/new-session/save') { Object.assign(sess, body.session); bump(); return { ok: true }; }
   if (P === 'SAT/new-session/export-readiness') return { blockers: [], validationWarnings: [], uxSummary: { compileSlides: slideN, questionsReferenced: Object.keys(QS).length } };
@@ -77,7 +79,7 @@ function route(method, p, body) {
 /* ---------- the page ---------- */
 const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
 const w = dom.window;
-const calls = [], checkpoints = [], uploads = [], pictureFetches = [];
+const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
 const OLD_SVG = `<?xml version="1.0"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
@@ -136,6 +138,10 @@ w.setTimeout = (f, ms, ...a) => { if ((ms || 0) >= 120000) return realSetTimeout
 w.setImmediate = setImmediate; w.clearImmediate = clearImmediate;  // jsdom lacks it (Chrome uses postMessage instead)
 w.navigator.clipboard = { writeText: async () => {} };
 const rasterized = [];
+// v1.20 the approved skips sheet (as Google's CSV); SKIPS=none: one row fewer
+const SKIPS_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo\/gviz\/tq\?tqx=out:csv&sheet=skipping_validations&range=A:C/;
+const SKIPS_CSV = '"metasession_id","section_id","permission_tag"\n"486130751356","715191083653","free_worksheet_question_count"\n' + (process.env.SKIPS === 'none' ? '' : '"132175607851","","extra_regular_sections"\n');
+let skipsFetches = 0;
 w.__d2mSvgToPng = async svg => { rasterized.push(svg); return new Blob(['PNG'], { type: 'image/png' }); };
 if (typeof File !== 'undefined') w.File = File;
 w.Element.prototype.scrollIntoView = function () {};  // jsdom has no layout
@@ -167,6 +173,7 @@ if (userscript) {
     }
     if (/^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(o.url) && process.env.PNG_UPLOAD) { pictureFetches.push(o.url); return o.onload({ status: 200, responseText: OLD_SVG, responseHeaders: 'content-type: image/svg+xml\r\n' }); }
     if (/raw\.githubusercontent\.com/.test(o.url)) return o.onload({ status: 200, responseText: `// @version      ${process.env.UPDATE_TO || '0.1'}\n` });
+    if (SKIPS_SHEET.test(o.url)) { skipsFetches++; return o.onload({ status: 200, responseText: SKIPS_CSV, responseHeaders: 'content-type: text/csv; charset=utf-8\r\n' }); }
     o.onerror({ error: 'not simulated' });
   }, 5);
   // jsdom leaves event.source empty in postMessage; Chrome sets it to the window
@@ -179,7 +186,9 @@ if (userscript) {
     w.document.documentElement.dataset.d2mBridge = '1';
     w.postMessage = (data, origin) => realSetTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
     w.addEventListener('message', e => {
-      const t = e.data && e.data.__d2m; if (t !== 'picture-fetch' && t !== 'deck-fetch') return;
+      const t = e.data && e.data.__d2m;
+      if (t === 'skips-fetch') { skipsFetches++; return w.postMessage({ __d2m: 'skips-fetch-result', id: e.data.id, ok: true, text: SKIPS_CSV }); }
+      if (t !== 'picture-fetch' && t !== 'deck-fetch') return;
       const ok = t === 'picture-fetch' && /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(e.data.url);
       if (ok) pictureFetches.push(e.data.url);
       w.postMessage({ __d2m: t + '-result', id: e.data.id, ...(ok ? { ok: true, text: OLD_SVG } : { ok: false, error: 'not simulated' }) });
@@ -281,5 +290,36 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
       calls.some(c => /send-to-graphic/.test(c)) ? 'sent to Graphic although placed' : '') :
     process.env.ADD_NEEDS_HASH && !calls.some(c => /send-to-graphic/.test(c)) ? 'not sent to Graphic' : '');
   if (unkIssue) console.log(`FAIL unknown picture ID: ${unkIssue}`);
-  process.exit(failed || tmpIssue || unkIssue ? 1 : 0);
+  // deck-cards.pptx (v1.18): the flash-card slide is drawn like the deck (absolute mode), the other slides stay one column
+  let cardIssue = '';
+  if (process.env.DECK === 'deck-cards.pptx' && !dry) {
+    const abs = saves.filter(b => b.widgetCanvas.exportMode === 'absolute'), wc = abs[0] && abs[0].widgetCanvas;
+    const puts = wc ? (abs[0].tex.match(/\\put\(/g) || []).length : 0, boxes = wc ? (abs[0].tex.match(/\\begin\{tcolorbox\}\[/g) || []).length : 0;
+    const pics = wc ? wc.widgets.filter(x => x.type === 'image') : [];
+    cardIssue = failed ? `stopped at ${failed}` : process.env.CARDS_FAIL
+      ? (abs.length ? 'card layout saved although the tool refused it' : !log.some(l => /card layout did not compile.*one column instead/.test(l)) ? 'no fallback message' : saves.length !== compiles.filter(c => c.widgetCanvas.exportMode !== 'absolute').length ? 'fallback slide not saved' : '')
+      : abs.length !== 1 ? `${abs.length} absolute slide(s) saved, expected 1`
+      : saves.some(b => b !== abs[0] && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout'
+      : wc.layoutKind !== 'free' || boxes !== 4 || pics.length !== 4 || puts !== wc.widgets.length ? `layout ${wc.layoutKind}, ${boxes} boxes, ${pics.length} pictures, ${puts} \\put for ${wc.widgets.length} widgets`
+      : wc.widgets.some(x => !(x.position.width > 0 && x.position.height > 0 && x.position.x >= 0 && x.position.x + x.position.width <= 100.01 && x.position.y >= 0 && x.position.y + x.position.height <= 100.01)) ? 'a widget is outside the slide or has no size'
+      : wc.manualTexOverride !== abs[0].tex ? 'TeX override missing (an editor recompile would turn the cards grey)'
+      : !/colframe=dtm\d/.test(abs[0].tex) || !/\\definecolor\{dtm\d\}\{HTML\}\{595959\}/.test(abs[0].tex) ? 'the deck outline colour is not used'
+      : /\\fontsize|\\(tiny|small|large|Large|LARGE|huge|Huge)\b/.test(abs[0].tex) ? 'text size changed (the Session tool has one text size)'
+      : /\\(centering|raggedright|raggedleft|noindent)[A-Za-z]/.test(abs[0].tex) ? 'a TeX command runs into the text (e.g. \\centeringG: "Undefined control sequence")'
+      : !/\\makebox\[\\linewidth\]\[c\]\{the C\\_\\_\\_e\}/.test(abs[0].tex) ? 'a one-line deck label is not kept on one line'
+      : !log.some(l => /built ✓ as cards, like the deck/.test(l)) ? 'log does not say the slide was built as cards' : '';
+    if (cardIssue) console.log(`FAIL cards: ${cardIssue}`); else console.log(`cards: ${process.env.CARDS_FAIL ? 'refused card layout fell back to one column' : `1 slide drawn like the deck (${boxes} cards, ${puts} placed items)`}`);
+  }
+  // v1.20: after the package validation the log says whether the approved skips were used (or why they couldn't be read)
+  let skipIssue = '';
+  if (log.some(l => /^Validation of /.test(l))) {
+    const bridged = userscript || process.env.PNG_UPLOAD;
+    const want = !bridged ? /approved skips \(skipping_validations sheet\) could not be read \(the extension \/ Tampermonkey bridge is not on this page\)/
+      // the simulated package's XML is another session's (132175607851), so no skip applies here; test-skips.js checks one that does
+      : process.env.SKIPS === 'none' ? /^Approved skips loaded \(skipping_validations sheet, 1 row\(s\)\); none for this session\.$/
+      : /^Approved skips loaded \(skipping_validations sheet, 2 row\(s\)\); none for this session\.$/;
+    skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
+    console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
+  }
+  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue ? 1 : 0);
 })();

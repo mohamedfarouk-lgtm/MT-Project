@@ -11,10 +11,11 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the Session Autho
 | `tools/deck-to-mt/extension/` | **Deck → MT Chrome extension** (install: its `README.md`); also the source the team's script is built from |
 | `tools/deck-to-mt/extension-tests/` | Node tests: preview / question formatting, `test-run.js`, the whole run on a simulated Session tool (`compare-runs.js` compares two versions), and `test-background.js`, the deck download |
 | `tools/deck-to-mt/deck-writer/` | Apps Script that writes real question IDs back into a deck (one-time deployment) |
+| `tools/deck-to-mt/edit-log/` | Apps Script that records the changes made in the Check & edit slides window in one shared Sheet (one-time deployment) |
 | `tools/deck-to-mt/comments-api/` | Read-only Apps Script that returns a deck's picture comments |
 | `tools/deck-to-mt/mmt/` | The MMT tool's validations (copied, keys removed) → `extension/mmt-validate.js` (see its README) |
 | `tools/deck-to-mt/mtvalidate-tests/` | Compares the extension's validator with the Python one |
-| `tools/mt-validation/` | Quality team's Python MT validator (reference) |
+| `tools/mt-validation/` | Quality team's Python MT validator (reference). Its rules run in the tool as `extension/mtvalidate.js` (same messages; `mtvalidate-tests` compares them), with its approved skips sheet read with the person's Google sign-in |
 | `tools/deck-to-mt/deck2mt.js`, `Deck-to-MT-install-v*.html` | Old bookmark (v1.8, frozen) |
 
 ## Set up on a new PC
@@ -37,7 +38,9 @@ node tools/deck-to-mt/extension-tests/test-notes.js tools/deck-to-mt/extension/e
 node tools/deck-to-mt/extension-tests/test-session-tag.js tools/deck-to-mt/extension/engine.js   # session tag for questions that need the graphics team
 node tools/deck-to-mt/extension-tests/test-oq-direction.js tools/deck-to-mt/extension/engine.js  # ordering of letters/words horizontal, statements vertical
 node tools/deck-to-mt/extension-tests/test-readiness.js tools/deck-to-mt/extension/engine.js   # export-readiness: "not ready" shows the blockers, not "refused"
+node tools/deck-to-mt/extension-tests/test-review.js tools/deck-to-mt/extension/engine.js   # Check & edit slides (v1.19): code after a move or edit, one-column slides, stored header kept
 node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
+node tools/deck-to-mt/edit-log/test-log.js tools/deck-to-mt/edit-log/Code.gs   # Edit log (v1.19): only appends rows to its one sheet
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension          # whole run on a simulated Session tool (needs: cd tools/deck-to-mt/mmt && npm ci)
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry
 DECK=deck-more.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # + picture by Pictogram ID, two-part question
@@ -45,10 +48,14 @@ DECK=deck-new.pptx MMT_SHAPES=1 node tools/deck-to-mt/extension-tests/test-run.j
 DECK=deck-unknown.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # alt-text ID the library lookup doesn't know: placed directly
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # … refused by the Session tool: sent to Graphic
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 PNG_UPLOAD=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # … old Illustrator SVG: cleaned, made a PNG, uploaded (also with --userscript)
+DECK=deck-cards.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # flash cards (v1.18): drawn like the deck in absolute mode, TeX override kept
+DECK=deck-cards.pptx CARDS_FAIL=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # … the tool refuses the card layout: built as one column instead
 node tools/deck-to-mt/extension-tests/test-background.js tools/deck-to-mt/extension   # deck download (Nagwa-only decks: each signed-in Google account)
 node tools/deck-to-mt/userscript/build.js                                                   # rebuild the team's script after any extension change
 node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/userscript/deck-to-mt.user.js
 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js
+SKIPS=none node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # approved skips sheet without a row for this session
 node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
+node tools/deck-to-mt/extension-tests/test-skips.js tools/deck-to-mt/extension   # approved skips (skipping_validations sheet, v1.20): used by both validators
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

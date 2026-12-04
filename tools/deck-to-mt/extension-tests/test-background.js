@@ -52,5 +52,25 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     bg = loadBackground(svg); r = await bg.send({ type: 'picture-fetch', url: 'https://images.nagwa.com/x/564172629084.svg' }); ok('picture-fetch: other URLs refused', !r.ok && bg.seen.length === 0);
     bg = loadBackground(svg); r = await bg.send({ type: 'picture-fetch', url: P + '?x=1' }); ok('picture-fetch: URL with extra parts refused', !r.ok && bg.seen.length === 0);
     bg = loadBackground(() => html()); r = await bg.send({ type: 'picture-fetch', url: P }); ok('picture-fetch: not an SVG → refused', !r.ok && /not an SVG/.test(r.error)); }
+  // v1.19 Edit log: only an Apps Script /exec URL, only rows of 11 short texts, only those rows are sent
+  { const L = 'https://script.google.com/macros/s/AKfyTEST_log/exec';
+    const row = ['v1.19', '125180624168', '182141835396', 'T', '2', 'Connect Plus', 'cards', 'moved', 'picture fig1.png', 'x 1, y 1', 'x 2, y 1'];
+    let body = null;
+    let bg = loadBackground((u, o) => { body = o.body; return new Response(JSON.stringify({ ok: true, added: 1 }), { status: 200, headers: { 'content-type': 'application/json' } }); });
+    let r = await bg.send({ type: 'writer-call', url: L, payload: { action: 'log-edits', rows: [row], extra: 'x' } });
+    ok('Edit log call goes through, with only the rows', r.ok && r.data.added === 1 && body === JSON.stringify({ action: 'log-edits', rows: [row] }));
+    const bad = [{ url: L, rows: [row.slice(1)] }, { url: L, rows: [[...row.slice(1), 'x'.repeat(2001)]] }, { url: L, rows: Array(101).fill(row) }, { url: 'https://evil.example/exec', rows: [row] }];
+    bg = loadBackground(() => { throw new Error('should not be called'); });
+    const res = await Promise.all(bad.map(b => bg.send({ type: 'writer-call', url: b.url, payload: { action: 'log-edits', rows: b.rows } })));
+    ok('Edit log: wrong row shape, long text, too many rows, other URL refused, nothing sent', res.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0);
+    bg = loadBackground(() => html()); r = await bg.send({ type: 'writer-call', url: L, payload: { action: 'log-edits', rows: [row] } }); ok('Edit log not allowed yet → asks for permission', !r.ok && r.needsAuth); }
+  // v1.20 approved skips: always the one skipping_validations sheet as CSV, with each signed-in account; nothing from the page
+  { const S = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo\/gviz\/tq\?tqx=out:csv&sheet=skipping_validations&range=A:C/;
+    const csv = () => new Response('"metasession_id","section_id","permission_tag"\n"486130751356","715191083653","free_worksheet_question_count"\n', { status: 200, headers: { 'content-type': 'text/csv; charset=utf-8' } });
+    let bg = loadBackground(u => (/authuser=1$/.test(u) ? csv() : html()));
+    let r = await bg.send({ type: 'skips-fetch', url: 'https://evil.example/x' });
+    ok('skips: the one sheet only (a URL from the page is ignored), tries each account, CSV text back', r.ok && /^"metasession_id"/.test(r.text) && bg.seen.length === 3 && bg.seen.every(u => S.test(u)) && /&authuser=1$/.test(bg.seen[2]));
+    bg = loadBackground(() => html()); r = await bg.send({ type: 'skips-fetch' }); ok('skips: no account can read it → "no access", 6 tries', !r.ok && /no access/.test(r.error) && bg.seen.length === 6);
+    bg = loadBackground(() => new Response('', { status: 500 })); r = await bg.send({ type: 'skips-fetch' }); ok('skips: 500 → stops at once', !r.ok && r.status === 500 && bg.seen.length === 1); }
   process.exit(fail ? 1 : 0);
 })();

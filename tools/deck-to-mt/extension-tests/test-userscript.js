@@ -65,10 +65,26 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const bad2 = await p.ask('writer-call', { url: 'https://script.google.com/macros/s/X/exec?x=1', payload: good });
     const bad3 = await p.ask('writer-call', { url: WRITER, payload: { ...good, pairs: [['a', 'not-an-id']] } });
     ok('Deck writer: other actions, URLs or IDs refused', [bad1, bad2, bad3].every(x => !x.ok && /not allowed/.test(x.error)));
+    // v1.19 Edit log: only rows of 11 short texts, only the log-edits action, only an /exec URL
+    const row = ['v1.19', '125180624168', '182141835396', 'T', '2', 'Connect Plus', 'cards', 'moved', 'picture fig1.png', 'x 1, y 1', 'x 2, y 1'];
+    const lg = await p.ask('writer-call', { url: WRITER, payload: { action: 'log-edits', rows: [row] } });
+    ok('Edit log call goes through, with only the rows', lg.ok && JSON.stringify(JSON.parse(lg.data.sent)) === JSON.stringify({ action: 'log-edits', rows: [row] }));
+    const lb = await Promise.all([
+      p.ask('writer-call', { url: WRITER, payload: { action: 'log-edits', rows: [row.slice(1)] } }),
+      p.ask('writer-call', { url: WRITER, payload: { action: 'log-edits', rows: [[...row.slice(1), 'x'.repeat(2001)]] } }),
+      p.ask('writer-call', { url: WRITER, payload: { action: 'log-edits', rows: Array(101).fill(row) } }),
+      p.ask('writer-call', { url: 'https://evil.example/exec', payload: { action: 'log-edits', rows: [row] } }),
+      p.ask('writer-call', { url: WRITER, payload: { action: 'log-edits', rows: [[...row.slice(1), { x: 1 }]] } })]);
+    ok('Edit log: wrong row shape, long text, too many rows, other URL, non-text refused', lb.every(x => !x.ok && /not allowed/.test(x.error)));
   }
   { const p = page(SAT, () => ({ status: 200, responseHeaders: 'content-type: text/html\r\n', responseText: '<html>' }));
     const r = await p.ask('writer-call', { url: WRITER, payload: { action: 'replace-question-ids', deck: '1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx', pairs: [['n', '123456789012']] } });
     ok('Deck writer not allowed yet → asks for permission', !r.ok && r.needsAuth); }
+  // v1.20 approved skips: the one skipping_validations sheet as CSV, with each signed-in account
+  { const p = page(SAT, o => (/authuser=2$/.test(o.url) ? { status: 200, responseHeaders: 'content-type: text/csv; charset=utf-8\r\n', responseText: '"metasession_id","section_id","permission_tag"\n"486130751356","715191083653","free_worksheet_question_count"\n' } : html()));
+    const r = await p.ask('skips-fetch', { url: 'https://evil.example/x' }); const s = p.seen.filter(u => !/raw\.githubusercontent/.test(u));
+    ok('skips: the one sheet only, tries each account, CSV text back', r.ok && /^"metasession_id"/.test(r.text) && s.length === 4 && s.every(u => u.startsWith('https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C')));
+    const p2 = page(SAT, html); const r2 = await p2.ask('skips-fetch', {}); ok('skips: no account can read it → "no access"', !r2.ok && /no access/.test(r2.error)); }
   { const p = page('https://qms.nagwa.com/jobs', pptx); ok('QMS: no button on other pages', p.w.document.querySelector('#d2m-launcher').style.display === 'none');
     ok('QMS: not a bridge', !p.w.document.documentElement.dataset.d2mBridge); }
   { const p = page('https://qms.nagwa.com/questions/123456', pptx); const b = p.w.document.querySelector('#d2m-launcher');

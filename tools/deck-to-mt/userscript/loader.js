@@ -61,6 +61,22 @@
     return text.length > 5e6 ? { ok: false, error: 'the SVG is too big' } : { ok: true, text };
   }
 
+  // The quality team's approved skips (the skipping_validations sheet validate_mt.py reads): read only, this one fixed URL (v1.20)
+  const SKIPS_CSV = 'https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C';
+  async function skipsFetch() {
+    let lastStatus = 0;
+    for (const au of ['', '0', '1', '2', '3', '4']) {
+      let r;
+      try { r = await gm({ method: 'GET', url: SKIPS_CSV + (au ? `&authuser=${au}` : ''), anonymous: false, timeout: 60000 }); }
+      catch (e) { return { ok: false, error: String(e.message || e) }; }
+      const ok = r.status >= 200 && r.status < 300;
+      if (ok && /text\/csv/.test(header(r, 'content-type'))) { const text = r.responseText || ''; return text.length > 2e6 ? { ok: false, error: 'the sheet is too big' } : { ok: true, text }; }
+      if (!ok && r.status !== 401 && r.status !== 403 && r.status !== 404) return { ok: false, status: r.status, error: `HTTP ${r.status}` };
+      lastStatus = ok ? 403 : r.status;
+    }
+    return { ok: false, status: lastStatus, error: 'no access to the skipping_validations sheet with any Google account signed in to Chrome' };
+  }
+
   async function deckFetch(url) {
     if (!DECK_EXPORT.test(url)) return { ok: false, error: 'URL not allowed' };
     // A deck shared only inside Nagwa needs the Nagwa Google account. With several Google accounts in Chrome, Google answers the
@@ -83,6 +99,17 @@
   }
 
   async function writerCall(url, payload) {
+    // Edit log (Apps Script, runs as its owner): only an /exec URL, only rows of 11 short texts (v1.19)
+    if ((payload || {}).action === 'log-edits') {
+      const p = payload;
+      if (!WRITER.test(url) || !(Array.isArray(p.rows) && p.rows.length > 0 && p.rows.length <= 100 && p.rows.every(r => Array.isArray(r) && r.length === 11 && r.every(x => typeof x === 'string' && x.length <= 2000)))) return { ok: false, error: 'request not allowed' };
+      let r;
+      try { r = await gm({ method: 'POST', url, anonymous: false, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, data: JSON.stringify({ action: 'log-edits', rows: p.rows }) }); }
+      catch (e) { return { ok: false, error: String(e.message || e) }; }
+      if (/text\/html/.test(header(r, 'content-type'))) return { ok: false, needsAuth: true, status: r.status };
+      if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status };
+      try { return { ok: true, data: JSON.parse(r.responseText) }; } catch (e) { return { ok: false, error: 'the Edit log did not answer with JSON' }; }
+    }
     // Deck writer (Apps Script, runs as the person): only its /exec URL, only the one action, only well-formed ID pairs
     const p = payload || {};
     const pairsOk = Array.isArray(p.pairs) && p.pairs.length > 0 && p.pairs.length <= 200 &&
@@ -169,10 +196,10 @@
   page.addEventListener('message', async e => {
     if ((e.source !== page && e.source !== window) || e.origin !== location.origin || !e.data) return;
     const { __d2m: type, id } = e.data;
-    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish' && type !== 'picture-fetch') return;
+    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish' && type !== 'picture-fetch' && type !== 'skips-fetch') return;
     if (type === 'qms-publish' && !onSat()) return;
     let res;
-    try { res = type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'picture-fetch' ? await pictureFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
+    try { res = type === 'skips-fetch' ? await skipsFetch() : type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'picture-fetch' ? await pictureFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
     catch (err) { res = { ok: false, error: String((err && err.message) || err) }; }
     page.postMessage({ __d2m: type + '-result', id, ...res }, location.origin);
   });

@@ -151,7 +151,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.17.1 · beta';
+  const VERSION = 'v1.20 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -240,6 +240,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">■ Stop</button>
       </div>
       <input type="file" id="d2m-val-file" accept=".zip" hidden>
+      <button class="b val" id="d2m-review" title="Look at the open session's slides and fix any that don't look right (move, resize, edit text), then save and compile">Check &amp; edit slides…</button>
     </div>
     <div class="sec"><div class="lbl">Progress</div><div class="steps" id="d2m-steps"></div>
       <div class="bar" id="d2m-bar"><i id="d2m-fill"></i></div><div class="cap"><span id="d2m-cap1"></span><span id="d2m-cap2"></span></div></div>
@@ -362,11 +363,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const xml = s => new DOMParser().parseFromString(s, 'application/xml');
   const A = 'http://schemas.openxmlformats.org/drawingml/2006/main', PNS = 'http://schemas.openxmlformats.org/presentationml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   function paraOf(pEl) { // -> {text, html, tex, bullet}
-    let text = '', html = '', tex = '';
+    let text = '', html = '', tex = '', sz = 0;
     for (const r of [...pEl.children].filter(c => c.namespaceURI === A && (c.localName === 'r' || c.localName === 'br'))) {
       if (r.localName === 'br') { text += '\n'; html += '<br>'; tex += '\\newline '; continue; } // a line break inside a paragraph
       const t = (r.getElementsByTagNameNS(A, 't')[0] || {}).textContent || '';
       const pr = r.getElementsByTagNameNS(A, 'rPr')[0]; const b = pr && pr.getAttribute('b') === '1', i = pr && pr.getAttribute('i') === '1';
+      if (!sz && t.trim() && pr && +pr.getAttribute('sz')) sz = +pr.getAttribute('sz') / 100;
       text += t; let h = esc(t), x = texEsc(t);
       if (t.trim()) { if (b) { h = `<strong>${h}</strong>`; x = `\\textbf{${x}}`; } if (i) { h = `<em>${h}</em>`; x = `\\textit{${x}}`; } }
       html += h; tex += x;
@@ -377,7 +379,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (/^\s*[•·▪◦]\s*/.test(text)) { bullet = 'ul'; text = text.replace(/^\s*[•·▪◦]\s*/, ''); html = html.replace(/[•·▪◦]\s*/, ''); tex = tex.replace(/[•·▪◦]\s*/, ''); }
     else if (/^\s*\d+[.)]\s+/.test(text)) { bullet = 'ol'; text = text.replace(/^\s*\d+[.)]\s+/, ''); html = html.replace(/\d+[.)]\s+/, ''); tex = tex.replace(/\d+[.)]\s+/, ''); }
     else if (bu) bullet = bu.localName === 'buAutoNum' ? 'ol' : 'ul';
-    return { text: text.trim(), html: html.trim(), tex: tex.trim(), bullet };
+    const algn = ppr && ppr.getAttribute('algn');
+    return { text: text.trim(), html: html.trim(), tex: tex.trim(), bullet, sz, align: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' ? 'justify' : 'left' };
   }
   const deckIdOf = url => { const m = url.match(/\/presentation\/(?:u\/\d+\/)?d\/([\w-]{20,})/); /* also /u/1/d/… links (several Google accounts) */ if (!m) throw new Error('That is not a Google Slides link.'); return m[1]; };
   // Through the extension (your Google sign-in: decks shared inside Nagwa work); else a public download (bookmark behaviour).
@@ -456,6 +459,21 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const isBlank = l => /^blanks?\s*:/i.test(l), blanks = ls.filter(isBlank), rest = ls.filter(l => !isBlank(l));
     return (rest.length ? [rest[0], ...blanks, ...rest.slice(1)] : blanks).join('\n');
   }
+  // An empty shape with a visible outline or fill: a card/frame drawn around other things (v1.18).
+  function frameOf(el, g) {
+    const spPr = [...el.children].find(c => c.localName === 'spPr'); if (!spPr || !(g.w > 0 && g.h > 0)) return null;
+    const pg = [...spPr.children].find(c => c.localName === 'prstGeom'); const prst = pg ? pg.getAttribute('prst') : '';
+    if (!/^(rect|roundRect|snipRoundRect|flowChartAlternateProcess)$/.test(prst)) return null;
+    const hex = n => { const c = n && n.getElementsByTagNameNS(A, 'srgbClr')[0]; return c ? c.getAttribute('val').toUpperCase() : null; };
+    const fillEl = [...spPr.children].find(c => /^(solidFill|noFill|gradFill|blipFill|pattFill)$/.test(c.localName));
+    const ln = [...spPr.children].find(c => c.localName === 'ln');
+    const lnFill = ln && [...ln.children].find(c => /^(solidFill|noFill)$/.test(c.localName));
+    const line = lnFill && lnFill.localName === 'solidFill' ? hex(lnFill) || '595959' : null;
+    const fill = fillEl && fillEl.localName === 'solidFill' ? hex(fillEl) || 'FFFFFF' : null;
+    if (!line && !fill) return null;
+    const gd = pg.getElementsByTagNameNS(A, 'gd')[0]; const adj = gd ? +(/val\s+(\d+)/.exec(gd.getAttribute('fmla') || '') || [])[1] : 16667;
+    return { ...g, round: prst !== 'rect', radius: prst === 'rect' ? 0 : Math.min(g.w, g.h) * (Number.isFinite(adj) ? adj : 16667) / 100000, line, lineW: ln && +ln.getAttribute('w') || 9525, fill };
+  }
   async function readDeck(url) {
     const deckId = deckIdOf(url);
     const pptx = await fetchDeckExport(deckId);
@@ -466,13 +484,18 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const order = [...pres.getElementsByTagNameNS(PNS, 'sldId')].map(s => 'ppt/' + target[s.getAttributeNS(R, 'id')]);
     const slides = [];
     for (const [idx, path] of order.entries()) {
-      const doc = xml(await z[path]()); const shapes = []; let images = 0, tables = [], pics = [], blocks = [];
+      const doc = xml(await z[path]()); const shapes = []; let images = 0, tables = [], pics = [], blocks = [], frames = [];
       const tree = doc.getElementsByTagNameNS(PNS, 'spTree')[0];
       const yOf = el => { const off = el.getElementsByTagNameNS(A, 'off')[0]; return off ? +off.getAttribute('y') || 0 : 0; };
       const geo = el => { const off = el.getElementsByTagNameNS(A, 'off')[0], ext = el.getElementsByTagNameNS(A, 'ext')[0];
         return { x: off ? +off.getAttribute('x') || 0 : 0, y: off ? +off.getAttribute('y') || 0 : 0, w: ext ? +ext.getAttribute('cx') || 0 : 0, h: ext ? +ext.getAttribute('cy') || 0 : 0 }; };
       for (const el of tree.children) {
-        if (el.localName === 'sp') { const ps = [...el.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text); if (ps.length) { shapes.push(ps); blocks.push({ type: 'text', ps, y: yOf(el) }); } }
+        if (el.localName === 'sp') {
+          const ps = [...el.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text);
+          if (ps.length) { shapes.push(ps); const bp = el.getElementsByTagNameNS(A, 'bodyPr')[0]; const ins = (k, d) => bp && bp.getAttribute(k) !== null ? +bp.getAttribute(k) || 0 : d; // the text box's inner margins (Slides' defaults)
+            blocks.push({ type: 'text', ps, y: yOf(el), geo: geo(el), anchor: (bp && bp.getAttribute('anchor')) || 't', ins: { l: ins('lIns', 91440), t: ins('tIns', 45720), r: ins('rIns', 91440), b: ins('bIns', 45720) } }); }
+          else { const f = frameOf(el, geo(el)); if (f) frames.push(f); }
+        }
         else if (el.localName === 'pic') {
           images++;
           const nv = el.getElementsByTagNameNS(PNS, 'cNvPr')[0];
@@ -483,7 +506,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           const tbl = el.getElementsByTagNameNS(A, 'tbl')[0];
           const ws = [...tbl.getElementsByTagNameNS(A, 'gridCol')].map(g => +g.getAttribute('w') || 1);
           const rows = [...tbl.getElementsByTagNameNS(A, 'tr')].map(tr => [...tr.getElementsByTagNameNS(A, 'tc')].map(tc => [...tc.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text)));
-          const t = { ws, rows }; tables.push(t); blocks.push({ type: 'table', t, y: yOf(el) });
+          const t = { ws, rows }; tables.push(t); blocks.push({ type: 'table', t, y: yOf(el), geo: geo(el) });
         } else if (el.localName === 'grpSp') images++; // grouped drawings are not rebuilt
       }
       blocks.sort((a, b) => a.y - b.y);
@@ -499,7 +522,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         } }
       }
       notes = teacherNotes(notes);
-      slides.push({ n: idx + 1, shapes, tables, images, pics, blocks, groups: images - pics.length, notes });
+      slides.push({ n: idx + 1, shapes, tables, images, pics, blocks, frames, groups: images - pics.length, notes });
     }
     // kept for the MMT deck validation: the file itself and the deck's title (MMT checks the name, e.g. EG_G04_T1_English_S21_Regular)
     slides.pptx = pptx;
@@ -630,7 +653,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           const shapes = s.shapes.map(strip).filter(ps => ps.length);
           const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: strip(b.ps) } : b).filter(b => b.type !== 'text' || b.ps.length);
           for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
-          out.items.push({ kind: 's', n: s.n, recap: true, shapes, blocks, tables: s.tables, notes: s.notes, images: s.images, sec: null }); }
+          out.items.push({ kind: 's', n: s.n, recap: true, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec: null }); }
         else if (/^(table of contents|thank you!?)$/.test(t) || kv(lines, 'metasession_id')) out.skipped.push(`Slide ${s.n} (${st}): made by Export.`);
         else out.warnings.push(`Slide ${s.n}: unknown special slide “${st}”, skipped.`);
         continue;
@@ -640,7 +663,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (!sec) { out.warnings.push(`Slide ${s.n}: explanation slide before any section, skipped.`); continue; }
         const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: b.ps.filter(p => !/^slide_id\s*:/i.test(p.text)) } : b).filter(b => b.type !== 'text' || b.ps.length);
         for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
-        out.items.push({ kind: 's', n: s.n, recap: false, shapes, blocks, tables: s.tables, notes: s.notes, images: s.images, sec });
+        out.items.push({ kind: 's', n: s.n, recap: false, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec });
         if (s.groups) out.warnings.push(`Slide ${s.n}: has ${s.groups} grouped drawing(s) that the script cannot rebuild. Add them in the tool afterwards.`);
         continue;
       }
@@ -653,6 +676,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // item.blocks are in slide order (top to bottom). imgs maps each image block to what was prepared for it:
   //   { kind: 'asset', src, filename, metadata }  or  { kind: 'placeholder', id, link, note, alt }
   function buildSlide(item, sectionTitle, meta, imgs = new Map()) {
+    if (useAbsolute(item)) return buildAbsolute(item, sectionTitle, meta, imgs);
     const widgets = []; let y = 8, z = 1; const tex = [];
     let blocks = (item.blocks || item.shapes.map(ps => ({ type: 'text', ps })).concat(item.tables.map(t => ({ type: 'table', t })))).slice();
     const W = (type, content, h) => { widgets.push({ id: uuid(), type, position: { x: 8, y, width: 84, height: h }, angle: 0, zIndex: z++, locked: false, visible: true, style: {}, content }); y += h + 4; };
@@ -678,16 +702,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         close(); html += h; txt.push(x.trim());
       } else if (b.type === 'table') {
         flush();
-        const t = b.t; const tot = t.ws.reduce((a, c) => a + c, 0); const ws = t.ws.map(w => Math.round(w / tot * 10000)); ws[ws.length - 1] = 10000 - ws.slice(0, -1).reduce((a, c) => a + c, 0);
-        const cg = ws.map(w => `<col style="width: ${(w / 100).toFixed(4)}%">`).join('');
-        const cell = ps => ps.map(p => p.html).join('<br>') || '<br>';
-        const rowsH = t.rows.map((r, i) => '<tr>' + r.map(c => `<td style="vertical-align: middle" data-cell-id="tc_${uuid()}">${i === 0 ? `<strong>${cell(c)}</strong>` : cell(c)}</td>`).join('') + '</tr>').join('');
-        W('table', { kind: 'table', html: `<table data-source-col-order="tex"><colgroup>${cg}</colgroup><tbody>${rowsH}</tbody></table>` }, 40);
-        const n = ws.length, base = `(\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth))`;
-        const spec = ws.slice(0, -1).map(w => `>{\\raggedright\\arraybackslash}m{\\dimexpr${base}*${w}/10000\\relax}`);
-        spec.push(`>{\\raggedright\\arraybackslash}m{\\dimexpr\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth)${ws.slice(0, -1).map(w => `-\\dimexpr${base}*${w}/10000\\relax`).join('')}\\relax}`);
-        const rowsT = t.rows.map((r, i) => r.map(c => { const v = c.map(p => p.tex).join(' \\newline ') || '\\strut'; return i === 0 && c.length ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\\n\\hline').join('\n');
-        tex.push(`\\vspace*{10pt}\n\n\\par\\vskip0pt\n{\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{|${spec.join('|')}|}\n\\hline\n${rowsT}\n\\end{tabular}}`);
+        const t = tableParts(b.t);
+        W('table', { kind: 'table', html: t.html }, 40);
+        tex.push(t.tex);
       } else if (b.type === 'image') {
         flush();
         const im = imgs.get(b);
@@ -705,8 +722,167 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     flush();
     const heading = item.recap ? 'Recap' : sectionTitle;
     const body = tex.join('\n\n');
-    const doc = `\\documentclass[Session_Slide, nagwalang = ${meta.language || 'en'}, numerals = european, directions = ltr, nagwagrade = high]{nagwa}\n\n\\begin{document}\n    \\metasessionID{${meta.id}}\n    \\sessioncountry{${meta.country || 'eg'}}\n    \\subject{${texEsc(meta.subject || '')}}\n    \\languageofinstruction{${meta.language || 'en'}}\n    \\grade{${meta.grade || ''}}\n    \\term{${meta.term ?? ''}}\n    \\sessiontitle{${texEsc(meta.title || '')}}\n    \\slidestandalone{${texEsc(heading)}}{\n\n${body}\n\n    }\n\\end{document}`;
+    const doc = slideDoc(meta, heading, body);
     return { widgetCanvas: { version: 1, canvasAspect: '16:9', widgets, exportMode: 'flow', layoutKind: 'column' }, tex: doc, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap };
+  }
+
+  /* ---------- 3a. slides drawn like the deck (v1.18) ---------- */
+  // A slide whose deck shows cards (empty outlined boxes with a picture or text inside them, two or more of them)
+  // cannot be told as one column. It is built in the tool's absolute mode: every frame, picture, text box and table
+  // goes where the deck has it, scaled together to fill the slide. The TeX is written here (white rounded cards, the
+  // deck's outline; text in the tool's one size) and kept as the slide's TeX override, so a later Compile in the editor keeps it.
+  const ABS_EMU_W = 9144000, ABS_H = 56.25; // a 16:9 deck; the tool's absolute canvas is 100 × 56.25 units
+  const geoOf = b => b.pic || b.geo || null;
+  function cardFrames(item) {
+    const inside = (f, g) => { const cx = g.x + g.w / 2, cy = g.y + g.h / 2; return cx > f.x && cx < f.x + f.w && cy > f.y && cy < f.y + f.h; };
+    return (item.frames || []).filter(f => (item.blocks || []).some(b => geoOf(b) && inside(f, geoOf(b))));
+  }
+  const useAbsolute = item => !item.flowOnly && cardFrames(item).length >= 2 && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
+  // nagwagrade: the Session tool's own rule (grades 1-3 → low, else high); it sets the text style, and a TeX override keeps what is written here
+  const gradeStyle = g => { const n = parseInt(String(g ?? '').replace(/\D+/g, ''), 10); return n > 0 && n <= 3 ? 'low' : 'high'; };
+  function slideDoc(meta, heading, body, grade = gradeStyle(meta.grade)) {
+    return `\\documentclass[Session_Slide, nagwalang = ${meta.language || 'en'}, numerals = european, directions = ltr, nagwagrade = ${grade}]{nagwa}\n\n\\begin{document}\n    \\metasessionID{${meta.id}}\n    \\sessioncountry{${meta.country || 'eg'}}\n    \\subject{${texEsc(meta.subject || '')}}\n    \\languageofinstruction{${meta.language || 'en'}}\n    \\grade{${meta.grade || ''}}\n    \\term{${meta.term ?? ''}}\n    \\sessiontitle{${texEsc(meta.title || '')}}\n    \\slidestandalone{${texEsc(heading)}}{\n\n${body}\n\n    }\n\\end{document}`;
+  }
+  // ---- deck → slide items. Each item carries what the code writer needs (card colours, text margins, one-line labels)
+  // in its own HTML, so the editing window (v1.19) can write the same code again after a change.
+  const n3 = v => (Math.round(v * 1000) / 1000).toString();
+  function buildAbsolute(item, sectionTitle, meta, imgs) {
+    const frames = cardFrames(item), blocks = (item.blocks || []).filter(b => b.type !== 'image' || imgs.get(b));
+    const all = [...frames, ...blocks.map(geoOf)];
+    const minX = Math.min(...all.map(g => g.x)), minY = Math.min(...all.map(g => g.y));
+    const bw = Math.max(...all.map(g => g.x + g.w)) - minX, bh = Math.max(...all.map(g => g.y + g.h)) - minY;
+    const u = 100 / ABS_EMU_W, s = Math.min(1.6, 100 / (bw * u) * 0.96, ABS_H / (bh * u) * 0.96);
+    const offX = (100 - bw * u * s) / 2, offY = Math.min(1.5, (ABS_H - bh * u * s) / 2);
+    // one transform for every item: the widgets keep the positions, the code is written from the widgets
+    const pos = g => ({ x: +n3((g.x - minX) * u * s + offX), y: +n3(((g.y - minY) * u * s + offY) / ABS_H * 100), width: Math.max(0.5, +n3(g.w * u * s)), height: Math.max(0.5, +n3(g.h * u * s / ABS_H * 100)) });
+    const widgets = []; let z = 1;
+    const W = (type, content, g) => widgets.push({ id: uuid(), type, position: pos(g), angle: 0, zIndex: z++, locked: false, visible: true, style: {}, content });
+    for (const f of frames) W('text', { kind: 'text', html: frameHtml({ fill: f.fill, line: f.line, lineW: f.line ? f.lineW / 12700 : 0, arc: f.radius * u * s, round: f.round }) }, f);
+    for (const bl of blocks) {
+      if (bl.type === 'image') {
+        const im = imgs.get(bl);
+        const base = { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100 };
+        if (im.kind === 'asset') W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, altText: im.metadata.altText || '', ...im.metadata } }, bl.pic);
+        else W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, bl.pic);
+      } else if (bl.type === 'text') {
+        const g = geoOf(bl), i = bl.ins || { l: 91440, t: 45720, r: 91440, b: 45720 };
+        // the box's inner margins, in slide units; capped so the text keeps at least half the box
+        const ins = [Math.min(i.l, g.w / 4), Math.min(i.t, g.h / 4), Math.min(i.r, g.w / 4), Math.min(i.b, g.h / 4)].map(v => n3(v * u * s)).join(',');
+        // a line that fits on one line in the deck stays on one line (the tool's one text size is larger than a 13 pt label)
+        const oneLine = p => !p.bullet && !/\n/.test(p.text) && p.text.length * (p.sz || 14) * 0.55 * 12700 <= g.w - i.l - i.r;
+        const html = bl.ps.map((p, k) => `<p${p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}${oneLine(p) ? ' data-d2m-nowrap="1"' : ''}${k === 0 ? ` data-d2m-anchor="${bl.anchor === 'ctr' ? 'c' : bl.anchor === 'b' ? 'b' : 't'}" data-d2m-ins="${ins}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
+        W('text', { kind: 'text', html }, g);
+      } else if (bl.type === 'table') W('table', { kind: 'table', html: tableParts(bl.t).html }, geoOf(bl));
+    }
+    const heading = item.recap ? 'Recap' : sectionTitle, doc = slideDoc(meta, heading, absoluteTex(widgets));
+    // the override keeps the drawn cards when someone recompiles in the editor; a slide still waiting for the graphics
+    // team keeps none, so the editor writes the TeX again from the widgets once its picture arrives
+    const pending = widgets.some(w => w.type === 'image' && !w.content.src);
+    const widgetCanvas = { version: 1, canvasAspect: '16:9', widgets, exportMode: 'absolute', layoutKind: 'free', ...(pending ? {} : { manualTexOverride: doc }) };
+    return { widgetCanvas, tex: doc, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap };
+  }
+  // A card's look, kept in its HTML (the Session tool stores the HTML as it is; checked 2026-12-04 on S07).
+  function frameHtml(f) {
+    const fill = f.fill || 'FFFFFF', line = f.line || '', lw = +f.lineW || 0, arc = +f.arc || 0;
+    return `<div class="rte-textbox" data-frame="tcolorbox" data-d2m-frame="1" data-d2m-fill="${fill}" data-d2m-line="${line}" data-d2m-linew="${n3(lw)}" data-d2m-arc="${n3(arc)}" data-d2m-round="${f.round === false ? 0 : 1}" style="border: ${line ? `${Math.max(1, Math.round(lw * 1.33))}px solid #${line}` : '0'}; border-radius: ${f.round === false ? 0 : 12}px; background: #${fill}; padding: 10px 12px; margin: 0;"><p><br></p></div>`;
+  }
+  // ---- slide items → code: the one writer for card slides, used by the build and by the editing window.
+  // Every widget becomes one \put at its position (the tool's own absolute layout: x and width in % of the slide
+  // width, y and height in % of its height), in widget order (the order the server numbers the picture files in).
+  function absoluteTex(widgets) {
+    const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
+    const colors = new Map(), color = hex => { hex = String(hex).replace('#', '').toUpperCase(); if (!colors.has(hex)) colors.set(hex, `dtm${colors.size + 1}`); return colors.get(hex); };
+    const n4 = v => (v / 100).toFixed(4);
+    const puts = [];
+    // drawn in layer order (a later \put is on top); the widget list itself keeps its order (picture file numbers)
+    const layered = widgets.map((w, k) => [w, k]).sort((a, b) => ((a[0].zIndex || 0) - (b[0].zIndex || 0)) || a[1] - b[1]).map(x => x[0]);
+    for (const w of layered.filter(w => w.visible !== false)) {
+      const p = w.position, b = { x: p.x, top: p.y / 100 * ABS_H, w: p.width, h: p.height / 100 * ABS_H };
+      const put = (bb, body) => puts.push(`\\put(${n3(bb.x)},${n3(ABS_H - bb.top)}){\\makebox(0,0)[lt]{\\parbox{${n4(bb.w)}\\linewidth}{${body}}}}`);
+      if (w.type === 'image') {
+        const src = (w.content && w.content.src) || '';
+        if (src) put(b, `\\centering\\includegraphics[width=\\linewidth,height=${n3(b.h)}\\unitlength,keepaspectratio]{${src.split('/').pop()}}`);
+        else put(b, `\\centering\\fbox{\\includegraphics[width=0.5\\linewidth,height=${n3(b.h * 0.7)}\\unitlength,keepaspectratio]{nagwalogo.png}}`);
+        continue;
+      }
+      const body = doc(w.content && w.content.html);
+      if (w.type === 'table') { const t = tableFromHtml(body); if (t) put(b, t); continue; }
+      const fr = body.querySelector('[data-frame="tcolorbox"]');
+      if (fr && !fr.textContent.trim()) { // a card
+        const d = k => fr.getAttribute('data-d2m-' + k);
+        const line = d('line') === null ? '595959' : d('line'), lw = d('linew') === null ? 0.75 : +d('linew'), arc = d('arc') === null ? 3 : +d('arc');
+        const opts = [`colback=${color(d('fill') || 'FFFFFF')}`, line ? `colframe=${color(line)}` : 'colframe=white', `boxrule=${line ? lw.toFixed(2) : 0}pt`,
+          `arc=${n3(arc)}\\unitlength`, d('round') === '0' ? 'sharp corners' : '', 'boxsep=0pt,left=0pt,right=0pt,top=0pt,bottom=0pt', `height=${n3(b.h)}\\unitlength`].filter(Boolean).join(',');
+        put(b, `\\begin{tcolorbox}[${opts}]\\mbox{}\\end{tcolorbox}`);
+        continue;
+      }
+      // text: the paragraphs inside the box's margins, the box's vertical anchor, one text size
+      const ps = [...body.querySelectorAll('p, li')].filter(x => x.tagName !== 'P' || !x.closest('li'));
+      if (!ps.length || !ps.some(x => x.textContent.trim())) continue;
+      const first = ps[0], ins = (first.getAttribute('data-d2m-ins') || '0.6,0.3,0.6,0.3').split(',').map(Number);
+      const tb = { x: b.x + ins[0], top: b.top + ins[1], w: Math.max(b.w - ins[0] - ins[2], b.w / 2), h: Math.max(b.h - ins[1] - ins[3], b.h / 2) };
+      const v = { c: 'c', b: 'b' }[first.getAttribute('data-d2m-anchor')] || 't';
+      const al = { center: '\\centering', right: '\\raggedleft', left: '\\raggedright' };
+      const lines = ps.map(x => {
+        const a = (x.style && x.style.textAlign) || 'left', t = inlineTex(x).trim(), li = x.tagName === 'LI';
+        if (!li && x.getAttribute('data-d2m-nowrap') === '1') return `{\\noindent\\makebox[\\linewidth][${{ center: 'c', right: 'r' }[a] || 'l'}]{${t}}\\par}`;
+        return `{${al[a] ? al[a] + ' ' : ''}${li ? '\\textbullet~' : ''}${t}\\par}`;
+      });
+      put(tb, `\\parbox[c][${n3(tb.h)}\\unitlength][${v}]{\\linewidth}{${lines.join('\n')}}`);
+    }
+    const defs = [...colors].map(([hex, name]) => `\\definecolor{${name}}{HTML}{${hex}}`);
+    return [...defs, '\\setlength{\\unitlength}{0.01\\linewidth}', '\\noindent', `\\begin{picture}(100,${ABS_H})`, ...puts, '\\end{picture}'].join('\n');
+  }
+  // HTML text → TeX: bold, italic, underline, colour, line breaks; everything else is plain text (escaped). Commands
+  // always get braces, so nothing runs into the text after them. As the Session tool writes them: bold, then italic,
+  // then underline, then the colour outside — \textcolor{Name} for its palette colours, else \textcolor[HTML]{…}.
+  const TEX_PALETTE = { E14B3B: 'Red', '55A4E0': 'Blue', '109E24': 'Green', F3A203: 'Orange', '7C24E7': 'Purple', E132A2: 'Pink', '8A5D3B': 'Brown', '4C4C4E': 'Grey', FF0000: 'Red', '00FF00': 'Green', '0000FF': 'Blue' };
+  const cssHex = v => {
+    v = String(v || '').trim().toLowerCase(); if (!v || v === 'inherit' || v === 'transparent') return null;
+    if (v[0] === '#') { const h = v.slice(1); return h.length === 3 ? h.split('').map(c => c + c).join('').toUpperCase() : h.length === 6 ? h.toUpperCase() : null; }
+    const m = /rgba?\(([^)]+)\)/.exec(v); return m ? m[1].split(',').slice(0, 3).map(x => Math.max(0, Math.min(255, parseInt(x, 10) || 0)).toString(16).padStart(2, '0')).join('').toUpperCase() : null;
+  };
+  function inlineTex(node) {
+    let out = '';
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { out += texEsc(c.nodeValue.replace(/\u00a0/g, ' ')).replace(/•\s*/g, '\\textbullet{}~'); continue; }
+      if (c.nodeType !== 1) continue;
+      const t = c.tagName, st = c.style || {};
+      let r = inlineTex(c);
+      if (t === 'BR') { out += '\\newline{}'; continue; }
+      if (!r.trim()) { out += r; continue; }
+      if (t === 'STRONG' || t === 'B' || /bold|[6-9]00/.test(st.fontWeight || '')) r = `\\textbf{${r}}`;
+      if (t === 'EM' || t === 'I' || /italic|oblique/.test(st.fontStyle || '')) r = `\\textit{${r}}`;
+      if (t === 'U' || /underline/.test(`${st.textDecoration || ''} ${st.textDecorationLine || ''}`)) r = `\\underline{${r}}`;
+      const hex = cssHex(st.color || (t === 'FONT' ? c.getAttribute('color') : ''));
+      if (hex && hex !== '000000') r = TEX_PALETTE[hex] ? `\\textcolor{${TEX_PALETTE[hex]}}{${r}}` : `\\textcolor[HTML]{${hex}}{${r}}`;
+      out += r;
+    }
+    return out;
+  }
+  // a table widget's HTML → tabular (column widths from its colgroup; the first row bold as the build writes it)
+  function tableFromHtml(body) {
+    const rows = [...body.querySelectorAll('tr')].map(tr => [...tr.children].map(td => inlineTex(td).trim()));
+    if (!rows.length) return null;
+    const n = Math.max(...rows.map(r => r.length));
+    let ws = [...body.querySelectorAll('col')].map(c => parseFloat(c.style.width) || 0);
+    if (ws.length !== n || ws.some(x => !(x > 0))) ws = Array(n).fill(100 / n);
+    const tot = ws.reduce((a, c) => a + c, 0); ws = ws.map(w => Math.round(w / tot * 10000)); ws[n - 1] = 10000 - ws.slice(0, -1).reduce((a, c) => a + c, 0);
+    const base = `(\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth))`;
+    const spec = ws.map(w => `>{\\raggedright\\arraybackslash}m{\\dimexpr${base}*${w}/10000\\relax}`);
+    const rowsT = rows.map(r => [...r, ...Array(n - r.length).fill('')].map(c => c || '\\strut').join(' & ') + ' \\\\\n\\hline').join('\n');
+    return `{\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{|${spec.join('|')}|}\n\\hline\n${rowsT}\n\\end{tabular}}`;
+  }
+  function tableParts(t) {
+    const tot = t.ws.reduce((a, c) => a + c, 0); const ws = t.ws.map(w => Math.round(w / tot * 10000)); ws[ws.length - 1] = 10000 - ws.slice(0, -1).reduce((a, c) => a + c, 0);
+    const cg = ws.map(w => `<col style="width: ${(w / 100).toFixed(4)}%">`).join('');
+    const cell = ps => ps.map(p => p.html).join('<br>') || '<br>';
+    const rowsH = t.rows.map((r, i) => '<tr>' + r.map(c => `<td style="vertical-align: middle" data-cell-id="tc_${uuid()}">${i === 0 ? `<strong>${cell(c)}</strong>` : cell(c)}</td>`).join('') + '</tr>').join('');
+    const n = ws.length, base = `(\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth))`;
+    const spec = ws.slice(0, -1).map(w => `>{\\raggedright\\arraybackslash}m{\\dimexpr${base}*${w}/10000\\relax}`);
+    spec.push(`>{\\raggedright\\arraybackslash}m{\\dimexpr\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth)${ws.slice(0, -1).map(w => `-\\dimexpr${base}*${w}/10000\\relax`).join('')}\\relax}`);
+    const rowsT = t.rows.map((r, i) => r.map(c => { const v = c.map(p => p.tex).join(' \\newline ') || '\\strut'; return i === 0 && c.length ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\\n\\hline').join('\n');
+    return { html: `<table data-source-col-order="tex"><colgroup>${cg}</colgroup><tbody>${rowsH}</tbody></table>`, tex: `\\vspace*{10pt}\n\n\\par\\vskip0pt\n{\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{|${spec.join('|')}|}\n\\hline\n${rowsT}\n\\end{tabular}}` };
   }
 
   /* ---------- 3b. images ---------- */
@@ -744,7 +920,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const vb = ((/viewBox="([^"]+)"/.exec(svg) || [])[1] || '').trim().split(/[\s,]+/).map(Number);
       let w = vb.length === 4 && vb[2] > 0 ? vb[2] : img.naturalWidth, h = vb.length === 4 && vb[3] > 0 ? vb[3] : img.naturalHeight;
       if (!(w > 0 && h > 0)) throw new Error('the SVG has no size');
-      const s = Math.min(2, 1200 / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
+      const s = 1200 / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s);
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       const g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h);
       const px = g.getImageData(0, 0, w, h).data; let ink = 0;
@@ -1188,6 +1364,39 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     }
     return out;
   }
+  // The quality team's approved skips: the skipping_validations sheet validate_mt.py reads (session_permissions.py), read with the
+  // person's Google sign-in through the extension / Tampermonkey (no keys). Kept 10 minutes. (v1.20)
+  let skips = null;  // { rows, n, errors, at } or { error, at }
+  function csvRows(text) {
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === ',') { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+  async function loadSkips() {
+    if (skips && skips.rows && Date.now() - skips.at < 10 * 60000) return skips;
+    let r;
+    if (!document.documentElement.dataset.d2mBridge) r = { ok: false, error: 'the extension / Tampermonkey bridge is not on this page' };
+    else try { r = await bridgeCall('skips-fetch', {}, 120000); } catch (e) { r = { ok: false, error: /timed out/.test(e.message) ? 'no answer (update the extension / Tampermonkey script)' : e.message }; }
+    if (r && r.ok) {
+      const rows = csvRows(r.text || '');
+      if (!rows.length || String(rows[0][0] || '').trim().toLowerCase() !== 'metasession_id') skips = { error: 'the sheet did not have its metasession_id / section_id / permission_tag columns', at: Date.now() };
+      else { const p = window.MTValidate ? window.MTValidate.permissionsFromSheetRows(rows) : { errors: [] }; skips = { rows, n: rows.length - 1, errors: p.errors, at: Date.now() }; }
+    } else skips = { error: (r && (r.error || (r.status && `HTTP ${r.status}`))) || 'no answer', at: Date.now() };
+    return skips;
+  }
+  function skipsNote(info) {
+    if (!skips || skips.error) { log(`The approved skips (skipping_validations sheet) could not be read (${esc((skips && skips.error) || 'not tried')}): an issue listed here may be one the quality team has approved.`, 'warn'); return; }
+    if (skips.errors.length) log(`skipping_validations sheet: ${skips.errors.map(esc).join(' ')} (the quality team's validator stops on this; here those rows are ignored).`, 'warn');
+    log(`Approved skips loaded (skipping_validations sheet, ${skips.n} row(s))${!info ? '' : info.length ? `; used for this session: ${info.map(esc).join(' ')}` : '; none for this session'}.`);
+  }
   function mmtSectionListNote() {
     if (mmtApi.emptyLists.size) log(`Not checked: whether section(s) ${[...mmtApi.emptyLists].join(', ')} have questions in QMS that this session doesn't use (the signed-in tools don't give a section's question list). Questions the session uses were checked one by one.`, 'warn');
   }
@@ -1196,7 +1405,6 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (bad.length) log(`Not checked: the signed-in tools answered ${bad.map(esc).join(', ')} in a form the MMT checks don't read yet. Press “Copy API samples” and send them to Claude Code to connect them.`, 'warn');
     if (miss.length) log(`Not checked (no signed-in route yet): ${miss.map(([k, n]) => `${esc(k)} ×${n}`).join(', ')}.`, 'warn');
     if (fail.length) log(`Signed-in tool calls that failed: ${fail.map(([k, n]) => `${esc(k)} ×${n}`).join(', ')}.`, 'warn');
-    log('The approved skips (skipping_validations sheet) are not loaded yet: an issue listed here may be one the quality team has approved.');
     if (Object.keys(mmtApi.samples).length) {
       const text = JSON.stringify({ mmtCommit: window.MMTValidate && window.MMTValidate.mmtCommit, samples: mmtApi.samples }, null, 1);
       const b = btn('Copy API samples (to confirm the connection)', async () => { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; });
@@ -1224,7 +1432,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!slides.pptx) return null;
     mmtReset();
     const line = log('Checking the deck with the MMT tool\'s rules…');
-    const r = await window.MMTValidate.validateDeck(slides.pptx, { name: slides.title || '', fetchFn: mmtFetch, log: (...a) => console.debug('[MMT]', ...a) });
+    const sk = await loadSkips();
+    const r = await window.MMTValidate.validateDeck(slides.pptx, { name: slides.title || '', fetchFn: mmtFetch, permissionRows: sk.rows || null, log: (...a) => console.debug('[MMT]', ...a) });
     line.remove();
     // what depends on an API answer that couldn't be used is "not checked", not an issue
     if (mmtUnusable(['questions-metadata']).length && r.missingQuestionErrors.length) {
@@ -1258,7 +1467,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const verdict = !r.passed ? `${n} issue(s)` : r.notChecked ? 'NOT CHECKED' : 'PASSED';
     log(`Deck check (MMT rules, deck name “${esc(r.pptxName.replace(/\.pptx$/, ''))}”): ${verdict}`, !r.passed ? 'err' : r.notChecked ? 'warn' : 'ok');
     showIssues('deck', groups);
-    mmtSectionListNote(); mmtApiReport();
+    mmtSectionListNote(); mmtApiReport(); skipsNote();
     const rows = groups.flatMap(([stage, errs, kind]) => errs.map(m => ({ stage: stage + (kind ? ' (warning)' : ''), message: m })));
     if (rows.length) csvLink(`${r.metasessionId || 'deck'}_deck_check.csv`, rows);
     return r;
@@ -1269,12 +1478,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!window.MMTValidate && !window.MTValidate) { log(`The validator is not loaded. Reload the page and ${HOW} again.`, 'err'); return null; }
     const line = log('Validating the MT package…');
     mmtReset();
+    const sk = await loadSkips(), permissionRows = sk.rows || null;
     let r;
     if (window.MMTValidate) {
-      r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: mmtFetch });
+      r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: mmtFetch, permissionRows });
       const unusable = mmtUnusable(['metasession', 'section', 'question']);
       if (unusable.length) {  // results built on unusable answers would show false issues: run the offline checks only
-        r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: null });
+        r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: null, permissionRows });
         log(`API checks not run (${unusable.map(esc).join(', ')} not usable yet): season, section API, Rule 40/60 and question API checks are “not checked”.`, 'warn');
       } else if (mmtApi.emptyLists.size) {
         const steps = [];
@@ -1288,7 +1498,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
     }
     // Deck → MT's own port of validate_mt.py (offline checks) is still run: it catches an empty .mp4, which MMT misses
-    const own = window.MTValidate ? await window.MTValidate.validateMtZip(bytes, { sessionId, api: null }) : null;
+    const own = window.MTValidate ? await window.MTValidate.validateMtZip(bytes, { sessionId, api: null, permissionsByMeta: permissionRows ? window.MTValidate.permissionsFromSheetRows(permissionRows).byMeta : null }) : null;
     if (!r) r = own;
     else if (own) {
       const extra = own.errors.filter(e => !r.errors.includes(e) && !/^XML is not well-formed/.test(e) && !/question_id 'None'/.test(e));
@@ -1301,6 +1511,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     log(`Validation of ${esc(r.session_id || 'package')}: ${r.status === 'valid' ? 'VALID' : `INVALID, ${rows.length} issue(s)`} · PDF pages ${r.expected_pages ?? '?'} expected / ${r.actual_pages ?? '?'} found`, r.status === 'valid' ? 'ok' : 'err');
     showIssues('package', r.steps.map(([name, errs]) => [name, errs]));
     if (window.MMTValidate) { mmtSectionListNote(); mmtApiReport(); }
+    skipsNote(r.permission_info || (own && own.permission_info) || []);
     if (rows.length) csvLink(`${r.session_id || 'mt'}_validation.csv`, rows);
     return r;
   }
@@ -1316,6 +1527,394 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     catch (err) { ok = false; log(esc(err.message), 'err'); console.error(err); }
     finally { ui.busy(false); ui.stage(ok ? 'done' : 'validate'); ui.status(ok ? 'done' : 'error', ok ? 'Validated' : 'Error'); }
   };
+
+  /* ---------- 6. check & edit slides (v1.19) ---------- */
+  // A window over the Session tool: the open session's slides with their compiled previews; Edit opens a slide.
+  // Card slides (absolute): drag, resize, edit text (bold / italic), add or delete text boxes. One-column slides:
+  // edit the text. Save writes the code with the same writer as the build (absoluteTex / flowTex), compiles it for
+  // real, and saves only if that worked; the slide as it was is kept so "Undo save" can put it back.
+  // Pictures can be moved and resized, not added, deleted or reordered: the server numbers picture files by their
+  // order in the slide, and a new order can copy one picture over another.
+  const REVIEW_CSS = `
+#d2m-rv{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
+#d2m-rv .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+#d2m-rv .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:linear-gradient(135deg,#4f46e5,#7c3aed 60%,#db2777);color:#fff}
+#d2m-rv .top b{flex:1;font-size:14px}
+#d2m-rv .main{display:flex;flex:1;min-height:0}
+#d2m-rv .list{width:230px;overflow:auto;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
+#d2m-rv .item{border:2px solid transparent;border-radius:10px;padding:6px;background:var(--bg);cursor:pointer}
+#d2m-rv .item.on{border-color:var(--accent)}#d2m-rv .item img{width:100%;border-radius:6px;display:block;background:#fff}
+#d2m-rv .item .cap{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px}
+#d2m-rv .ed{flex:1;display:flex;flex-direction:column;min-width:0;overflow:auto}
+#d2m-rv .bar2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+#d2m-rv .bar2 button{border:0;border-radius:8px;padding:6px 10px;font:inherit;font-weight:600;cursor:pointer;background:var(--soft);color:var(--text)}
+#d2m-rv .bar2 button:disabled{opacity:.4;cursor:not-allowed}
+#d2m-rv .bar2 .go{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+#d2m-rv .bar2 .msg{flex:1;min-width:200px;font-size:12px;color:var(--muted)}
+#d2m-rv .stage{display:flex;gap:14px;padding:12px;flex-wrap:wrap;align-items:flex-start}
+#d2m-rv .canvas{position:relative;width:min(820px,100%);aspect-ratio:16/9;background:#fff;box-shadow:0 0 0 1px #cbd5e1;overflow:visible;flex:none;color:#111;font-family:"Comic Sans MS","Segoe Print",system-ui,sans-serif}
+#d2m-rv .w{position:absolute;box-sizing:border-box;cursor:move}
+#d2m-rv .w.sel{outline:2px solid #6366f1;outline-offset:1px}
+#d2m-rv .w img{width:100%;height:100%;object-fit:contain;pointer-events:none;display:block}
+#d2m-rv .w .ph{width:100%;height:100%;border:1px dashed #94a3b8;display:grid;place-items:center;font-size:11px;color:#64748b}
+#d2m-rv .w .tx{width:100%;height:100%;overflow:visible;outline:0;display:flex;flex-direction:column}
+#d2m-rv .w .tx p{margin:0}#d2m-rv .w .tx [data-d2m-nowrap]{white-space:nowrap}#d2m-rv .w .tx[contenteditable=true]{cursor:text;background:rgba(99,102,241,.06)}
+#d2m-rv .w .h{position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;background:#6366f1;border-radius:3px;cursor:nwse-resize;display:none}
+#d2m-rv .w.sel .h{display:block}
+#d2m-rv .flow{width:min(820px,100%);display:flex;flex-direction:column;gap:8px}
+#d2m-rv .flow .tx{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;color:#111;outline:0}
+#d2m-rv .flow .tx:focus{border-color:#6366f1}#d2m-rv .flow .tx p{margin:0}
+#d2m-rv .pv{width:min(420px,100%)}#d2m-rv .pv img{width:100%;border-radius:8px;box-shadow:0 0 0 1px #cbd5e1;background:#fff}
+#d2m-rv .pv .lbl{margin:4px 0}
+#d2m-rv .err{color:#b91c1c;white-space:pre-wrap;font-size:12px}
+#d2m-rv .lowbar{margin:8px 12px 0;padding:8px 10px;border-radius:8px;background:#e0f2fe;color:#075985;font-size:12px}#d2m-rv .lowbar button{margin-left:8px;border:0;border-radius:6px;padding:4px 8px;background:#0284c7;color:#fff;font-weight:600;cursor:pointer}
+#d2m-rv .sw{display:inline-flex;gap:3px;align-items:center}#d2m-rv .bar2 .swb{width:16px;height:16px;padding:0;border-radius:50%;box-shadow:0 0 0 1px #cbd5e1}
+#d2m-rv .w.locked{cursor:not-allowed}#d2m-rv .w.locked::after{content:"🔒";position:absolute;right:2px;top:2px;font-size:11px}`;
+  const assetUrl = (p, v) => `${location.origin}${SAT}/asset?path=${encodeURIComponent(p)}&v=${encodeURIComponent(v || Date.now())}`;
+  const openSessionId = () => { try { return localStorage.getItem('session-builder.last-active-session-id') || ''; } catch (e) { return ''; } };
+  // the slide's stored code with a new body (the header — grade, language, session — stays as the tool wrote it)
+  function withBody(tex, body) {
+    const m = /\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{/.exec(tex || ''), end = (tex || '').lastIndexOf('\\end{document}');
+    if (!m || end < 0) return null;
+    const close = tex.lastIndexOf('}', end);
+    return tex.slice(0, m.index + m[0].length) + '\n\n' + body + '\n\n    ' + tex.slice(close);
+  }
+  // one-column slides: the widgets top to bottom, written the way the Session tool writes them (no TeX override).
+  // Tables are not edited in the window: each one keeps its code from the stored slide (the tool's own table style).
+  const storedTables = tex => (tex || '').match(/\\vspace\*\{10pt\}\n\n\\par\\vskip0pt\n\{\\renewcommand[\s\S]*?\\end\{tabular\}\}/g) || [];
+  function flowTex(widgets, storedTex) {
+    const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
+    const out = [], tables = storedTables(storedTex);
+    for (const w of [...widgets].filter(w => w.visible !== false).sort((a, b) => a.position.y - b.position.y || a.zIndex - b.zIndex)) {
+      if (w.type === 'image') {
+        const src = (w.content && w.content.src) || '', wv = ((w.content.metadata || {}).widthValue || 60) / 100;
+        out.push(src ? `\\begin{center}\n  \\includegraphics[width=${wv.toFixed(3)}\\linewidth]{${src.split('/').pop()}}\n\\end{center}`
+          : `\\begin{center}\n  \\fbox{\\parbox{0.400\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
+        continue;
+      }
+      const body = doc(w.content && w.content.html);
+      if (w.type === 'table') { const kept = tables.shift(); if (kept) { out.push(kept); continue; } const t = tableFromHtml(body); if (t) out.push(`\\vspace*{10pt}\n\n\\par\\vskip0pt\n${t}`); continue; }
+      const parts = [];
+      for (const el of body.children) {
+        if (el.tagName === 'UL' || el.tagName === 'OL') {
+          const env = el.tagName === 'UL' ? 'itemize' : 'enumerate';
+          parts.push(`\\begin{${env}}\n${[...el.children].map(li => `\\item${env === 'itemize' ? '[\\bullet]' : ''} ${inlineTex(li).trim()}`).join('\n')}\n\\end{${env}}`);
+        } else { const t = inlineTex(el).trim(); if (t) parts.push(t); }
+      }
+      // as the Session tool writes it: a list sits right under the line before it, other parts have a blank line between
+      if (parts.length) out.push(parts.reduce((a, p) => a + (/^\\begin\{(itemize|enumerate)\}/.test(p) ? '\n' : '\n\n') + p));
+    }
+    return out.join('\n\n');
+  }
+  const REVIEW = { el: null };
+  async function openReview() {
+    const sid = openSessionId();
+    if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
+    if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS; ROOT.appendChild(st); }
+    if (REVIEW.el) REVIEW.el.remove();
+    const el = document.createElement('div'); el.id = 'd2m-rv'; REVIEW.el = el;
+    el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><span class="mono" id="rv-sid"></span><button class="ibtn" id="rv-close" title="Close">×</button></div>
+      <div class="main"><div class="list" id="rv-list">Loading the session…</div><div class="ed" id="rv-ed"><div class="stage"><div class="hint">Pick a slide on the left.</div></div></div></div></div>`;
+    ROOT.appendChild(el);
+    const q = s => el.querySelector(s);
+    q('#rv-sid').textContent = sid;
+    q('#rv-close').onclick = () => { el.remove(); REVIEW.el = null; };
+    let sess;
+    try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    const refs = sess.slideRefs || {};
+    const slides = (sess.items || []).filter(x => x.kind === 'slide');
+    q('#rv-list').innerHTML = '';
+    slides.forEach((x, k) => {
+      const r = refs[x.slideId] || {};
+      const it = document.createElement('div'); it.className = 'item'; it.dataset.id = x.slideId;
+      it.innerHTML = `<img alt="" loading="lazy"><div class="cap"><span>${k + 1}. ${esc(r.slideTitle || r.title || 'Slide')}</span><span class="mono">${esc(x.slideId)}</span></div>`;
+      if (r.previewPngPath) it.querySelector('img').src = assetUrl(r.previewPngPath, r.sourceHash || '');
+      it.onclick = () => { el.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); editSlide(sid, x.slideId, it, sess.meta || {}); };
+      q('#rv-list').appendChild(it);
+    });
+    if (!slides.length) q('#rv-list').textContent = 'This session has no slides yet.';
+  }
+  // The Session tool's own editing rules (read from its widget editor, 2026-12-04), followed here:
+  // move/resize stay inside the slide; smallest size 5 %; locked items do not move; arrow keys 1 % (Shift 5 %);
+  // Ctrl+] / Ctrl+[ one layer up / down; Ctrl+D duplicates 2 % lower-right; Delete removes; Esc deselects; Tab picks
+  // the next item; Ctrl+Z / Ctrl+Shift+Z undo / redo; pictures keep their shape when resized; colours from its
+  // palette, written \textcolor{Name}. Grades 1–3: the slide font has no bold, so bold is the palette's Blue.
+  const SAT_PALETTE = [['Red', 'E14B3B'], ['Blue', '55A4E0'], ['Green', '109E24'], ['Orange', 'F3A203'], ['Purple', '7C24E7'], ['Pink', 'E132A2'], ['Brown', '8A5D3B'], ['Grey', '4C4C4E']];
+  const LOW_BLUE = '#55A4E0';
+  // grades 1–3: bold → the tool's Blue (same HTML its own colour button makes). Returns how many were changed.
+  function boldToBlue(html) {
+    const body = new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
+    let n = 0;
+    for (const b of [...body.querySelectorAll('strong, b, span[style*="font-weight"]')]) {
+      if (b.closest('[data-frame]') && !b.textContent.trim()) continue;
+      if (b.tagName === 'SPAN' && !/bold|[6-9]00/.test(b.style.fontWeight)) continue;
+      const s = body.ownerDocument.createElement('span'); s.style.color = LOW_BLUE;
+      if (b.tagName === 'SPAN') { b.style.fontWeight = ''; s.innerHTML = b.outerHTML; } else s.innerHTML = b.innerHTML;
+      b.replaceWith(s); n++;
+    }
+    return { html: body.innerHTML, n };
+  }
+  // ---- edit log (step 3): what a person changed in the window, one row per change, sent to the team's Edit log sheet
+  // (tools/deck-to-mt/edit-log/). Rows wait in this browser until they are sent (no log set up yet, offline, …).
+  const EDIT_LOG_URL = '';  // the team's Edit log /exec URL, once deployed; or set per browser (localStorage d2m-log-url)
+  const editLogUrl = () => { try { return localStorage.getItem('d2m-log-url') || EDIT_LOG_URL; } catch (e) { return EDIT_LOG_URL; } };
+  const LOG_QUEUE = 'd2m-edit-log-queue';
+  // a widget's text as code, per paragraph with its alignment: shows wording and formatting (bold, colour, …) at once
+  function widgetText(w) {
+    if (!w || w.type !== 'text') return '';
+    const body = new DOMParser().parseFromString(`<body>${(w.content && w.content.html) || ''}</body>`, 'text/html').body;
+    return [...body.querySelectorAll('p, li')].filter(x => x.tagName !== 'P' || !x.closest('li'))
+      .map(x => { const a = (x.style && x.style.textAlign) || ''; return (a && a !== 'left' ? `[${a}] ` : '') + inlineTex(x).trim(); }).filter(Boolean).join(' / ');
+  }
+  function widgetLabel(w) {
+    if (w.type === 'image') return 'picture ' + (((w.content && w.content.src) || '').split('/').pop().replace(/^\d+_/, '') || '(waiting for Graphic)');
+    if (w.type === 'table') return 'table';
+    const body = new DOMParser().parseFromString(`<body>${(w.content && w.content.html) || ''}</body>`, 'text/html').body;
+    const t = body.textContent.replace(/\s+/g, ' ').trim();
+    return t ? 'text “' + (t.length > 40 ? t.slice(0, 40) + '…' : t) + '”' : (body.querySelector('[data-frame]') ? 'card' : 'text box');
+  }
+  // before / after widget lists → [change, item, before, after]
+  function editChanges(before, after) {
+    const out = [], B = new Map((before || []).map(w => [w.id, w])), A = new Map((after || []).map(w => [w.id, w]));
+    const xy = p => `x ${n3(p.x)}, y ${n3(p.y)}`, wh = p => `w ${n3(p.width)}, h ${n3(p.height)}`, near = (a, b) => Math.abs(a - b) < 0.05;
+    for (const [id, b] of B) if (!A.has(id)) out.push(['deleted', widgetLabel(b), `${xy(b.position)}; ${wh(b.position)}`, '']);
+    for (const [id, a] of A) {
+      const b = B.get(id);
+      if (!b) { out.push(['added', widgetLabel(a), '', `${xy(a.position)}; ${wh(a.position)}${a.type === 'text' ? '; ' + widgetText(a) : ''}`]); continue; }
+      const item = widgetLabel(b), p = b.position, q = a.position;
+      if (!near(p.x, q.x) || !near(p.y, q.y)) out.push(['moved', item, xy(p), xy(q)]);
+      if (!near(p.width, q.width) || !near(p.height, q.height)) out.push(['resized', item, wh(p), wh(q)]);
+      if ((b.zIndex || 0) !== (a.zIndex || 0)) out.push(['layer', item, String(b.zIndex || 0), String(a.zIndex || 0)]);
+      if (!!b.locked !== !!a.locked) out.push([a.locked ? 'locked' : 'unlocked', item, '', '']);
+      if (b.type === 'text' && b.content.html !== a.content.html) {
+        const tb = widgetText(b), ta = widgetText(a);
+        const words = w => new DOMParser().parseFromString(`<body>${w.content.html || ''}</body>`, 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+        if (tb !== ta) out.push([words(b) === words(a) ? 'format' : 'text', item, tb, ta]);
+      }
+    }
+    return out;
+  }
+  function queueEdits(rows) {
+    let q = []; try { q = JSON.parse(localStorage.getItem(LOG_QUEUE) || '[]'); } catch (e) { q = []; }
+    q.push(...rows); if (q.length > 2000) q = q.slice(-2000);
+    try { localStorage.setItem(LOG_QUEUE, JSON.stringify(q)); } catch (e) { /* full: the oldest rows are lost first next time */ }
+    return q.length;
+  }
+  // sends what is waiting, 100 rows a call; returns { sent, waiting, why }
+  async function sendEdits() {
+    let q = []; try { q = JSON.parse(localStorage.getItem(LOG_QUEUE) || '[]'); } catch (e) { q = []; }
+    const url = editLogUrl();
+    if (!q.length) return { sent: 0, waiting: 0 };
+    if (!url) return { sent: 0, waiting: q.length, why: 'the Edit log is not set up yet' };
+    let sent = 0;
+    try {
+      while (q.length) {
+        const part = q.slice(0, 100);
+        const r = await bridgeCall('writer-call', { url, payload: { action: 'log-edits', rows: part } }, 60000);
+        if (r.needsAuth) return { sent, waiting: q.length, why: 'the Edit log needs your permission once', openUrl: url };
+        if (!r.ok || (r.data && r.data.error)) return { sent, waiting: q.length, why: (r.data && r.data.error) || r.error || ('HTTP ' + r.status) };
+        q = q.slice(part.length); sent += part.length;
+        localStorage.setItem(LOG_QUEUE, JSON.stringify(q));
+      }
+    } catch (e) { return { sent, waiting: q.length, why: e.message }; }
+    return { sent, waiting: 0 };
+  }
+  async function editSlide(sid, slideId, listItem, meta) {
+    const ed = REVIEW.el.querySelector('#rv-ed');
+    ed.innerHTML = '<div class="stage"><div class="hint">Loading the slide…</div></div>';
+    let g;
+    try { g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
+    catch (e) { ed.innerHTML = `<div class="stage"><div class="err">${esc(e.message)}</div></div>`; return; }
+    const wc = JSON.parse(JSON.stringify(g.widgetCanvas || {})), widgets = wc.widgets || [];
+    const absolute = wc.exportMode === 'absolute', low = gradeStyle(meta && meta.grade) === 'low';
+    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex }; // the slide as it was when opened
+    let logBase = JSON.parse(JSON.stringify(widgets)); // what the edit log compares the next save with
+    const logRows = changes => changes.map(c => [VERSION, String(sid), String(slideId), String((g.slideRef || {}).slideTitle || ''), String((meta && meta.grade) || ''),
+      String((meta && meta.subject) || ''), absolute ? 'cards' : 'one-column', ...c].map(x => String(x).slice(0, 2000)));
+    async function recordEdits(changes) {
+      if (!changes.length) return '';
+      queueEdits(logRows(changes));
+      const r = await sendEdits(), n = `${changes.length} change${changes.length > 1 ? 's' : ''}`;
+      return r.waiting ? ` ${n} noted; ${r.waiting} waiting in this browser (${r.why}).` : ` ${n} recorded in the Edit log.`;
+    }
+    const B = (id, label, title, cls) => `<button id="${id}" title="${title}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
+    ed.innerHTML = `<div class="bar2">
+        ${low ? B('rv-b', '<b style="color:#55A4E0">B</b>', 'Grades 1–3 have no bold: makes the text the Session tool’s Blue (Ctrl+B)') : B('rv-b', '<b>B</b>', 'Bold (Ctrl+B)')}
+        ${B('rv-i', '<i>I</i>', 'Italic (Ctrl+I)')}${B('rv-u', '<u>U</u>', 'Underline (Ctrl+U)')}
+        <span class="sw" title="Text colour (the Session tool’s colours)">${[['Black','000000'],...SAT_PALETTE].map(([n,h])=>`<button class="swb" data-col="#${h}" title="${n}" style="background:#${h}"></button>`).join('')}</span>
+        ${B('rv-al', '⯇', 'Align left')}${B('rv-ac', '≡', 'Align center')}${B('rv-ar', '⯈', 'Align right')}${B('rv-aj', '☰', 'Justify')}
+        ${absolute ? B('rv-add', '+ Text', 'Add a text box') + B('rv-dup', 'Duplicate', 'Duplicate (Ctrl+D)') + B('rv-front', 'Front', 'Bring to front') + B('rv-back', 'Back', 'Send to back') + B('rv-lock', 'Lock', 'Lock / unlock: a locked item does not move') + B('rv-del', 'Delete', 'Delete (Delete key)') : ''}
+        ${B('rv-undo', 'Undo', 'Undo (Ctrl+Z)')}${B('rv-redo', 'Redo', 'Redo (Ctrl+Shift+Z)')}
+        <span class="msg" id="rv-msg">${absolute ? 'Drag to move · corner to resize · double-click text to edit · arrows 1 % (Shift 5 %) · Ctrl+] / Ctrl+[ layers' : 'One-column slide: click a text to edit it. Tables are edited in the Session tool.'}</span>
+        ${B('rv-restore', 'Undo save', 'Put back the slide as it was when you opened it')}
+        ${B('rv-save', 'Save &amp; compile', 'Compile, and save only if it compiles', 'go')}</div>
+      <div class="lowbar" id="rv-low" hidden></div>
+      <div class="stage"><div id="rv-area"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
+    const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
+    q('#rv-restore').disabled = true;
+    if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
+    const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
+    const past = [], future = [];
+    const snap = () => { past.push(JSON.stringify(widgets)); if (past.length > 60) past.shift(); future.length = 0; };
+    const restoreFrom = (from, to) => { const h = from.pop(); if (!h) return msg('Nothing to ' + (from === past ? 'undo.' : 'redo.')); to.push(JSON.stringify(widgets)); widgets.splice(0, widgets.length, ...JSON.parse(h)); sel = null; render(); };
+    let sel = null;
+    const area = q('#rv-area');
+    const isFrame = w => w.type === 'text' && (() => { const f = doc(w.content.html).querySelector('[data-frame="tcolorbox"]'); return !!f && !f.textContent.trim(); })();
+    const clampPos = w => { const p = w.position; for (const k of ['width', 'height']) p[k] = +n3(Math.max(5, Math.min(100, p[k]))); p.x = +n3(Math.max(0, Math.min(100 - p.width, p.x))); p.y = +n3(Math.max(0, Math.min(100 - p.height, p.y))); };
+    // grades 1–3: offer to turn the slide's bold into Blue (the build writes bold, as the deck has it)
+    function lowBar() {
+      const el = q('#rv-low'); if (!low) return;
+      const n = widgets.filter(w => w.type === 'text').reduce((a, w) => a + boldToBlue(w.content.html).n, 0);
+      el.hidden = !n; if (!n) return;
+      el.innerHTML = `Grade ${esc(String(meta.grade))}: the slide font for grades 1–3 has no bold, so bold text is coloured the Session tool’s Blue instead. This slide has ${n} bold part${n > 1 ? 's' : ''}. <button id="rv-blue">Make them blue</button>`;
+      el.querySelector('#rv-blue').onclick = () => { snap(); for (const w of widgets) if (w.type === 'text') w.content.html = boldToBlue(w.content.html).html; render(); msg('Bold changed to Blue. Save & compile to apply it.'); };
+    }
+    function select(w) { sel = w; area.querySelectorAll('.w').forEach(x => x.classList.toggle('sel', !!w && x.dataset.id === w.id)); if (absolute) q('#rv-lock').textContent = w && w.locked ? 'Unlock' : 'Lock'; }
+    function render() {
+      area.innerHTML = ''; lowBar();
+      if (!absolute) {
+        area.className = 'flow';
+        for (const w of [...widgets].sort((a, b) => a.position.y - b.position.y)) {
+          if (w.type !== 'text') { const d = document.createElement('div'); d.className = 'hint'; d.textContent = w.type === 'image' ? '[picture]' : '[table: edit it in the Session tool]'; area.appendChild(d); continue; }
+          const t = document.createElement('div'); t.className = 'tx'; t.contentEditable = 'true'; t.innerHTML = w.content.html;
+          t.addEventListener('focus', () => snap()); t.addEventListener('input', () => { w.content.html = t.innerHTML; });
+          area.appendChild(t);
+        }
+        return;
+      }
+      area.className = 'canvas';
+      const W = area.clientWidth || 820, fs = W * 0.024;
+      for (const w of widgets) {
+        const d = document.createElement('div'); d.className = 'w' + (w === sel ? ' sel' : '') + (w.locked ? ' locked' : ''); d.dataset.id = w.id;
+        const p = w.position; Object.assign(d.style, { left: p.x + '%', top: p.y + '%', width: p.width + '%', height: p.height + '%', zIndex: w.zIndex || 1 });
+        if (w.type === 'image') d.innerHTML = w.content.src ? `<img src="${assetUrl(w.content.src)}" alt="">` : '<div class="ph">waiting for Graphic</div>';
+        else if (w.type === 'table') { d.innerHTML = w.content.html; d.style.fontSize = fs * 0.8 + 'px'; d.style.overflow = 'hidden'; }
+        else if (isFrame(w)) {
+          const f = doc(w.content.html).querySelector('[data-frame]'), a = k => f.getAttribute('data-d2m-' + k);
+          const line = a('line') === null ? '595959' : a('line'), lw = a('linew') === null ? 0.75 : +a('linew'), arc = a('arc') === null ? 3 : +a('arc');
+          Object.assign(d.style, { background: '#' + (a('fill') || 'FFFFFF'), border: line ? `${Math.max(1, lw * 1.33)}px solid #${line}` : '0', borderRadius: a('round') === '0' ? '0' : (arc / 100 * W) + 'px' });
+        } else {
+          const body = doc(w.content.html), first = body.querySelector('p, li');
+          const ins = ((first && first.getAttribute('data-d2m-ins')) || '0.6,0.3,0.6,0.3').split(',').map(Number);
+          const t = document.createElement('div'); t.className = 'tx'; t.innerHTML = w.content.html;
+          Object.assign(t.style, { fontSize: fs + 'px', lineHeight: 1.2, padding: `${ins[1] / 100 * W}px ${ins[2] / 100 * W}px ${ins[3] / 100 * W}px ${ins[0] / 100 * W}px`,
+            justifyContent: { c: 'center', b: 'flex-end' }[first && first.getAttribute('data-d2m-anchor')] || 'flex-start' });
+          t.addEventListener('dblclick', () => { t.contentEditable = 'true'; t.focus(); snap(); });
+          t.addEventListener('blur', () => { if (t.contentEditable === 'true') { t.contentEditable = 'false'; w.content.html = t.innerHTML; lowBar(); } });
+          t.addEventListener('input', () => { w.content.html = t.innerHTML; });
+          d.appendChild(t);
+        }
+        const h = document.createElement('i'); h.className = 'h'; d.appendChild(h);
+        d.addEventListener('pointerdown', e => {
+          if (e.target.closest('[contenteditable=true]')) return;
+          select(w); ed.focus({ preventScroll: true });
+          if (w.locked) { msg('This item is locked. Press Unlock to move it.'); return; }
+          const r = area.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, p0 = { ...w.position }, resize = e.target === h;
+          const keepShape = w.type === 'image' && ((w.content.metadata || {}).lockAspect !== false) && p0.width > 0 && p0.height > 0;
+          let moved = false;
+          const mv = ev => {
+            const dx = (ev.clientX - sx) / r.width * 100, dy = (ev.clientY - sy) / r.height * 100;
+            if (!moved) { if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 3) return; snap(); moved = true; }
+            if (resize) {
+              let wd = Math.max(5, Math.min(100 - p0.x, p0.width + dx)), ht = Math.max(5, Math.min(100 - p0.y, p0.height + dy));
+              if (keepShape) { // the tool's rule: the shape of the box is kept (in slide units: % of width vs % of height)
+                const k = (p0.width / 100) / (p0.height / 100 * 0.5625);
+                if (Math.abs(dx) > Math.abs(dy) * 0.5625) ht = wd / 100 / k / 0.5625 * 100; else wd = ht / 100 * 0.5625 * k * 100;
+                if (p0.x + wd > 100) { wd = 100 - p0.x; ht = wd / 100 / k / 0.5625 * 100; }
+                if (p0.y + ht > 100) { ht = 100 - p0.y; wd = ht / 100 * 0.5625 * k * 100; }
+              }
+              w.position.width = wd; w.position.height = ht;
+            } else { w.position.x = Math.max(0, Math.min(100 - p0.width, p0.x + dx)); w.position.y = Math.max(0, Math.min(100 - p0.height, p0.y + dy)); }
+            Object.assign(d.style, { left: w.position.x + '%', top: w.position.y + '%', width: w.position.width + '%', height: w.position.height + '%' });
+          };
+          const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); if (moved) clampPos(w); };
+          document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
+        });
+        area.appendChild(d);
+      }
+    }
+    render();
+    // text formatting: applies to the selection in the text being edited
+    const editing = () => { const a = ROOT.activeElement; return a && a.closest && a.closest('.tx[contenteditable=true]'); };
+    const fmt = (c, v) => { const t = editing(); if (!t) return msg('Double-click a text first, then select the words.'); document.execCommand('styleWithCSS', false, true); document.execCommand(c, false, v); t.dispatchEvent(new Event('input')); };
+    const bold = () => low ? fmt('foreColor', LOW_BLUE) : fmt('bold');
+    q('#rv-b').onmousedown = e => { e.preventDefault(); bold(); };
+    q('#rv-i').onmousedown = e => { e.preventDefault(); fmt('italic'); if (low) msg('Italic is kept in the text, but the grades 1–3 font has no italic, so it prints plain.'); };
+    q('#rv-u').onmousedown = e => { e.preventDefault(); fmt('underline'); };
+    ed.querySelectorAll('.swb').forEach(b => { b.onmousedown = e => { e.preventDefault(); fmt('foreColor', b.dataset.col); }; });
+    for (const [id, c] of [['rv-al', 'justifyLeft'], ['rv-ac', 'justifyCenter'], ['rv-ar', 'justifyRight'], ['rv-aj', 'justifyFull']]) q('#' + id).onmousedown = e => { e.preventDefault(); fmt(c); };
+    q('#rv-undo').onclick = () => restoreFrom(past, future);
+    q('#rv-redo').onclick = () => restoreFrom(future, past);
+    const picNote = 'Pictures cannot be added, deleted or duplicated here: the Session tool numbers picture files by their order, and a change can put one picture in place of another. Do that in the Session tool.';
+    const actions = {
+      duplicate() { if (!sel) return msg('Select an item first.'); if (sel.type === 'image') return msg(picNote, true); snap(); const c = JSON.parse(JSON.stringify(sel)); c.id = uuid(); c.position.x = Math.min(95, c.position.x + 2); c.position.y = Math.min(95, c.position.y + 2); c.zIndex = Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1; clampPos(c); widgets.push(c); sel = c; render(); },
+      remove() { if (!sel) return msg('Select an item first.'); if (sel.type === 'image') return msg(picNote, true); snap(); widgets.splice(widgets.indexOf(sel), 1); sel = null; render(); },
+      layer(step) { if (!sel) return; const order = [...widgets].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0)), i = order.indexOf(sel), o = order[i + step]; if (!o) return; snap(); [sel.zIndex, o.zIndex] = [o.zIndex, sel.zIndex]; render(); },
+      edge(front) { if (!sel) return msg('Select an item first.'); snap(); const zs = widgets.map(x => x.zIndex || 0); sel.zIndex = front ? Math.max(...zs) + 1 : Math.min(...zs) - 1; const order = [...widgets].sort((a, b) => a.zIndex - b.zIndex); order.forEach((x, k) => { x.zIndex = k + 1; }); render(); },
+      lock() { if (!sel) return msg('Select an item first.'); snap(); sel.locked = !sel.locked; render(); select(sel); },
+      nudge(dx, dy) { if (!sel || sel.locked) return; snap(); sel.position.x += dx; sel.position.y += dy; clampPos(sel); render(); },
+    };
+    if (absolute) {
+      q('#rv-add').onclick = () => { snap(); const w = { id: uuid(), type: 'text', position: { x: 30, y: 45, width: 40, height: 10 }, angle: 0, zIndex: Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1, locked: false, visible: true, style: {}, content: { kind: 'text', html: '<p style="text-align: center" data-d2m-anchor="c" data-d2m-ins="0.6,0.3,0.6,0.3">New text</p>' } }; widgets.push(w); sel = w; render(); };
+      q('#rv-dup').onclick = () => actions.duplicate();
+      q('#rv-front').onclick = () => actions.edge(true); q('#rv-back').onclick = () => actions.edge(false);
+      q('#rv-lock').onclick = () => actions.lock(); q('#rv-del').onclick = () => actions.remove();
+    }
+    ed.tabIndex = 0;
+    ed.addEventListener('keydown', e => {
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (editing()) { // inside a text: Ctrl+B follows the grade rule; other keys are the browser's own
+        if (mod && k === 'b') { e.preventDefault(); bold(); }
+        if (e.key === 'Escape') editing().blur();
+        return;
+      }
+      if (e.target.closest('select, input')) return;
+      if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? restoreFrom(future, past) : restoreFrom(past, future); }
+      if (mod && k === 'y') { e.preventDefault(); return restoreFrom(future, past); }
+      if (!absolute) return;
+      if (mod && k === 'd') { e.preventDefault(); return actions.duplicate(); }
+      if (mod && e.key === ']') { e.preventDefault(); return actions.layer(1); }
+      if (mod && e.key === '[') { e.preventDefault(); return actions.layer(-1); }
+      if (e.key === 'Escape') return select(null);
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return actions.remove(); }
+      if (e.key === 'Tab') { e.preventDefault(); const i = widgets.indexOf(sel); return select(widgets[(i + 1) % widgets.length]); }
+      const st = e.shiftKey ? 5 : 1, dir = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
+      if (dir) { e.preventDefault(); actions.nudge(dir[0], dir[1]); }
+    });
+    async function saveCanvas(canvas, tex, label) {
+      const ref = g.slideRef || {};
+      const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets: [],
+        slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
+      const c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false }); // only a slide that compiles is saved
+      await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+      const pv = c.previewPngPath || g.previewPngPath;
+      q('#rv-pv').src = assetUrl(pv); if (listItem) listItem.querySelector('img').src = assetUrl(pv);
+      log(`Slide ${esc(slideId)}: ${label}.`, 'ok');
+    }
+    q('#rv-save').onclick = async () => {
+      ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
+      const canvas = { ...wc, widgets };
+      const body = absolute ? absoluteTex(widgets) : flowTex(widgets, g.tex);
+      const tex = withBody(g.tex, body);
+      if (!tex) return msg('The slide\'s stored code has an unexpected shape; edit this one in the Session tool.', true);
+      // a card slide keeps its drawing through the editor's TeX override; not while a picture waits for Graphic
+      if (absolute && !widgets.some(w => w.type === 'image' && !w.content.src)) canvas.manualTexOverride = tex; else delete canvas.manualTexOverride;
+      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+      try {
+        await saveCanvas(canvas, tex, 'saved from the editing window');
+        q('#rv-restore').disabled = false;
+        const note = await recordEdits(editChanges(logBase, widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets));
+        msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+      } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
+      finally { q('#rv-save').disabled = false; }
+    };
+    q('#rv-restore').onclick = async () => {
+      q('#rv-restore').disabled = true; msg('Putting the slide back…');
+      try { await saveCanvas(backup.widgetCanvas, backup.tex, 'put back as it was'); widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(backup.widgetCanvas.widgets || []))); render(); const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets)); msg('The slide is back as it was when you opened it.' + note); }
+      catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
+    };
+  }
+  $('d2m-review').onclick = () => openReview().catch(e => log(esc(e.message), 'err'));
 
   /* ---------- main flow ---------- */
   // Dry run / Build: the same run; Dry run changes nothing. The status pill and steps follow the run; ■ Stop works any time.
@@ -1821,13 +2420,18 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (await inSession()) return;
         ew = await apiPatient('/new-session/slide-widget/ensure-workspace', { sessionId: sid, slideId: null }, `Slide ${s.n}`);
         const prep = await prepareImages(s, sid, ew.slideId); ph = prep.placeholders;
-        const p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs);
-        const c = await apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
+        let p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs), c;
+        const compile = () => apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
+        if (p.widgetCanvas.exportMode === 'absolute') {
+          // drawn like the deck (cards); if the tool will not compile that, the slide is built the usual way instead
+          try { c = await compile(); s.layout = 'cards'; }
+          catch (e) { if (BUSY(e.status)) throw e; log(`Slide ${s.n}: the card layout did not compile (${esc(e.message)}); building it as one column instead.`, 'warn'); s.flowOnly = true; p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs); c = await compile(); }
+        } else c = await compile();
         if (c && c.previewPngPath) s.preview = c.previewPngPath;
         await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
       });
       placeholders += ph;
-      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓ <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
+      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓${s.layout === 'cards' ? ' as cards, like the deck' : ''} <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
     }
 
     ui.progress(0, 0);
