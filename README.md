@@ -57,6 +57,7 @@ node tools/deck-to-mt/extension-tests/test-userscript.js tools/deck-to-mt/usersc
 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js
 SKIPS=none node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # approved skips sheet without a row for this session
 CLEAR=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Clear draft… (v1.25) after a build: look-up, 4 digits, delete, draft gone, remembered IDs kept (CLEAR_SID=999999999999: unknown session → nothing sent)
+DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Continue after Graphic (v1.28): sent once; Continue → still pending, stops; Continue → fetched, recompiled, exported
 CONTINUE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Slide [0-9]+ \(2/' --out c.json   # Continue… (v1.25): stop mid-way, continue; compare its POSTs with a full run (nothing twice)
 node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
 node tools/deck-to-mt/extension-tests/test-skips.js tools/deck-to-mt/extension   # approved skips (skipping_validations sheet, v1.20): used by both validators

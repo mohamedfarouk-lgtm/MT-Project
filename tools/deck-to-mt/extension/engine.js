@@ -161,7 +161,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.27';
+  const VERSION = 'v1.28';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1088,18 +1088,34 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     }
     return { imgs, placeholders };
   }
-  async function sendToGraphic(sid) {
+  // the Session tool's Graphic calls (read from its code, release 707): a POST that answers with a progress stream (ndjson)
+  // whose "result" line is the answer; an "error" line is a failure
+  async function graphicCall(sid, path, what, key) {
     const sess = await getSession(sid);
-    const r = await fetch(SAT + '/new-session/images/send-to-graphic', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid, expectedRevision: sess.revision, idempotencyKey: 'd2m-graphic-' + uuid(), stream: true }) });
+    const r = await fetch(SAT + path, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: sid, expectedRevision: sess.revision, idempotencyKey: key + uuid(), stream: true }) });
     const ct = r.headers.get('content-type') || '';
-    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error('Send to Graphic: ' + (j.error || (j.detail && (j.detail.error || j.detail)) || r.status)); }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(what + ': ' + (j.error || (j.detail && (j.detail.error || j.detail)) || r.status)); }
     if (!/ndjson|jsonl/.test(ct)) return r.json();
     const text = await r.text(); let result = null;
     for (const line of text.split('\n')) { if (!line.trim()) continue; let o; try { o = JSON.parse(line); } catch (e) { continue; }
-      if (o.type === 'error') throw new Error('Send to Graphic: ' + (o.error || 'failed'));
+      if (o.type === 'error') throw new Error(what + ': ' + (o.error || 'failed'));
       if (o.type === 'result') result = o.result || {}; }
-    if (!result) throw new Error('Send to Graphic did not return a result.');
+    if (!result) throw new Error(what + ' did not return a result.');
     return result;
+  }
+  const sendToGraphic = sid => graphicCall(sid, '/new-session/images/send-to-graphic', 'Send to Graphic', 'd2m-graphic-');
+  // v1.28 “Graphic → Fetch images”: puts the pictures Graphic finished into their placeholders.
+  // Answer: { applied, skipped, failed, pending, results:[{status, slideId, slideIds, slides}], compileSlideIds }
+  const fetchFromGraphic = sid => graphicCall(sid, '/new-session/images/fetch', 'Fetch images', 'd2m-fetch-images-');
+  // the slides a fetch changed (the tool's own rule: results applied/partial, plus compileSlideIds)
+  function fetchedSlides(res) {
+    const ok = st => /^(applied|partial)$/i.test(String(st || ''));
+    const ids = new Set((res.compileSlideIds || []).map(x => String(x || '').trim()));
+    for (const r of res.results || []) {
+      if (ok(r.status)) { if (r.slideId) ids.add(String(r.slideId).trim()); for (const x of r.slideIds || []) ids.add(String(x || '').trim()); }
+      for (const sl of r.slides || []) if (sl.slideId && ok(sl.status || r.status)) ids.add(String(sl.slideId).trim());
+    }
+    ids.delete(''); return ids;
   }
 
   /* ---------- 4. Questions Authoring Tool in a hidden frame ---------- */
@@ -2364,7 +2380,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       RUN.active = false; ui.busy(false); ui.progress(0, 0);
       const o = RUN.outcome || (RUN.stop ? 'stopped' : 'done');
       if (o === 'done') ui.stage('done');
-      ui.status(o === 'done' ? 'done' : o, { done: dry ? 'Dry run done' : 'Done', stopped: 'Stopped', error: 'Error' }[o] || o);
+      ui.status(o === 'done' ? 'done' : o === 'waiting for Graphic' ? 'stopped' : o, { done: dry ? 'Dry run done' : 'Done', stopped: 'Stopped', error: 'Error', 'waiting for Graphic': 'Waiting for Graphic' }[o] || o);
       if (RUN.sid && !dry) runSave(RUN.sid, { outcome: o });
     }
   }
@@ -2446,7 +2462,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         try { await getSession(sid); } catch (e) { if (e.status === 404) gone = true; else throw e; }
         if (!gone) throw new Error(`The Session tool still has a draft for ${sid} after Clear Draft. Open the session in the Session tool and check.`);
         const deck = (runs[sid] && runs[sid].deck) || (sid === guess && url) || '';
-        runSave(sid, { cleared: true, exported: false, stage: null, outcome: 'cleared', ...(deck ? { deck } : {}) });
+        runSave(sid, { cleared: true, exported: false, stage: null, outcome: 'cleared', graphicSent: null, graphicFetched: null, graphicSlides: null, ...(deck ? { deck } : {}) });
         try { localStorage.setItem('d2m-after-clear', JSON.stringify({ sid, deck, at: Date.now() })); } catch (e) {}
         log(`Draft of session ${sid} cleared ✓ (the Session tool has no draft for it now; it had ${(s.items || []).length} item(s)). The questions in QMS and the remembered question IDs are kept.`, 'ok');
         log('<b>Reload this tab before you build</b>: if the Session tool page still holds the old copy, it could save it back. After the reload, open Deck → MT again: it checks the draft is still gone and fills in the deck link, then press <b>Build</b>.', 'warn');
@@ -2947,12 +2963,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     ui.stage('slides');
     sess = await getSession(sid);
     const titles = Object.fromEntries((sess.sections || []).map(s => [s.sectionId, s.title]));
-    let placeholders = 0;
+    let placeholders = 0, phNew = 0; const phSlides = new Set(); // v1.28 slides with Graphic placeholders (recompiled after Fetch images)
     const slidesOf = x => (x.items || []).filter(i => i.kind === 'slide').length;
     const slBefore = slidesOf(sess); let slBuilt = 0;
     for (const [i, s] of sl.entries()) {
       if (s.slideId) { // built by an earlier run that stopped part-way
-        placeholders += (s.blocks || []).filter(b => b.type === 'image' && b.source && (b.source.kind === 'link' || b.toGraphic)).length;
+        const n0 = (s.blocks || []).filter(b => b.type === 'image' && b.source && (b.source.kind === 'link' || b.toGraphic)).length;
+        placeholders += n0; if (n0) phSlides.add(s.slideId);
         log(`Slide ${s.n} (${i + 1}/${sl.length}): already built earlier as ${s.slideId}.`);
         continue;
       }
@@ -2974,7 +2991,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (c && c.previewPngPath) s.preview = c.previewPngPath;
         await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
       });
-      placeholders += ph;
+      placeholders += ph; if (ph) { phSlides.add(ew.slideId); phNew += ph; }
       s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓${s.layout === 'cards' ? ' as cards, like the deck' : ''} <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
     }
 
@@ -3050,20 +3067,59 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const okOrder = got.join() === want.filter(k => got.includes(k)).join() && got.length === want.length;
     log(okOrder ? `Order matches the deck (${got.length} items). Teacher notes saved: ${Object.keys(notes).length}.` : `Order check failed: ${got.length}/${want.length} items in place. Check the session in the tool before exporting.`, okOrder ? 'ok' : 'err');
 
-    // Graphic
-    if (placeholders) {
-      log(`${placeholders} Image Placeholder(s) were made from image links.`, 'h');
-      if (!await checkpoint('the session is built: order and teacher notes saved.',
-        `send the session to Graphic for the ${placeholders} image placeholder(s).`,
-        'send to Graphic', 'The session is built but was not sent to Graphic. Use “Graphic” in the tool when you are ready.')) return;
-      const g = await sendToGraphic(sid);
-      log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
-    }
+    // Graphic. The first run sends the placeholders to Graphic and stops (Graphic takes time). A later run (Continue)
+    // fetches the finished pictures, recompiles their slides, and goes on to Export once none is still waiting (v1.28).
     const later = pl.items.filter(i => i.later).length;
-    if (placeholders || pendingGraphics.size) {
-      log('Stopped before Export because some images are waiting for Graphic.', 'h');
-      log(`When Graphic is done: ${pendingGraphics.size ? `publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', ' : ''}${placeholders ? 'press “Graphic → Fetch images” in the Session tool, ' : ''}then Export from the tool.`);
-      window.__d2m = { pl, meta, idMap }; return;
+    const rec = runsGet()[sid] || {};
+    if (!phNew && rec.graphicSent) {
+      // on Continue, the slides this browser sent to Graphic count too: the deck alone can't tell that a library ID which
+      // couldn't be placed became a placeholder
+      const inSessNow = new Set(((await getSession(sid)).items || []).filter(x => x.kind === 'slide').map(x => x.slideId));
+      for (const x of rec.graphicSlides || []) if (inSessNow.has(x)) phSlides.add(x);
+      if (!placeholders) placeholders = phSlides.size;
+    }
+    if (placeholders && rec.graphicFetched && !phNew) log(`The pictures were fetched from Graphic ${ago(rec.graphicFetched)}.`, 'ok');
+    else if (placeholders) {
+      log(`${placeholders} Image Placeholder(s) were made from image links.`, 'h');
+      // placeholders made in this run were never sent (e.g. the draft was cleared in the tool itself), so they are sent first
+      const sent = phNew ? 0 : rec.graphicSent;
+      if (!sent) {
+        if (!await checkpoint('the session is built: order and teacher notes saved.',
+          `send the session to Graphic for the ${placeholders} image placeholder(s). (If you already pressed “Graphic → Send to Graphic” in the Session tool for this session, stop here and press <b>Continue</b> later instead: it fetches the pictures.)`,
+          'send to Graphic', 'The session is built but was not sent to Graphic. Use “Graphic” in the tool when you are ready, or run Deck → MT again.')) return;
+        const g = await sendToGraphic(sid);
+        runSave(sid, { graphicSent: Date.now(), graphicSlides: [...phSlides], graphicFetched: null });
+        log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
+        log('Stopped before Export because some images are waiting for Graphic.', 'h');
+        log(`When Graphic is done: ${pendingGraphics.size ? `publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then ' : ''}press <b>Continue</b> in Deck → MT and pick this session: it fetches the pictures from Graphic, recompiles their slides and goes on to Export (with a checkpoint before each).`, 'ok');
+        RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
+      }
+      log(`This session was sent to Graphic ${ago(sent)}.`);
+      if (!await checkpoint('the session is built: order and teacher notes saved.',
+        `fetch the pictures Graphic finished into the ${placeholders} placeholder(s) (the Session tool's “Graphic → Fetch images”), then recompile the slides they are on.`,
+        'fetch images', 'Nothing was fetched. Press Continue again when Graphic is done, or use “Graphic → Fetch images” in the tool.')) return;
+      const f = await attempt('Fetch images from Graphic', () => fetchFromGraphic(sid));
+      const num = k => Number(f[k] || 0);
+      log(`Fetch images: ${num('applied')} applied, ${num('skipped')} skipped, ${num('failed')} failed${num('pending') ? `, ${num('pending')} still waiting for Graphic` : ''}.`, num('failed') ? 'warn' : 'ok');
+      // recompile the slides the fetch changed (if it names none but put pictures in, the slides this run gave placeholders)
+      let ids = fetchedSlides(f); if (!ids.size && num('applied')) ids = phSlides;
+      const inSess = new Set(((await getSession(sid)).items || []).filter(x => x.kind === 'slide').map(x => x.slideId));
+      const toCompile = [...ids].filter(x => inSess.has(x)); let compiled = 0; const cfail = [];
+      for (const slideId of toCompile) {
+        try { const c = await api('/new-session/slide/compile-preview', { sessionId: sid, slideId }); if (c && c.ok === false) throw new Error(c.error || c.compileError || 'compile failed'); compiled++; }
+        catch (e) { cfail.push(`${slideId} (${esc(e.message)})`); }
+      }
+      if (toCompile.length) log(`Recompiled ${compiled} of ${toCompile.length} slide(s) with fetched pictures.` + (cfail.length ? ` Failed: ${cfail.join('; ')}. Open those slides in the tool and press Compile.` : ''), cfail.length ? 'warn' : 'ok');
+      if (num('pending') || num('failed') || cfail.length) {
+        log(`Stopped before Export: ${num('pending') ? `${num('pending')} picture(s) are still waiting for Graphic` : ''}${num('pending') && (num('failed') || cfail.length) ? '; ' : ''}${num('failed') ? `${num('failed')} could not be fetched (see the tool's Graphic → Fetch images for which)` : ''}${cfail.length && !num('failed') ? 'some slides did not recompile' : ''}. Press <b>Continue</b> again later.`, 'h');
+        RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
+      }
+      runSave(sid, { graphicFetched: Date.now() });
+    }
+    if (pendingGraphics.size) {
+      log('Stopped before Export because some questions are waiting for Graphic.', 'h');
+      log(`When Graphic is done: publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then press <b>Continue</b> (or Export from the tool).', 'ok');
+      RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
     }
 
     if (updQs.length && !await updatesPublished(updQs, updJobs)) return;

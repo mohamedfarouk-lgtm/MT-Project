@@ -60,6 +60,11 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/sections/refresh-from-qms') return { ok: true };
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
   if (P === 'SAT/new-session/images/send-to-graphic') return { ok: true, placeholders: 1 };
+  // GRAPHIC=1 (v1.28): Fetch images answers as the tool's progress stream; round 1 = Graphic not done yet, round 2 = picture filled in
+  if (P === 'SAT/new-session/images/fetch') { const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
+    const res = graphicRound < 2 ? { applied: 0, skipped: 0, failed: 0, pending: 1, results: [{ status: 'pending', slideId: ph }] } : { applied: 1, skipped: 0, failed: 0, pending: 0, results: [{ status: 'applied', slideId: ph }] };
+    return { ndjson: [{ type: 'progress', phase: 'checking_queue', message: 'Checking…' }, { type: 'result', result: res }] }; }
+  if (P === 'SAT/new-session/slide/compile-preview') { previews.push(body.slideId); return { ok: true }; }
   // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
   if (P === 'SAT/new-session/slides/assets/add-from-content') return { src: 'assets/' + body.sourceId + '.svg', filename: body.sourceId + '.svg', metadata: {} };
@@ -85,6 +90,7 @@ const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', 
 const w = dom.window;
 // TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
 if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
+let graphicRound = 0; const previews = [], graphicStatus = [];
 const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
 const OLD_SVG = `<?xml version="1.0"?>
@@ -130,6 +136,7 @@ w.fetch = async (input, init = {}) => {
   const r = route(method, url, body);
   if (Array.isArray(r)) return new Response(JSON.stringify({ error: 'not found' }), { status: r[0], headers: { 'content-type': 'application/json' } });
   if (r.bytes) return new Response(r.bytes, { status: 200 });
+  if (r.ndjson) return new Response(r.ndjson.map(x => JSON.stringify(x)).join('\n') + '\n', { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
   return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 // Node's web APIs (jsdom's Blob has no stream(); the engine's unzip needs it), fast timers
@@ -262,6 +269,7 @@ w.Node.prototype.appendChild = function (n) {
 const root = () => (w.document.querySelector('#d2m-host') || {}).shadowRoot || w.document;
 const q = s => root().querySelector(s);
 const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
+const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
 (async () => {
   await new Promise(r => realSetTimeout(r, 50));
   q('#d2m-url').value = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/edit';
@@ -273,6 +281,10 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
     if (stopWhen && !stopped && [...root().querySelectorAll('#d2m-log .d2m-line')].some(l => stopWhen.test(text(l)))) { stopped = calls.length; q('#d2m-stop').click(); }
     // CONTINUE=1 (with --stop-when): once the stopped run has ended, press Continue… and pick the session (v1.25)
     if (process.env.CONTINUE && stopped && !continued && !q('#d2m-build').disabled) { continued = calls.length; q('#d2m-continue').click(); await new Promise(r => realSetTimeout(r, 20));
+      const pick = [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === `Continue ${SID}`); if (!pick) { failed = 'Continue… listed no session'; break; } pick.click(); lastActivity = Date.now(); continue; }
+    // GRAPHIC=1: each time the run ends waiting for Graphic, press Continue… and pick the session (twice: pending, then filled)
+    if (process.env.GRAPHIC && graphicRound < 2 && !q('#d2m-build').disabled && /Waiting for Graphic/.test(text(q('#d2m-ptxt')))) {
+      graphicStatus.push(log0().slice(-3).join(' ')); graphicRound++; q('#d2m-continue').click(); await new Promise(r => realSetTimeout(r, 20));
       const pick = [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === `Continue ${SID}`); if (!pick) { failed = 'Continue… listed no session'; break; } pick.click(); lastActivity = Date.now(); continue; }
     const btns = [...root().querySelectorAll('#d2m-actions button')];
     const self = process.env.SELF_PUBLISH && btns.find(b => /publish it myself/i.test(text(b)));  // SELF_PUBLISH=1: answer “I’ll publish it myself”
@@ -340,7 +352,7 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   const tmpIssue = process.env.DECK === 'deck-new.pptx' && log.find(l => /^• (Slide 9: (question_role .* found but no question_id|No slide_id)|Session duration is missing)/.test(l));
   if (tmpIssue) console.log(`FAIL counted as an issue: ${tmpIssue}`);
   // deck-unknown.pptx: an alt-text ID the lookup doesn't know is still used (placed directly, or with ADD_NEEDS_HASH=1 sent to Graphic)
-  const unkIssue = process.env.DECK === 'deck-unknown.pptx' && !dry && (failed ? `stopped at ${failed}` : !/^done/i.test(out.status) ? `run did not finish (status: ${out.status})` :
+  const unkIssue = process.env.DECK === 'deck-unknown.pptx' && !dry && !process.env.GRAPHIC && (failed ? `stopped at ${failed}` : !(process.env.ADD_NEEDS_HASH && !process.env.PNG_UPLOAD && !process.env.GRAPHIC ? /^Waiting for Graphic/ : /^done/i).test(out.status) ? `run did not finish (status: ${out.status})` :
     !log.some(l => (process.env.ADD_NEEDS_HASH && process.env.PNG_UPLOAD ? /pictogram 865174687891 placed as a PNG/ : process.env.ADD_NEEDS_HASH ? /865174687891 could not be placed \(lookup: .* goes to Graphic/ : /pictogram 865174687891 placed directly/).test(l)) ? 'picture not placed as expected' :
     process.env.ADD_NEEDS_HASH && process.env.PNG_UPLOAD ? (!uploads.some(u => / 865174687891\.png image\/png$/.test(u)) ? `no PNG uploaded (${uploads.join('; ')})` :
       !pictureFetches.includes('https://images.nagwa.com/pictogram/865174687891.svg') ? 'SVG not fetched through the extension/Tampermonkey' :
@@ -348,6 +360,22 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
       calls.some(c => /send-to-graphic/.test(c)) ? 'sent to Graphic although placed' : '') :
     process.env.ADD_NEEDS_HASH && !calls.some(c => /send-to-graphic/.test(c)) ? 'not sent to Graphic' : '');
   if (unkIssue) console.log(`FAIL unknown picture ID: ${unkIssue}`);
+  // GRAPHIC=1 (v1.28): sent once; Continue fetches (still pending → stops before Export); Continue again fetches the picture,
+  // recompiles only its slide, then exports
+  if (process.env.GRAPHIC) {
+    const idx = re => calls.map((c, i) => re.test(c) ? i : -1).filter(i => i >= 0);
+    const sends = idx(/send-to-graphic/), fetches = idx(/images\/fetch/), exports = idx(/^POST \S*new-session\/export /);
+    const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
+    const cps = k => checkpoints.filter(c => c === 'Continue: ' + k).length;
+    const g = failed ? `stopped at ${failed}` : sends.length !== 1 ? `sent to Graphic ${sends.length} time(s)` : fetches.length !== 2 ? `Fetch images called ${fetches.length} time(s)`
+      : fetches[0] < sends[0] ? 'fetched before sending' : cps('send to Graphic') !== 1 || cps('fetch images') !== 2 ? `checkpoints: ${checkpoints.join(' / ')}`
+      : !/still waiting for Graphic/.test(graphicStatus[1] || '') ? `round 1 did not stop as waiting: ${graphicStatus[1]}`
+      : exports.length !== 1 || exports[0] < fetches[1] ? `exported ${exports.length} time(s)${exports[0] < fetches[1] ? ' before the pictures were in' : ''}`
+      : JSON.stringify(previews) !== JSON.stringify([ph]) ? `recompiled ${JSON.stringify(previews)}, expected [${ph}]`
+      : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
+    console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, recompiles ${ph}, exports`);
+    if (g) process.exitCode = 1;
+  }
   // deck-audio.pptx (v1.22): the listening question's audi_script → the Questions tool's Generate Audio, inserted where its stem ends;
   // a dry run generates nothing; the script's lines are not in the question text
   let audioIssue = '';
