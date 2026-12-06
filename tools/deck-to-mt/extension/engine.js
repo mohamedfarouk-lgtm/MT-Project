@@ -3116,9 +3116,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
       runSave(sid, { graphicFetched: Date.now() });
     }
-    if (pendingGraphics.size) {
+    if (pendingGraphics.size || later) { // never Export without questions the session didn't take yet
       log('Stopped before Export because some questions are waiting for Graphic.', 'h');
-      log(`When Graphic is done: publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then press <b>Continue</b> (or Export from the tool).', 'ok');
+      log(`When Graphic is done: publish the ${pendingGraphics.size || later} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then press <b>Continue</b> (or Export from the tool).', 'ok');
       RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
     }
 
