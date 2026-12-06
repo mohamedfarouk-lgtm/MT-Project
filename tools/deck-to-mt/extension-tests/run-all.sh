@@ -20,6 +20,8 @@ CLEAR=1 run node $T/test-run.js $E
 CLEAR=1 CLEAR_SID=999999999999 run node $T/test-run.js $E
 TOOL_RELEASE=999.abcdef12 run node $T/test-run.js $E --dry
 TOOL_RELEASE="$(grep -oE 'release: "[^"]+"' $E/sat-editor.js | cut -d'"' -f2)" run node $T/test-run.js $E --dry
+DECK=deck-report.pptx EXPECT_REPORT='^9: Unknown tag @GUILDELINES → Did you mean @GUIDELINES|^9: Tag GRAPHIC_NOTE written without its @|^10: .*Bobby|^11: A picture has no ID or link' run node $T/test-run.js $E --dry
+DECK=deck.pptx EXPECT_REPORT=none run node $T/test-run.js $E --dry
 [ -n "$EXTRA_RUNS" ] && eval "$EXTRA_RUNS"
 run node $T/test-background.js $E
 run node $T/test-userscript.js $U

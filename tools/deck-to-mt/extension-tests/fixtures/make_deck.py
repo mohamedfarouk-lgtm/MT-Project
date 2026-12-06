@@ -5,7 +5,8 @@
    python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01).
    python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know).
    python3 make_deck.py --cards   → deck-cards.pptx (adds a flash-card slide: 4 rounded boxes, each with a picture and a label).
-   python3 make_deck.py --audio   → deck-audio.pptx (adds two new listening questions: new02, a dialogue with two voices over two lines; new03, one voice)."""
+   python3 make_deck.py --audio   → deck-audio.pptx (adds two new listening questions: new02, a dialogue with two voices over two lines; new03, one voice).
+   python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
 import sys, io, base64
@@ -15,6 +16,7 @@ NEW = "--new" in sys.argv
 UNK = "--unknown" in sys.argv
 CARDS = "--cards" in sys.argv
 AUDIO = "--audio" in sys.argv
+REPORT = "--report" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -54,6 +56,11 @@ if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-
 if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it (Farouk, 2026-12-06): audi_script: + what is said
     slide(["question_id: new02", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Listen and choose the animal.", "@CHOICES", "*A cat", "-A dog", "-A fish", "audi_script: Tom (Charon): Look! What is it? Mum (aoede): It is a cat.", "Tom: It says meow."])
     slide(["question_id: new03", "question_role: practice"], body=["type: frq", "language: en", "audi_script: The sun is hot.", "@STEM", "Listen. What is hot?", "@ANSWER", "The sun"])
+if REPORT:  # deck-report.pptx: mistakes writers make (S21 deck: @GUILDELINES; EG G03 S08: GRAPHIC_NOTE without @)
+    slide(["question_id: new04", "question_role: practice"], body=["type: string", "language: en", "@STEM", "Write the shape.", "Cub@BLANK", "GRAPHIC_NOTE: Pictogram ID: 563108023125", "@ANSWER", "e", "@GUILDELINES", "e - 1 - Correct answer."])
+    slide(["question_id: new05", "question_role: practice"], body=["type: frq", "language: en", "audi_script: Tom (Bobby): Hello!", "@STEM", "Listen. Who speaks?", "@ANSWER", "Tom"])
+    s = slide(["slide_id: new", "This is a box."])
+    s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))
 if UNK:  # deck-unknown.pptx: an ID in the alt text that the library lookup doesn't find (S07, 2026-12-03)
     s = slide(["slide_id: new", "This is ginger."])
     pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))
@@ -74,5 +81,5 @@ if CARDS:  # deck-cards.pptx: flash cards as the writers draw them (S07 slide 5,
         lb.paragraphs[0].alignment = 2; lb.paragraphs[0].runs[0].font.size = Pt(13)
 slide(["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck.pptx"))

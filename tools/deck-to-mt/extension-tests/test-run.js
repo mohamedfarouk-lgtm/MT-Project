@@ -317,6 +317,14 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   const upd = q('#d2m-upd'), launcher = w.document.querySelector('#d2m-launcher');
   const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, qatLog, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null, continuedAt: continued || null, clear,
     userscript: userscript ? { gmCalls, panelUpdate: upd && !upd.hidden ? text(upd) : null, launcherUpdate: launcher ? (b => b.hidden ? null : text(b))(launcher.shadowRoot.querySelector('#u')) : null } : undefined };
+  // EXPECT_REPORT='re1|re2|…' (v1.27): the writer's report lists exactly these problems (one regex each, in any order)
+  if (process.env.EXPECT_REPORT) {
+    const rows = (w.__d2mReport || []).map(r => `${r.slide}: ${r.what} → ${r.fix}`), want = process.env.EXPECT_REPORT === 'none' ? [] : process.env.EXPECT_REPORT.split('|').map(x => new RegExp(x));
+    const missing = want.filter(re => !rows.some(r => re.test(r))), extra = rows.filter(r => !want.some(re => re.test(r)));
+    const ok = !missing.length && !extra.length && (want.length || log.some(l => /no problems found in the deck/.test(l)));
+    console.log(`${ok ? 'PASS' : 'FAIL'} writer's report: ${rows.length} row(s)${missing.length ? `; missing: ${missing.join(', ')}` : ''}${extra.length ? `; not expected: ${extra.join(' / ')}` : ''}`);
+    if (!ok) process.exitCode = 1;
+  }
   if (process.env.TOOL_RELEASE) {
     const ours = (fs.readFileSync(path.join(extDir, 'sat-editor.js'), 'utf8').match(/release: "([^"]+)"/) || [])[1];
     const warned = log.some(l => /Session tool now runs frontend release/.test(l)), want = process.env.TOOL_RELEASE !== ours;

@@ -26,6 +26,9 @@
  *       the last 4 digits; QMS questions and the remembered question IDs are kept, so a rebuild reuses them).
  * v1.26: warns when the Session tool runs a newer frontend release than the one the editing window's code was built from
  *       (its minified names change with each release): in the panel and in Check & edit slides, with the rebuild steps.
+ * v1.27: a report for the deck's writer after a Dry run (and when a Build stops on deck problems): every problem the run
+ *       found in the deck, by slide, with what to do: CSV + copy as text. New check: unknown or misspelled @TAGs in question
+ *       text (the Questions tool's own tag list) and tags written without their @.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -158,7 +161,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.26';
+  const VERSION = 'v1.27';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1566,7 +1569,42 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     log(`<a download="${esc(fileName)}" href="data:text/csv;charset=utf-8,${encodeURIComponent('﻿' + csv)}">Download the issues (CSV)</a>`);
   };
 
-  // 5a. the deck, before anything is built (MMT "Validate only": tags, CSV rows, metasession, sections, QMS questions, XML)
+  /* ---------- v1.27: the report for the deck's writer ---------- */
+  // Problems in the deck itself (not in the tool or the person's set-up), collected during a run: slide, what, what to do.
+  const REPORT = [];
+  const wr = (slide, what, fix) => { what = String(what).replace(/<[^>]+>/g, '').replace(/^Slide \d+:\s*/i, ''); if (!REPORT.some(r => r.what === what)) REPORT.push({ slide: slide == null || slide === '' ? '' : String(slide), what, fix: fix || '' }); };
+  const slideOf = t => { const m = /\bslides?\s+(\d+)/i.exec(String(t)); return m ? m[1] : ''; };
+  // the Questions tool's tags: its VALID_TAGS and the ones its parser reads (read from its code, release of 2026-12-06)
+  const QAT_TAGS = ['STEM', 'CHOICES', 'ANSWER', 'GAPS', 'MATCHING_PAIRS', 'BLANK', 'STATEMENT', 'PART', 'OVERVIEW', 'TASK', 'GUIDELINES', 'PIECES', 'SOLUTION',
+    'COMPLETE_IMAGE', 'POEM', 'END_POEM', 'SPLIT', 'SINGLE', 'FREE', 'TRIANGLE', 'ALTTEXT', 'GRAPHIC_NOTE', 'TASK_TARGET', 'OVERALL_TASK_INSTRUCTIONS', 'EXPLANATION'];
+  const editDist = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+  function tagIssues(text) {
+    const out = [], seen = new Set();
+    for (const m of String(text || '').matchAll(/(^|\s)@([A-Za-z_]{2,})/g)) {
+      const t = m[2].toUpperCase(); if (QAT_TAGS.includes(t) || seen.has(t)) continue; seen.add(t);
+      const best = QAT_TAGS.map(k => [k, editDist(t, k)]).sort((x, y) => x[1] - y[1])[0];
+      out.push({ what: `Unknown tag @${m[2]}`, fix: best && best[1] <= Math.max(2, Math.floor(t.length / 4)) ? `Did you mean @${best[0]}?` : `Use one of the Questions tool's tags (@STEM, @CHOICES, @ANSWER, …).` });
+    }
+    for (const m of String(text || '').matchAll(/(^|\n)[ \t]*(GRAPHIC_NOTE|ALTTEXT|STEM|CHOICES|ANSWER|GAPS|GUIDELINES|STATEMENT|MATCHING_PAIRS)\b\s*:?/g))
+      out.push({ what: `Tag ${m[2]} written without its @`, fix: `Write it as @${m[2]}.` });
+    return out;
+  }
+  function showReport(sid) {
+    if (!REPORT.length) { log('Report for the deck’s writer: no problems found in the deck.', 'ok'); return; }
+    const rows = [...REPORT].sort((a, b) => (+a.slide || 1e9) - (+b.slide || 1e9));
+    const text = rows.map(r => `${r.slide ? `Slide ${r.slide}` : 'Whole deck'}: ${r.what}${r.fix ? ` → ${r.fix}` : ''}`).join('\n');
+    log(`<div class="d2m-cp"><b>Report for the deck’s writer: ${rows.length} problem(s)</b>${rows.map(r => `<div>${r.slide ? `Slide ${esc(r.slide)}` : 'Whole deck'}: ${esc(r.what)}${r.fix ? ` <i>→ ${esc(r.fix)}</i>` : ''}</div>`).join('')}</div>`, 'warn');
+    const q = v => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = 'slide,problem,what_to_do\n' + rows.map(r => [r.slide, r.what, r.fix].map(q).join(',')).join('\n');
+    const line = log(`<a download="${esc((sid || 'deck') + '_deck_report.csv')}" href="data:text/csv;charset=utf-8,${encodeURIComponent('﻿' + csv)}">Download the report (CSV)</a> · `);
+    const cb = document.createElement('a'); cb.href = '#'; cb.textContent = 'Copy as text'; cb.id = 'd2m-report-copy';
+    cb.onclick = e => { e.preventDefault(); navigator.clipboard.writeText(text).then(() => { cb.textContent = 'Copied ✓'; }, () => { cb.textContent = 'Copy failed: select the lines above'; }); };
+    line.appendChild(cb);
+    window.__d2mReport = rows;
+  }
+
+  // 5a. the deck, before anything is built (MMT "Validate only\": tags, CSV rows, metasession, sections, QMS questions, XML)
   async function validateDeckMmt(slides) {
     if (!window.MMTValidate) { log(`The MMT validations are not loaded. Reload the page and ${HOW} again.`, 'err'); return null; }
     if (!slides.pptx) return null;
@@ -2431,7 +2469,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   { const rm = releaseMismatch(); if (rm) log('⚠ ' + RELEASE_HINT(rm), 'warn'); }
 
   async function run(dry) {
-    logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0;
+    logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0; REPORT.length = 0; window.__d2mReport = null;
     { const rm = releaseMismatch(); if (rm) log('⚠ ' + RELEASE_HINT(rm), 'warn'); }
     const url = $('d2m-url').value.trim();
     ui.stage('read');
@@ -2470,6 +2508,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
     deckNewSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.tmp).flatMap(i => i.slides));
     const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
+    if (deckCheck) for (const k of ['pptxErrors', 'csvErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors']) for (const e of (deckCheck[k] || [])) if (!/could not (fetch|read|load)|not checked|\bAPI\b|HTTP \d/i.test(e)) wr(slideOf(e), `MMT check: ${e}`);
     if (deckCheck && !deckCheck.passed && !dry &&
       !await checkpoint('Deck checked with the MMT rules: issues found (above).', 'build anyway, or stop and fix the deck first', 'build anyway', 'Nothing was changed. Fix the deck, then press Read deck again.')) return;
     if (admin.language && admin.language !== 'en') pl.warnings.push(`Session language is “${admin.language}”. This version is built and tested for English sessions.`);
@@ -2521,7 +2560,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     log(`Sections: ${pl.sections.map(s => `${s.sectionId} “${esc(s.title)}” (${s.type})`).join(', ') || 'none'}`);
     log(`${slides.length} slides → ${sl.length} explanation slide(s) to build, ${qs.length} question(s): ${newQs.length} new, ${oldQs.length} existing. Teacher notes on ${pl.items.filter(i => i.notes).length} item(s).`);
     pl.skipped.forEach(s => log(esc(s)));
-    pl.warnings.forEach(w => log(esc(w), 'warn'));
+    pl.warnings.forEach(w => { log(esc(w), 'warn'); wr(slideOf(w), w); });
+    for (const q of qs) if (q.text) for (const t of tagIssues(q.text)) { log(`Slide ${q.n}: ${esc(t.what)}. ${esc(t.fix)}`, 'warn'); wr(q.n, t.what, t.fix); }
     if (!pl.sections.length) throw new Error('No section slide (section_id:) found.');
 
     // existing questions: where do they live?
@@ -2593,7 +2633,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       log(`The Session tool refuses Term 0 sections in a Grade ${esc(str(admin.grade))} Term ${esc(termS)} session (only Grade 11, Grade 12 or Foundation sessions take them), so the build would stop at “add sections”. Nothing was changed. Fix: use this term's section on the section slide, or for Temp sections use questions from this term's sections (or re-create those questions in this session's section).`, 'err');
       blocked.push('term 0 sections');
     }
-    blocked.forEach(b => log(esc(b), 'err'));
+    blocked.forEach(b => { log(esc(b), 'err'); if (b !== 'term 0 sections') wr((/\(slide (\d+)\)/.exec(b) || [])[1] || '', b, /not found in QMS/.test(b) ? 'Check the question ID on the slide.' : 'Re-create the question in this section, or use one from this subject.'); });
     if (blocked.length) log('Fix those questions in the deck (or re-create them in this section) and read the deck again. The script will not skip them silently.', 'err');
     if (newQs.some(q => q.images)) log('Add a @GRAPHIC_NOTE (Pictogram ID, Image ID or link) to the new questions above, then read the deck again.', 'err');
 
@@ -2616,9 +2656,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         else if (tags.includes(slides.title)) log(`Session tag for the Graphics sheet: “${esc(slides.title)}” (in the sessions sheet).`, 'ok');
         else { log(`The Questions tool will ask for this session's tag (the deck's name, “${esc(slides.title || '')}”), and it isn't in the sessions sheet (Sessions' Statuses). Rename the deck to the session's tag exactly, then read the deck again.`, 'err'); blocked.push('session tag not in the sessions sheet'); }
       }
+      if (missing.length) wr('', `Picture IDs the Nagwa library lookup didn't find: ${missing.join(', ')}`, 'Check each ID (they are used anyway, but may come out wrong).');
       if (missing.length) log(`The library lookup didn't find these IDs: ${missing.join(', ')}. They are used anyway: each is placed directly while building, or, if the Session tool refuses it, sent to Graphic as a placeholder linked to that picture (the log says which).`, 'warn');
       if (pl.noSource.length) {
-        log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: <ID or link>” in each picture's alt text, then read the deck again.`, 'err');
+        for (const n of new Set(pl.noSource)) wr(String(n).replace(/\D+/g, '') || n, 'A picture has no ID or link (not in its alt text, not in a comment on it)', 'Write the Pictogram ID, Image ID or link in the picture’s alt text.');
+        log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: &lt;ID or link&gt;” in each picture's alt text, then read the deck again.`, 'err');
         blocked.push('images without a source');
       }
     }
@@ -2633,6 +2675,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         try {
           for (const [secId, list] of groupBy(updQs, q => q.updTo)) {
             const pv = await qatPrepare(fr, secId, updText(list));
+            if (pv.cards !== list.length || pv.errors) wr('', `Updated questions (section ${secId}): the Questions tool's Preview found ${pv.cards} of ${list.length}, ${pv.errors} with errors`, 'Check those questions’ text against the Questions tool’s format.');
             log(`Updates for section ${secId}: Preview found ${pv.cards} of ${list.length} question(s), ${pv.errors} with errors.`, pv.cards === list.length && !pv.errors ? 'ok' : 'err');
             const bad = await qatResolveIds(fr, list);
             if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.id).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} updated question(s).`, bad.length ? 'err' : 'ok');
@@ -2650,6 +2693,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         try {
           const bySec = new Map(); newQs.forEach(q => { const k = q.sec.sectionId; if (!bySec.has(k)) bySec.set(k, []); bySec.get(k).push(q); });
           for (const [secId, list] of bySec) { const pv = await qatPrepare(fr, secId, list.map(q => q.text).join('\n---\n'));
+            if (pv.cards !== list.length || pv.errors) wr('', `New questions (section ${secId}): the Questions tool's Preview found ${pv.cards} of ${list.length}, ${pv.errors} with errors`, 'Check those questions’ text against the Questions tool’s format.');
             log(`Section ${secId}: Preview found ${pv.cards} of ${list.length} question(s), ${pv.errors} with errors.`, pv.cards === list.length && !pv.errors ? 'ok' : 'err');
             const bad = await qatResolveIds(fr, list);
             if (list.some(q => q.idImages)) log(bad.length ? `Images by ID could not be fetched for: ${bad.map(q => q.tmp).join(', ')}.` : `Images by ID fetched for ${list.filter(q => q.idImages).length} question(s).`, bad.length ? 'err' : 'ok');
@@ -2672,11 +2716,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           } catch (e) { log(`Slide preview could not be built (${esc(e.message)}). This doesn't block the real run.`, 'warn'); }
         }
       }
+      showReport(sid);
       log('Dry run finished. Nothing was sent, published or added.', 'ok'); window.__d2m = { pl, meta }; return;
     }
     const badVoice = qs.filter(q => (q.audios || []).some(a => a.errors.length));
     if (badVoice.length) log(`A voice in the audi_script of ${badVoice.map(q => `${esc(q.tmp || q.id)} (slide ${q.n})`).join(', ')} is not one of the Questions tool's voices (see above). Fix it, then read the deck again.`, 'err');
-    if (blocked.length || termBlock || newQs.some(q => q.images) || badVoice.length) return;
+    if (blocked.length || termBlock || newQs.some(q => q.images) || badVoice.length) { showReport(sid); return; }
     if (!await checkpoint('read the deck and checked the plan (nothing changed yet).',
       `open session ${sid} and check that it is empty, then ${newQs.length ? `prepare the ${newQs.length} new question(s) in the Questions tool` : 'build the session'}.`,
       'start', 'Nothing was changed.')) return;
