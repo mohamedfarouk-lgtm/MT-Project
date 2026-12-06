@@ -6,6 +6,8 @@
    python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know).
    python3 make_deck.py --cards   → deck-cards.pptx (adds a flash-card slide: 4 rounded boxes, each with a picture and a label).
    python3 make_deck.py --audio   → deck-audio.pptx (adds two new listening questions: new02, a dialogue with two voices over two lines; new03, one voice).
+   python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
+   python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
@@ -17,6 +19,8 @@ UNK = "--unknown" in sys.argv
 CARDS = "--cards" in sys.argv
 AUDIO = "--audio" in sys.argv
 REPORT = "--report" in sys.argv
+GRID = "--grid" in sys.argv
+REUSE = "--reuse" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -79,7 +83,20 @@ if CARDS:  # deck-cards.pptx: flash cards as the writers draw them (S07 slide 5,
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
         lb = s.shapes.add_textbox(x, 2190000, 1550000, 420000).text_frame; lb.text = name
         lb.paragraphs[0].alignment = 2; lb.paragraphs[0].runs[0].font.size = Pt(13)
+if REUSE:  # deck-reuse.pptx: slides kept from an older session (the case 32 decks give 12-digit slide_ids)
+    slide(["slide_id: 719152417849", "source_session_id: 125180624168", "Old slide, copied as it is."])
+    slide(["slide_id: 518103125085", "This slide has no source session."])
+if GRID:  # deck-grid.pptx: word cards as S21 (EG G04 T1, 2026-12-07) draws them: no boxes; a word above each picture, a sentence below
+    from pptx.util import Pt
+    s = slide(["slide_id: new"])
+    t = s.shapes.add_textbox(400000, 250000, 6000000, 420000).text_frame; t.text = "Shape Words"; t.paragraphs[0].runs[0].font.size = Pt(15)
+    for i, (word, sent) in enumerate([("cube", "A dice is a cube."), ("sphere", "A ball is a sphere."), ("cone", "An ice cream is a cone."), ("cylinder", "A can is a cylinder.")]):
+        x = 700000 + i * 2000000
+        w = s.shapes.add_textbox(x, 800000, 1700000, 380000).text_frame; w.text = word; w.paragraphs[0].alignment = 2; w.paragraphs[0].runs[0].font.size = Pt(14)
+        pic = s.shapes.add_picture(io.BytesIO(PNG), x + 350000, 1250000, 1000000, 1000000)
+        pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
+        b = s.shapes.add_textbox(x, 2350000, 1700000, 600000).text_frame; b.text = sent; b.paragraphs[0].alignment = 2; b.paragraphs[0].runs[0].font.size = Pt(12)
 slide(["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck.pptx"))

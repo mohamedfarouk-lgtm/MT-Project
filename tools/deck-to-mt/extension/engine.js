@@ -161,7 +161,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.28';
+  const VERSION = 'v1.29';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -627,7 +627,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // question text; a token marks where the audio goes (the end of the question's first @STEM, else its first @STATEMENT),
   // and is replaced by the Questions tool's own audio (Generate Audio + Insert) in a real run, or removed in a dry run.
   const AUDIO_KEY = /^audi(?:o)?_script\s*:\s*/i, AUDIO_VOICE = 'Charon';
-  const DECK_KEY = /^(type|language|question_id|question_role|question_status|slide_id|slide_title|section_id|section_title|section_type|metasession_id|video_id|activity_id|audi(?:o)?_script)\s*:/i;  // Charon: the tool's default voice for Speaker 1
+  const DECK_KEY = /^(type|language|question_id|question_role|question_status|slide_id|source_session_id|slide_title|section_id|section_title|section_type|metasession_id|video_id|activity_id|audi(?:o)?_script)\s*:/i;  // Charon: the tool's default voice for Speaker 1
   const AUDIO_TOKEN_RE = /\n?⟦D2M-AUDIO-(\d+)⟧/g;
   const noAudioTokens = t => String(t || '').replace(AUDIO_TOKEN_RE, '');
   let audioN = 0;
@@ -766,9 +766,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         continue;
       }
       if (lines.some(l => /^slide_id\s*:/i.test(l))) {
-        const shapes = s.shapes.map(ps => ps.filter(p => !/^slide_id\s*:/i.test(p.text))).filter(ps => ps.length);
+        const ID_LINE = /^(slide_id|source_session_id)\s*:/i;
+        const shapes = s.shapes.map(ps => ps.filter(p => !ID_LINE.test(p.text))).filter(ps => ps.length);
         if (!sec) { out.warnings.push(`Slide ${s.n}: explanation slide before any section, skipped.`); continue; }
-        const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: b.ps.filter(p => !/^slide_id\s*:/i.test(p.text)) } : b).filter(b => b.type !== 'text' || b.ps.length);
+        // v1.29 a slide to reuse: its 12-digit slide_id and, under it, “source_session_id: <the session it is in>” (the tool's
+        // add-slide needs both; MMT accepts only 12 digits, 12 digits.N or “new” as a slide_id, so the session has its own line)
+        const reuseId = String(kv(lines, 'slide_id') || '').trim(), fromSess = String(kv(lines, 'source_session_id') || '').trim();
+        if (/^\d{12}$/.test(reuseId)) {
+          if (/^\d{12}$/.test(fromSess)) { out.items.push({ kind: 's', n: s.n, recap: false, reuse: { slideId: reuseId, sessionId: fromSess }, shapes: [], blocks: [], frames: [], tables: [], notes: s.notes, images: [], sec }); continue; }
+          out.warnings.push(`Slide ${s.n}: slide_id ${reuseId} is a slide to reuse, but the deck doesn't say which session it is in. Add “source_session_id: &lt;its metasession ID&gt;” under the slide_id; until then this slide is built from what the deck shows.`);
+        }
+        const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: b.ps.filter(p => !ID_LINE.test(p.text)) } : b).filter(b => b.type !== 'text' || b.ps.length);
         for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
         out.items.push({ kind: 's', n: s.n, recap: false, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec });
         if (s.groups) out.warnings.push(`Slide ${s.n}: has ${s.groups} grouped drawing(s) that the script cannot rebuild. Add them in the tool afterwards.`);
@@ -844,7 +852,23 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const inside = (f, g) => { const cx = g.x + g.w / 2, cy = g.y + g.h / 2; return cx > f.x && cx < f.x + f.w && cy > f.y && cy < f.y + f.h; };
     return (item.frames || []).filter(f => (item.blocks || []).some(b => geoOf(b) && inside(f, geoOf(b))));
   }
-  const useAbsolute = item => !item.flowOnly && cardFrames(item).length >= 2 && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
+  // v1.29 word cards drawn without boxes (S21: a word above each picture, a sentence below): the size of the widest row of
+  // 2+ pictures side by side in which every picture has a text box lined up above or below it; 0 when there is none.
+  // One column would put all the words, then all the pictures, then all the sentences, losing which goes with which.
+  function gridCols(item) {
+    const bl = item.blocks || [], mid = g => g.y + g.h / 2;
+    const pics = bl.filter(b => b.type === 'image' && b.pic && b.pic.w > 0 && b.pic.h > 0);
+    const texts = bl.filter(b => b.type === 'text' && geoOf(b)).map(geoOf);
+    let best = 0;
+    for (const p of pics) {
+      const row = pics.filter(q => Math.abs(mid(q.pic) - mid(p.pic)) < Math.max(p.pic.h, q.pic.h) * 0.35).map(q => q.pic).sort((a, b) => a.x - b.x);
+      if (row.length < 2 || row.some((g, i) => i && g.x < row[i - 1].x + row[i - 1].w * 0.9)) continue; // side by side, not stacked
+      const lined = g => texts.some(t => { const cx = t.x + t.w / 2; return cx > g.x - g.w * 0.25 && cx < g.x + g.w * 1.25 && t.w < g.w * 3 && (t.y + t.h <= g.y + g.h * 0.2 || t.y >= g.y + g.h * 0.8); });
+      if (row.every(lined)) best = Math.max(best, row.length);
+    }
+    return best;
+  }
+  const useAbsolute = item => !item.flowOnly && (cardFrames(item).length >= 2 || gridCols(item) >= 2) && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
   // nagwagrade: the Session tool's own rule (grades 1-3 → low, else high); it sets the text style, and a TeX override keeps what is written here
   const gradeStyle = g => { const n = parseInt(String(g ?? '').replace(/\D+/g, ''), 10); return n > 0 && n <= 3 ? 'low' : 'high'; };
   function slideDoc(meta, heading, body, grade = gradeStyle(meta.grade)) {
@@ -2717,7 +2741,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         } finally { fr.f.remove(); }
       }
       log('Dry run: building one slide preview to check the layout…', 'h');
-      const s0 = sl.find(s => s.tables.length) || sl[0];
+      const s0 = sl.find(s => !s.reuse && s.tables.length) || sl.find(s => !s.reuse);
       if (s0) {
         // the server only compiles a slide whose section is already in the session; a dry run must not add it
         const cur = await getSession(sid).catch(() => null);
@@ -2958,7 +2982,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 
     // slides
     if (!await checkpoint(`${have.size} section(s) are in the session.`,
-      `build and add ${sl.length} explanation slide(s) (text, tables${sl.some(s => (s.blocks || []).some(b => b.type === 'image')) ? ', images' : ''}).`,
+      `build and add ${sl.length} explanation slide(s)${sl.some(s => s.reuse) ? ` (${sl.filter(s => s.reuse).length} copied from other sessions)` : ''} (text, tables${sl.some(s => (s.blocks || []).some(b => b.type === 'image')) ? ', images' : ''}).`,
       'build slides', 'The sections are in the session; no slides were built.' + RESTART)) return;
     ui.stage('slides');
     sess = await getSession(sid);
@@ -2974,6 +2998,18 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         continue;
       }
       ui.progress(i, sl.length, 'Building slides');
+      if (s.reuse) { // v1.29 copy an existing slide (the tool's own add-slide, as its slide search does)
+        const line = log(`Slide ${s.n} (${i + 1}/${sl.length}): copying slide ${s.reuse.slideId} from session ${s.reuse.sessionId}…`);
+        let got = '';
+        await attempt(`Copy slide ${s.n}`, async () => {
+          if (got && ((await getSession(sid)).items || []).some(x => x.kind === 'slide' && x.slideId === got)) return;
+          const res = await api('/new-session/add-slide', { sessionId: sid, sourceSlideId: s.reuse.slideId, sourceSessionId: s.reuse.sessionId, sectionId: s.sec ? s.sec.sectionId : null });
+          got = String((res && res.slideId) || '').trim();
+          if (!got) throw new Error(`The Session tool did not copy slide ${s.reuse.slideId} (check the slide ID and its source_session_id on slide ${s.n}).`);
+        }, `Check slide ${s.n}: slide_id ${s.reuse.slideId} must be a slide of session ${s.reuse.sessionId}.`);
+        s.slideId = got; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): copied ✓ from session ${s.reuse.sessionId} <span class="mono" style="opacity:.7">${got}</span>`;
+        continue;
+      }
       const line = log(`Slide ${s.n} (${i + 1}/${sl.length}): compiling…`);
       let ew = null, ph = 0; // kept across retries: a slide that was saved before the error is not built again
       const inSession = async () => !!ew && ((await getSession(sid)).items || []).some(x => x.kind === 'slide' && x.slideId === ew.slideId);

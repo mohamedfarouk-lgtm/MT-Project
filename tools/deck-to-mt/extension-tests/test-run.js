@@ -64,6 +64,8 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/images/fetch') { const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
     const res = graphicRound < 2 ? { applied: 0, skipped: 0, failed: 0, pending: 1, results: [{ status: 'pending', slideId: ph }] } : { applied: 1, skipped: 0, failed: 0, pending: 0, results: [{ status: 'applied', slideId: ph }] };
     return { ndjson: [{ type: 'progress', phase: 'checking_queue', message: 'Checking…' }, { type: 'result', result: res }] }; }
+  // v1.29 the tool's add-slide (copy a slide from another session): the copy gets a new slide ID in this session
+  if (P === 'SAT/new-session/add-slide') { copies.push(body); const id = 'CPY' + String(copies.length).padStart(9, '0'); sess.items.push({ kind: 'slide', slideId: id, sourceSlideId: body.sourceSlideId }); sess.slideRefs[id] = { slideId: id }; bump(); return { ok: true, slideId: id, slideRef: { sourceSessionId: body.sourceSessionId } }; }
   if (P === 'SAT/new-session/slide/compile-preview') { previews.push(body.slideId); return { ok: true }; }
   // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
@@ -90,7 +92,7 @@ const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', 
 const w = dom.window;
 // TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
 if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
-let graphicRound = 0; const previews = [], graphicStatus = [];
+let graphicRound = 0; const previews = [], graphicStatus = [], copies = [];
 const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
 const OLD_SVG = `<?xml version="1.0"?>
@@ -395,6 +397,31 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : /audi_?o?_script|It says meow|The sun is hot|D2M-AUDIO/.test(editor.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/gs, '')) ? `the script or its token is left in the question text: ${editor}`
       : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@CHOICES/s.test(editor) || !/Listen\. What is hot\?\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@ANSWER/s.test(editor) ? `audio not right after the stems: ${editor}` : '';
     if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening questions and voices, generates nothing' : 'audio: a dialogue (Tom Charon, Mum Aoede) and a one-voice audio generated after an OK, inserted after the stems before Create JSON');
+  }
+  // deck-reuse.pptx (v1.29): slide_id + source_session_id → the tool's add-slide (copied, not built); a 12-digit slide_id
+  // without its session → built from the deck, and the writer is told
+  if (process.env.DECK === 'deck-reuse.pptx') {
+    const g = failed ? `stopped at ${failed}` : dry ? (copies.length ? 'a dry run copied a slide' : !log.some(l => /slide_id 518103125085 is a slide to reuse, but the deck doesn't say which session/.test(l)) ? 'no warning for the slide_id without its session' : '')
+      : copies.length !== 1 ? `add-slide called ${copies.length} time(s)`
+      : JSON.stringify([copies[0].sessionId, copies[0].sourceSlideId, copies[0].sourceSessionId, !!copies[0].sectionId]) !== JSON.stringify([SID, '719152417849', '125180624168', true]) ? `add-slide body ${JSON.stringify(copies[0])}`
+      : saves.some(b => JSON.stringify(b).includes('Old slide, copied')) ? 'the copied slide was also built from the deck'
+      : !saves.some(b => JSON.stringify(b).includes('This slide has no source session')) ? 'the slide without its session was not built from the deck'
+      : !(sess.items || []).some(x => x.slideId === 'CPY000000001') ? 'the copy is not in the session order' : '';
+    console.log(g ? `FAIL reuse slide: ${g}` : `PASS reuse slide: ${dry ? 'dry run warns about the slide_id without its session' : 'copied with add-slide (slide + session), the other slide built from the deck, order kept'}`);
+    if (g) process.exitCode = 1;
+  }
+  // deck-grid.pptx (v1.29): word cards with no boxes (word / picture / sentence in 4 columns) are drawn like the deck too
+  if (process.env.DECK === 'deck-grid.pptx' && !dry) {
+    const abs = saves.filter(b => b.widgetCanvas.exportMode === 'absolute'), wc = abs[0] && abs[0].widgetCanvas;
+    const pics = wc ? wc.widgets.filter(x => x.type === 'image') : [], texts = wc ? wc.widgets.filter(x => x.type === 'text') : [];
+    const cols = pics.map(p => p.position.x).sort((a, b) => a - b);
+    const g = failed ? `stopped at ${failed}` : abs.length !== 1 ? `${abs.length} slide(s) drawn like the deck, expected 1`
+      : saves.some(b => b !== abs[0] && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout'
+      : pics.length !== 4 || texts.length !== 9 ? `${pics.length} picture(s), ${texts.length} text box(es); expected 4 and 9`
+      : cols.some((x, i) => i && x - cols[i - 1] < 10) ? `pictures not side by side: x ${cols.join(', ')}`
+      : !wc.manualTexOverride ? 'no TeX override kept' : '';
+    console.log(g ? `FAIL word cards: ${g}` : 'PASS word cards: the 4-column word card slide is drawn like the deck (4 pictures side by side, 9 texts), others one column');
+    if (g) process.exitCode = 1;
   }
   // deck-cards.pptx (v1.18): the flash-card slide is drawn like the deck (absolute mode), the other slides stay one column
   let cardIssue = '';
