@@ -1,0 +1,3 @@
+# false positives: a made-up example key in the tampermonkey skill's security checklist (documentation, not a secret)
+2de4cfe573437d927e292424b1884ee87b5ab869:.agents/skills/tampermonkey/references/security-checklist.md:generic-api-key:17
+2de4cfe573437d927e292424b1884ee87b5ab869:.claude/skills/tampermonkey/references/security-checklist.md:generic-api-key:17

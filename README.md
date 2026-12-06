@@ -22,7 +22,8 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the live Session 
 1. Install Git, Node.js, Chrome (and Python + `pip install pypdf requests` for the validator tests).
 2. `git clone <this repository>` and open Claude Code in the folder.
 3. Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → `tools/deck-to-mt/extension`.
-4. Optional, for the validator comparison: copy `212124826357_mt.zip` from Drive into `tools/mt-validation/data/input/` (too big for Git).
+4. Turn on the shared commit check: `git config core.hooksPath .githooks`, and install gitleaks (`winget install Gitleaks.Gitleaks`, or `brew install gitleaks`). Every commit then refuses credential files and runs gitleaks on what is staged; a known false positive goes in `.gitleaksignore` with a note.
+5. Optional, for the validator comparison: copy `212124826357_mt.zip` from Drive into `tools/mt-validation/data/input/` (too big for Git).
 
 ## Daily use of Git
 - Before you start: `git pull`

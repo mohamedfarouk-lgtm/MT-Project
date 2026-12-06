@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Shared pre-commit check (turn it on once per clone:  git config core.hooksPath .githooks).
+# 1. Refuses credential files: keys and OAuth files live outside the project (e.g. ~/mt-secrets), never in it.
+# 2. Runs gitleaks on the staged changes when gitleaks is installed (winget install Gitleaks.Gitleaks / brew install gitleaks).
+# Known false positives go in .gitleaksignore (their fingerprints), with a note why.
+bad=$(git diff --cached --name-only --diff-filter=ACMR | grep -iE '(^|/)([^/]*(credentials|client_secret|service[-_]?account)[^/]*\.json|token\.json|\.env(\.[^/]*)?|[^/]*\.(pem|p12|pfx|key))$' | grep -vE '(^|/)\.env\.example$')
+if [ -n "$bad" ]; then
+  echo "pre-commit: these look like credential files and must not be committed:" >&2
+  echo "$bad" | sed 's/^/  /' >&2
+  echo "Keep them outside the project (e.g. ~/mt-secrets) and unstage them: git restore --staged <file>" >&2
+  exit 1
+fi
+gl=$(command -v gitleaks 2>/dev/null)
+if [ -z "$gl" ] && [ -n "$LOCALAPPDATA" ]; then
+  gl=$(ls "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null || echo "$LOCALAPPDATA")"/Microsoft/WinGet/Packages/Gitleaks.Gitleaks*/gitleaks.exe 2>/dev/null | head -1)
+fi
+if [ -n "$gl" ]; then
+  "$gl" git --pre-commit --staged --redact --no-banner -v . || { echo "pre-commit: gitleaks found a possible secret (above). Remove it, or if it is not a secret add its fingerprint to .gitleaksignore." >&2; exit 1; }
+else
+  echo "pre-commit: gitleaks is not installed, so only the file-name check ran (winget install Gitleaks.Gitleaks)." >&2
+fi
+exit 0
