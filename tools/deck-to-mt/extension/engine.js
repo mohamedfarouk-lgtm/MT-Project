@@ -151,7 +151,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.22 · beta';
+  const VERSION = 'v1.23 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -599,6 +599,46 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const AUDIO_TOKEN_RE = /\n?⟦D2M-AUDIO-(\d+)⟧/g;
   const noAudioTokens = t => String(t || '').replace(AUDIO_TOKEN_RE, '');
   let audioN = 0;
+  // v1.23 speakers (Farouk, 2026-12-06): `Name (Voice): words` starts a speaker's part, anywhere in the script (several on
+  // one line too); `Name: words` at a line start continues a speaker named before. Voices: the Questions tool's eight; a
+  // speaker with no voice gets the tool's own default for its place (1st male Charon, 2nd female Aoede, …).
+  const TTS_VOICES = { male: ['Charon', 'Alnilam', 'Sadachbia', 'Rasalgethi'], female: ['Aoede', 'Despina', 'Achird', 'Callirrhoe'] };
+  const voiceOf = v => [...TTS_VOICES.male, ...TTS_VOICES.female].find(x => x.toLowerCase() === String(v || '').trim().toLowerCase()) || null;
+  function audioSegments(script) {
+    const known = new Map(), segs = [], errors = [];
+    const mark = /([A-Za-z\u00C0-\u024F][\w\u00C0-\u024F' .-]{0,30}?)\s*\(\s*([A-Za-z]+)\s*\)\s*:/g;
+    const lines = String(script).split('\n');
+    let cur = null;
+    const push = (name, voice, text) => { cur = { name, voice, text: text.trim() }; segs.push(cur); };
+    for (const line of lines) {
+      let rest = line, m;
+      // a line that starts with a speaker named before, without a voice: "Tom: …"
+      const plain = /^([A-Za-z\u00C0-\u024F][\w\u00C0-\u024F' .-]{0,30}?)\s*:\s*/.exec(rest);
+      if (plain && known.has(plain[1].trim().toLowerCase()) && !/^\s*[^:(]*\(/.test(rest.slice(0, plain[0].length))) { push(plain[1].trim(), known.get(plain[1].trim().toLowerCase()), ''); rest = rest.slice(plain[0].length); }
+      else if (plain && known.size && plain[1].trim().split(/\s+/).length <= 3 && !mark.test(rest.slice(0, plain[0].length))) errors.push(`“${plain[1].trim()}:” has no voice: write it as ${plain[1].trim()} (Voice): the first time ${plain[1].trim()} speaks`);
+      let last = 0; mark.lastIndex = 0;
+      while ((m = mark.exec(rest))) {
+        const before = rest.slice(last, m.index);
+        if (before.trim()) { if (cur) cur.text += (cur.text ? ' ' : '') + before.trim(); else push('', null, before); }
+        const name = m[1].trim(), v = voiceOf(m[2]);
+        if (!v) errors.push(`“${m[2]}” is not one of the Questions tool's voices (${[...TTS_VOICES.male, ...TTS_VOICES.female].join(', ')})`);
+        known.set(name.toLowerCase(), v || known.get(name.toLowerCase()) || null);
+        push(name, v || known.get(name.toLowerCase()), '');
+        last = m.index + m[0].length;
+      }
+      const tail = rest.slice(last);
+      if (tail.trim()) { if (cur) cur.text += (cur.text ? '\n' : '') + tail.trim(); else push('', null, tail); }
+    }
+    const parts = segs.filter(x => x.text);
+    // speakers in order of first appearance; a speaker without a voice gets the tool's default for its place
+    const order = []; for (const x of parts) { const k = x.name.toLowerCase(); if (!order.includes(k)) order.push(k); }
+    for (const x of parts) {
+      const i = order.indexOf(x.name.toLowerCase());
+      if (!x.voice) x.voice = (known.get(x.name.toLowerCase())) || (i % 2 ? TTS_VOICES.female[0] : TTS_VOICES.male[0]);
+      x.speaker = `Speaker ${i + 1}`;
+    }
+    return { segments: parts.map(x => ({ speaker: x.speaker, voice: x.voice, transcript: x.text, name: x.name })), errors };
+  }
   function takeAudio(lines) {
     const out = [], scripts = [];
     for (let i = 0; i < lines.length; i++) {
@@ -632,7 +672,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         sec = { sectionId: secId.replace(/\D/g, ''), title: kv(lines, 'section_title') || '', type, typeGiven: !!given }; out.sections.push(sec); continue;
       }
       if (qid) {
-        const au = takeAudio(lines), audios = au.scripts.map(script => ({ n: ++audioN, script }));
+        const au = takeAudio(lines), audios = au.scripts.map(script => ({ n: ++audioN, script, ...audioSegments(script) }));
+        for (const a of audios) for (const e of a.errors) out.warnings.push(`Slide ${s.n}: question ${qid}: audi_script: ${e}. Fix the voice, then read the deck again (nothing is built while it is wrong).`);
         lines.splice(0, lines.length, ...au.lines);
         // multi-part question: one slide per part, ids BASE.1 … BASE.n (the base is one question)
         const mp = qid.match(/^(.+?)\.(\d{1,2})$/), base = mp ? mp[1] : qid, part = mp ? +mp[2] : null;
@@ -1085,22 +1126,27 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const tok = `⟦D2M-AUDIO-${a.n}⟧`, tw = d.createTreeWalker(ed, w.NodeFilter.SHOW_TEXT);
       let node; while ((node = tw.nextNode()) && !node.nodeValue.includes(tok));
       if (!node) throw new Error(`The place for the audio of ${a.name} was not found in the Questions tool editor.`);
+      const segs = (a.segments && a.segments.length ? a.segments : [{ speaker: 'Speaker 1', voice: AUDIO_VOICE, transcript: a.script, name: '' }]).map(({ speaker, voice, transcript }) => ({ speaker, voice, transcript }));
       if (!a.made) {
-        const r = await api('/generate-audio', { transcript: a.script, voice: AUDIO_VOICE, instruction: '' }, QAT);
+        // as the tool's Generate Audio: one speaker → generate-audio {transcript, voice, instruction}; more → generate-multi-audio {segments, instruction}
+        const r = segs.length === 1 ? await api('/generate-audio', { transcript: segs[0].transcript, voice: segs[0].voice, instruction: '' }, QAT)
+          : await api('/generate-multi-audio', { segments: segs, instruction: '' }, QAT);
         if (!r || !r.audio) throw new Error(`The Questions tool's Generate Audio gave no audio for ${a.name}${r && r.error ? ` (${r.error})` : ''}.`);
-        a.made = { audio: r.audio, mime: r.mimeType || 'audio/wav', url: r.url || null, transcript: r.transcript || a.script };
-        log(`Audio generated for ${esc(a.name)} (voice ${AUDIO_VOICE}): “${esc(a.script.length > 80 ? a.script.slice(0, 80) + '…' : a.script)}”.`, 'ok');
+        a.made = { audio: r.audio, mime: r.mimeType || 'audio/wav', url: r.url || null, transcript: r.transcript || (segs.length === 1 ? segs[0].transcript : segs.map(x => `[${x.speaker}] ${x.transcript}`).join(' ')) };
+        const who = (a.segments || []).filter((x, i, all) => all.findIndex(y => y.speaker === x.speaker) === i).map(x => `${x.name || x.speaker} ${x.voice}`).join(', ') || AUDIO_VOICE;
+        log(`Audio generated for ${esc(a.name)} (${esc(who)}): “${esc(a.script.length > 80 ? a.script.slice(0, 80) + '…' : a.script)}”.`, 'ok');
       }
       const i = node.nodeValue.indexOf(tok), range = d.createRange();
       range.setStart(node, i); range.setEnd(node, i + tok.length);
       const sel = w.getSelection(); sel.removeAllRanges(); sel.addRange(range);
       rtm.generatedAudioUrl = a.made.url;
-      await rtm.insertAudioPlaceholder(a.made.audio, a.made.transcript, a.made.mime, { speaker: 'Speaker 1', voice: AUDIO_VOICE });
+      await rtm.insertAudioPlaceholder(a.made.audio, a.made.transcript, a.made.mime, { speaker: segs.map(x => x.speaker).join(','), voice: segs.map(x => x.voice).join(',') });
     }
     const left = (ed.textContent.match(/⟦D2M-AUDIO-\d+⟧/g) || []).length, placed = ed.querySelectorAll('.audio-placeholder-wrapper audio').length;
     if (left || placed < audios.length) throw new Error(`Audio placed for ${placed} of ${audios.length} listening question(s) in the Questions tool.`);
   }
   // the audio items of a list of questions, named for the log
+  const voicesText = auds => auds.map(a => `${esc(a.name)}: ${(a.segments || []).filter((x, i, all) => all.findIndex(y => y.speaker === x.speaker) === i).map(x => `${esc(x.name || x.speaker)} ${x.voice}`).join(', ') || AUDIO_VOICE}`).join('; ');
   const audioItems = (list, nameOf) => list.flatMap(q => (q.audios || []).map(a => Object.assign(a, { name: nameOf(q) })));
   // Tick "Existing assets (ID)" for questions whose @GRAPHIC_NOTE has a Pictogram/Image ID, so the tool fetches the image and skips Graphic.
   async function qatResolveIds(fr, list) {
@@ -2460,7 +2506,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         catch (e) { log(`Dry run: the updates need the update tool, which says: ${esc(e.message)} Open <a target="_blank" href="${JET_PAGE}">the tool</a> and sign in before the real run.`, 'warn'); }
       }
       const listening = [...newQs, ...updQs].filter(q => q.audios);
-      if (listening.length) log(`Dry run: ${listening.length} listening question(s) have an audi_script: ${listening.map(q => `<span class="mono">${esc(q.tmp || q.id)}</span> (slide ${q.n})`).join(', ')}. The real run asks before generating their audio with the Questions tool (voice ${AUDIO_VOICE}); the Preview below is without it.`, 'ok');
+      if (listening.length) log(`Dry run: ${listening.length} listening question(s) have an audi_script: ${listening.map(q => `<span class="mono">${esc(q.tmp || q.id)}</span> (slide ${q.n}: ${(q.audios || []).map(a => (a.segments || []).filter((x, i, all) => all.findIndex(y => y.speaker === x.speaker) === i).map(x => `${esc(x.name || x.speaker)} ${x.voice}`).join(', ')).join('; ')})`).join(', ')}. The real run asks before generating their audio with the Questions tool; the Preview below is without it.`, 'ok');
       if (newQs.length) {
         log(`Dry run: checking the ${newQs.length} new question(s) with the Questions tool's Preview (no IDs reserved, nothing sent)…`, 'h');
         const fr = await qatFrame();
@@ -2491,7 +2537,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
       log('Dry run finished. Nothing was sent, published or added.', 'ok'); window.__d2m = { pl, meta }; return;
     }
-    if (blocked.length || termBlock || newQs.some(q => q.images)) return;
+    const badVoice = qs.filter(q => (q.audios || []).some(a => a.errors.length));
+    if (badVoice.length) log(`A voice in the audi_script of ${badVoice.map(q => `${esc(q.tmp || q.id)} (slide ${q.n})`).join(', ')} is not one of the Questions tool's voices (see above). Fix it, then read the deck again.`, 'err');
+    if (blocked.length || termBlock || newQs.some(q => q.images) || badVoice.length) return;
     if (!await checkpoint('read the deck and checked the plan (nothing changed yet).',
       `open session ${sid} and check that it is empty, then ${newQs.length ? `prepare the ${newQs.length} new question(s) in the Questions tool` : 'build the session'}.`,
       'start', 'Nothing was changed.')) return;
@@ -2539,7 +2587,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           const text = list.map(q => q.text).join('\n---\n');
           const auds = audioItems(list, q => `question ${q.tmp} (slide ${q.n})`);
           if (auds.length && !await checkpoint(`${auds.length} listening question(s) in section ${secId} have an audi_script: ${list.filter(q => q.audios).map(q => `<span class="mono">${esc(q.tmp)}</span>`).join(', ')}.`,
-            `generate their audio with the Questions tool's Generate Audio (voice ${AUDIO_VOICE}) and put it at the end of each question's stem, as its Insert Audio does. Nothing is sent to QMS yet.`,
+            `generate their audio with the Questions tool's Generate Audio (${voicesText(auds)}) and put it at the end of each question's stem, as its Insert Audio does. Nothing is sent to QMS yet.`,
             'generate audio', `No audio was generated and nothing was sent for section ${secId}.`)) return;
           const pv = await attempt(`Preview the new questions of section ${secId}`, async () => {
             const pv = await qatPrepare(fr, secId, text, auds.length ? auds : null);
@@ -3167,7 +3215,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           for (const [secId, part] of groupBy(toSend, q => q.updTo)) {
             const auds = audioItems(part, q => `question ${q.id} (slide ${q.n})`);
             if (auds.length && !await checkpoint(`${auds.length} updated listening question(s) have an audi_script: ${part.filter(q => q.audios).map(q => `<span class="mono">${q.id}</span>`).join(', ')}.`,
-              `generate their audio with the Questions tool's Generate Audio (voice ${AUDIO_VOICE}) and put it at the end of each question's stem. Nothing is sent yet.`,
+              `generate their audio with the Questions tool's Generate Audio (${voicesText(auds)}) and put it at the end of each question's stem. Nothing is sent yet.`,
               'generate audio', 'No audio was generated and no update was sent.')) return;
             await attempt(`Prepare the updated questions of section ${secId}`, async () => {
               const pv = await qatPrepare(fr, secId, updText(part), auds.length ? auds : null);

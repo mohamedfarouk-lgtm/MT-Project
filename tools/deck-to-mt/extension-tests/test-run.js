@@ -51,7 +51,7 @@ function route(method, p, body) {
     return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(QCONTENT[m[1]] ? { content: QCONTENT[m[1]] } : {}), ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
   if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
   // v1.22 the Questions tool's Generate Audio (its body as read from the tool's code: transcript, voice, instruction)
-  if (P === 'QAT/generate-audio') { audioGen.push(body); return { success: true, audio: 'UklGRiQAAABXQVZF', mimeType: 'audio/wav', url: `temp-audio/a${audioGen.length}.wav`, transcript: body.transcript }; }
+  if (P === 'QAT/generate-audio' || P === 'QAT/generate-multi-audio') { audioGen.push({ path: P.slice(4), ...body }); return { success: true, audio: 'UklGRiQAAABXQVZF', mimeType: 'audio/wav', url: `temp-audio/a${audioGen.length}.wav`, ...(body.transcript ? { transcript: body.transcript } : {}) }; }
   if (P === 'SAT/new-session') return { session: JSON.parse(JSON.stringify(sess)) };
   if (P === 'SAT/new-session/open') return { ok: true };
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
@@ -304,16 +304,20 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   let audioIssue = '';
   if (process.env.DECK === 'deck-audio.pptx') {
     const pasted = qatLog.filter(l => /^insert audio/.test(l));
+    const multi = audioGen.find(g => g.path === 'generate-multi-audio'), single = audioGen.find(g => g.path === 'generate-audio');
+    const editor = qatLog.find(l => /^editor /.test(l)) || '';
     audioIssue = failed ? `stopped at ${failed}` : dry
-      ? (audioGen.length ? 'a dry run generated audio' : !log.some(l => /1 listening question\(s\) have an audi_script: new02 \(slide \d+\)/.test(l)) ? 'dry run does not name the listening question' : '')
-      : audioGen.length !== 1 ? `${audioGen.length} audio generated, expected 1`
-      : audioGen[0].transcript !== 'Look! It is a cat.\nTom: It says meow.' || audioGen[0].voice !== 'Charon' || audioGen[0].instruction !== '' ? `generate-audio body ${JSON.stringify(audioGen[0])}`
-      : pasted.length !== 1 || !/“Look! It is a cat\.\nTom: It says meow\.” audio\/wav temp-audio\/a1\.wav$/.test(pasted[0]) ? `inserted: ${pasted.join(' | ')}`
+      ? (audioGen.length ? 'a dry run generated audio' : !log.some(l => /2 listening question\(s\) have an audi_script: new02 \(slide \d+: Tom Charon, Mum Aoede\), new03 \(slide \d+: Speaker 1 Charon\)/.test(l)) ? 'dry run does not name the listening questions and their voices' : '')
+      : audioGen.length !== 2 ? `${audioGen.length} audio generated, expected 2`
+      : !multi || JSON.stringify(multi.segments) !== JSON.stringify([{ speaker: 'Speaker 1', voice: 'Charon', transcript: 'Look! What is it?' }, { speaker: 'Speaker 2', voice: 'Aoede', transcript: 'It is a cat.' }, { speaker: 'Speaker 1', voice: 'Charon', transcript: 'It says meow.' }]) || multi.instruction !== '' ? `generate-multi-audio body ${JSON.stringify(multi)}`
+      : !single || single.transcript !== 'The sun is hot.' || single.voice !== 'Charon' ? `generate-audio body ${JSON.stringify(single)}`
       : !checkpoints.includes('Continue: generate audio') ? `no OK asked before generating (checkpoints: ${checkpoints.join(' / ')})`
-      : qatLog.indexOf(pasted[0]) > qatLog.findIndex(l => /^create json/.test(l)) ? 'audio inserted after Create JSON'
-      : (() => { const e = (qatLog.find(l => /^editor /.test(l)) || ''); return /audi_?o?_script|It says meow|D2M-AUDIO/.test(e.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/s, '')) ? `the script or its token is left in the question text: ${e}`
-        : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*<\/span>\n\n@CHOICES/s.test(e) ? `audio not right after the stem: ${e}` : ''; })();
-    if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening question, generates nothing' : 'audio: generated once (Charon) after an OK, inserted before Create JSON');
+      : !checkpoints.length || !log.length ? 'no log'
+      : (qatLog.filter(l => /^insert audio/.test(l)).length !== 2) ? `inserted: ${qatLog.filter(l => /^insert audio/.test(l)).join(' | ')}`
+      : !/data-voice="Charon,Aoede,Charon"/.test(editor) ? `the dialogue's voices are not on its audio: ${editor}`
+      : /audi_?o?_script|It says meow|The sun is hot|D2M-AUDIO/.test(editor.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/gs, '')) ? `the script or its token is left in the question text: ${editor}`
+      : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@CHOICES/s.test(editor) || !/Listen\. What is hot\?\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@ANSWER/s.test(editor) ? `audio not right after the stems: ${editor}` : '';
+    if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening questions and voices, generates nothing' : 'audio: a dialogue (Tom Charon, Mum Aoede) and a one-voice audio generated after an OK, inserted after the stems before Create JSON');
   }
   // deck-cards.pptx (v1.18): the flash-card slide is drawn like the deck (absolute mode), the other slides stay one column
   let cardIssue = '';
