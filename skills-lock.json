@@ -1,0 +1,82 @@
+{
+  "skills": {
+    "chrome-devtools": {
+      "commit": "dff6128a7aca57ad2b8655285adeacd00a1b4d5f",
+      "computedHash": "3501290403e7d2902caf29ca0f4713ffe9dcd3f4dcf16201abb51cfb2c80b112",
+      "skillPath": "skills/chrome-devtools/SKILL.md",
+      "source": "ChromeDevTools/chrome-devtools-mcp",
+      "sourceType": "github"
+    },
+    "chrome-extensions": {
+      "commit": "9eb7c2884b645e85d6da1731fcaa96f5146f01a6",
+      "computedHash": "802ef1e0135ebd69e0eec533914754ba8ed0f080af86e55400de6e7fb22e6bae",
+      "skillPath": "skills/chrome-extensions/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    },
+    "google-apps-script": {
+      "commit": "1260fa7439b36b18dbf16648ccc7fb44783f6c23",
+      "computedHash": "719da588bcdff9fbe6ea5866aab67de6fc1d4bac58aee7c5183c7c45f13c27b5",
+      "skillPath": "plugins/integrations/skills/google-apps-script/SKILL.md",
+      "source": "jezweb/claude-skills",
+      "sourceType": "github"
+    },
+    "implementing-secret-scanning-with-gitleaks": {
+      "commit": "54a798831d2266a3ca61ce68a7acb80b81160d57",
+      "computedHash": "f64423fb2506999c55ab5d8b93bf46e95a252b3ba79d2513a5ab8ef63bc3f354",
+      "skillPath": "skills/implementing-secret-scanning-with-gitleaks/SKILL.md",
+      "source": "mukul975/Anthropic-Cybersecurity-Skills",
+      "sourceType": "github"
+    },
+    "mcp-builder": {
+      "commit": "6e83444ffacecd38b93d1be8381967de84a427f6",
+      "computedHash": "5a699fa929d99d7e6b1ebe10f13bf960d9ad452b70bd0733efd5d1de9524e285",
+      "skillPath": "skills/mcp-builder/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "ponytail": {
+      "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "computedHash": "56d72677aca02689ac89bd48734e8c19b40ab86716d1257eaf5f1238b43cda6b",
+      "skillPath": "skills/ponytail/SKILL.md",
+      "source": "DietrichGebert/ponytail",
+      "sourceType": "github"
+    },
+    "skill-creator": {
+      "commit": "877b09d748b41ba6f4d6f34927e3ddf156cb3372",
+      "computedHash": "5f2e0eaf04da49c61a0eb35f3e1584a5a67555d330f6fa4bdd62bd887310068a",
+      "skillPath": "skills/skill-creator/SKILL.md",
+      "source": "vercel-labs/json-render",
+      "sourceType": "github"
+    },
+    "systematic-debugging": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "79ff0583175346e39431b0dc713b223edd1bd7a7ea2b6c8b78b2fb9a3fed6782",
+      "skillPath": "skills/systematic-debugging/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "tampermonkey": {
+      "commit": "dd64e8caa48a83393ff63359df6543a0ecbfc38e",
+      "computedHash": "55939edb9bae4203ccb2a4d6c8eafecf089999d306fca594295109e70f272495",
+      "skillPath": "plugins/tampermonkey/skills/tampermonkey/SKILL.md",
+      "source": "henkisdabro/wookstar-claude-plugins",
+      "sourceType": "github"
+    },
+    "test-driven-development": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "2782702b2cf69ace085ed30d067b6f8bfd2d777ad51770fc5bdae9cb5c1b5c04",
+      "skillPath": "skills/test-driven-development/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
+    "verification-before-completion": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "09b0e3a4689c1c38a3b8fc6ef57a1d4165aa33c0013d546dbde9dd348941a319",
+      "skillPath": "skills/verification-before-completion/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
