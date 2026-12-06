@@ -13,7 +13,7 @@ The same tool as the Chrome extension, installed once from a link. Updates come 
 If you used the Deck → MT Chrome extension before, remove it or leave it alone: they don't clash, but use one of them.
 
 ## Use
-- Open the **Session Authoring Tool** (beta-content-tools.nagwa.com/session-authoring-tool/). A **Deck → MT** button is at the bottom right: press it to open the panel.
+- Open the **Session Authoring Tool** (content-tools.nagwa.com/session-authoring-tool/; since v1.24 the live tool, not beta: Sessions built on beta stay on beta (each site keeps its own drafts); build them again on live to have them there.) A **Deck → MT** button is at the bottom right: press it to open the panel.
 - On a **QMS job page** the button is **Deck → MT: tick all questions** (it ticks every question; you press Publish yourself).
 - **Moves (Full Curriculum) and updates are published for you when you choose “publish it for me”**: a QMS tab opens in the background on that job, presses Publish only on the questions the tool sent, checks them and closes. Be signed in to QMS in Chrome. If anything goes wrong, the panel asks you to publish it yourself.
 - The deck only needs to be shared inside Nagwa or with you: your own Google sign-in is used. With several Google accounts in Chrome, each one is tried.

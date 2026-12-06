@@ -1,6 +1,6 @@
 # MT Packages Creation
 
-Builds Nagwa MT packages from a writer's Google Slides deck in the Session Authoring Tool (beta), then validates the exported package with the quality team's rules.
+Builds Nagwa MT packages from a writer's Google Slides deck in the live Session Authoring Tool (content-tools.nagwa.com), then validates the exported package with the quality team's rules.
 
 **Start here:** [`claude/PROCESS-LOG.md`](claude/PROCESS-LOG.md) (history, decisions, rules, next steps) and [`claude/CASE-CHECKLIST.md`](claude/CASE-CHECKLIST.md) (every package case and its status). Claude sessions: read both first, update them when you finish.
 

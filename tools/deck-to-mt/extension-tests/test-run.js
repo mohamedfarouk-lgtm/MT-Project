@@ -32,7 +32,7 @@ const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_t
 const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
   ...(process.env.MMT_SHAPES === 'real' ? { subject_name: 'English', subject_language_iso_code: 'en', grade_url_text: '4', country_iso_code: 'eg', country_localization_key: 'Egypt', language_name: 'English' } : {}) });  // real: the Questions tool's section layout (sample 2026-12-03)
 function route(method, p, body) {
-  const u = new URL(p, 'https://beta-content-tools.nagwa.com');
+  const u = new URL(p, 'https://content-tools.nagwa.com');
   const P = u.pathname.replace('/session-authoring-tool/api', 'SAT').replace('/questions-authoring-tool/api', 'QAT');
   const bump = () => { sess.revision++; };
   if (P === 'SAT/auth/session' || P === 'QAT/session-tags') return {};
@@ -79,7 +79,7 @@ function route(method, p, body) {
 }
 
 /* ---------- the page ---------- */
-const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
+const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
 const w = dom.window;
 const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
@@ -122,7 +122,7 @@ w.fetch = async (input, init = {}) => {
   }
   let body = null; try { body = init.body ? JSON.parse(init.body) : null; } catch (e) { body = init.body; }
   const strip = b => b && typeof b === 'object' ? JSON.stringify(b, (k, v) => (k === 'session' || k === 'tex' || k === 'widgetCanvas' || k === 'metadata') ? '…' : v) : '';
-  calls.push(norm(`${method} ${url.replace(/^https:\/\/beta-content-tools\.nagwa\.com/, '')} ${strip(body)}`).trim());
+  calls.push(norm(`${method} ${url.replace(/^https:\/\/(beta-)?content-tools\.nagwa\.com/, '')} ${strip(body)}`).trim());
   const r = route(method, url, body);
   if (Array.isArray(r)) return new Response(JSON.stringify({ error: 'not found' }), { status: r[0], headers: { 'content-type': 'application/json' } });
   if (r.bytes) return new Response(r.bytes, { status: 200 });

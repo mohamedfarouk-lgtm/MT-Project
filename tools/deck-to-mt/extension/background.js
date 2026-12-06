@@ -4,11 +4,11 @@
  *    only inside Nagwa work (the page itself can't: cross-site request). Only that one URL shape is allowed.
  * Nothing is stored and no keys are used.
  */
-const SAT_URL = 'https://beta-content-tools.nagwa.com/session-authoring-tool/';
+const SAT_URL = 'https://content-tools.nagwa.com/session-authoring-tool/';
 
 chrome.action.onClicked.addListener(async tab => {
   const url = tab.url || '';
-  const onSat = /^https:\/\/beta-content-tools\.nagwa\.com\/session-authoring-tool(\/|$)/.test(url);
+  const onSat = /^https:\/\/content-tools\.nagwa\.com\/session-authoring-tool(\/|$)/.test(url);
   const onQms = /^https:\/\/qms\.nagwa\.com\//.test(url);
   if (!onSat && !onQms) { chrome.tabs.create({ url: SAT_URL }); return; }
   const target = { tabId: tab.id };

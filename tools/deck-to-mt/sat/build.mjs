@@ -7,13 +7,18 @@ const [bundle, release, out] = process.argv.slice(2);
 // column), IC (a section kind's column count), LC (a section kind with numbered columns); its table grid: $R (the table in
 // a widget's HTML), Kw (grid: physicalCells by Pw(row, column), with merged cells); vb (the writer's language argument)
 // skipped (given below instead): Uo = Pinia's defineStore, sk = marks the tool's preview stale
-const code = execFileSync('node', ['extract.mjs', bundle, 'kN', 'iB', 'VR', 'Qb', 'eC', 'nC', 'tC', 'OC', 'EC', 'PC', 'FC', 'RC', 'IC', 'LC', '$R', 'Kw', 'Pw', 'vb', '-Uo', '-sk'], { maxBuffer: 64 << 20, env: { ...process.env, OUT: '' } }).toString();
+// The minified names change with every release. Names below are in release 707.7ff626cd; the comments above use 684's names.
+// New release: node rename.mjs <old bundle> <new bundle> <old names…> finds them (check any it marks "exact ×2" by hand).
+const N = { kN: 'ZN', iB: 'GB', VR: 'Oz', Qb: 'gx', eC: 'bC', nC: 'SC', tC: 'xC', OC: 'JC', EC: 'KC', PC: 'ew', FC: 'tw', RC: 'iw', IC: 'nw', LC: 'rw',
+  $R: 'Bz', Kw: 'fT', Pw: 'eT', vb: 'Ib', Uo: 'Uo', sk: 'kk' };
+const roots = ['kN', 'iB', 'VR', 'Qb', 'eC', 'nC', 'tC', 'OC', 'EC', 'PC', 'FC', 'RC', 'IC', 'LC', '$R', 'Kw', 'Pw', 'vb'].map(k => N[k]);
+const code = execFileSync('node', ['extract.mjs', bundle, ...roots, '-' + N.Uo, '-' + N.sk], { maxBuffer: 64 << 20, env: { ...process.env, OUT: '' } }).toString();
 const prelude = `/* Deck → MT: the Session Authoring Tool's own slide-code writer and widget-canvas store, from its frontend release ${release}
  * (session-authoring-tool-assets.nagwa.com). Built by tools/deck-to-mt/sat/build.sh — do not edit. Sets window.D2M_SAT. */
 (function () {
 'use strict';
 // Pinia's defineStore, as far as the canvas store uses it: state, getters (this = the store), actions bound to the store
-function Uo(id, def) {
+function ${N.Uo}(id, def) {
   return function useStore() {
     const s = def.state();
     for (const [k, g] of Object.entries(def.getters || {})) Object.defineProperty(s, k, { get() { return g.call(s, s); }, enumerable: false });
@@ -22,12 +27,12 @@ function Uo(id, def) {
     return s;
   };
 }
-function sk() {}  // the tool marks its own preview stale here; the window compiles itself
+function ${N.sk}() {}  // the tool marks its own preview stale here; the window compiles itself
 `;
 const epilogue = `
-window.D2M_SAT = { release: ${JSON.stringify(release)}, slideTex: kN, lang: vb, newCanvas: () => iB('d2m-canvas')(), defaultContent: VR, newTable: Qb,
-  order: { column: eC, twoFull: nC, twoSide: tC, multiEdges: OC, multiColumn: EC, sectionOne: PC, sectionSide: FC, sectionColumn: RC, sectionColumns: IC, numbered: LC },
-  table: { find: $R, grid: Kw, key: Pw } };
+window.D2M_SAT = { release: ${JSON.stringify(release)}, slideTex: ${N.kN}, lang: ${N.vb}, newCanvas: () => ${N.iB}('d2m-canvas')(), defaultContent: ${N.VR}, newTable: ${N.Qb},
+  order: { column: ${N.eC}, twoFull: ${N.nC}, twoSide: ${N.tC}, multiEdges: ${N.OC}, multiColumn: ${N.EC}, sectionOne: ${N.PC}, sectionSide: ${N.FC}, sectionColumn: ${N.RC}, sectionColumns: ${N.IC}, numbered: ${N.LC} },
+  table: { find: ${N.$R}, grid: ${N.Kw}, key: ${N.Pw} } };
 })();
 `;
 fs.writeFileSync(out, prelude + code + epilogue);

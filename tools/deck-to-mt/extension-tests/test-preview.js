@@ -14,7 +14,7 @@ function makeWindow() {
 async function run(session, label) {
   const w = makeWindow();
   const env = {
-    window: { open: () => w, MTValidate: null }, location: { origin: 'https://beta-content-tools.nagwa.com' },
+    window: { open: () => w, MTValidate: null }, location: { origin: 'https://content-tools.nagwa.com' },
     fetch: async () => ({ ok: false }), AbortController, setTimeout, clearTimeout, URL, Blob, TextDecoder, atob, console,
     getSession: async () => session, sid: '708102731948', SAT: '/session-authoring-tool/api', T: 'The School Garden Project',
     log: m => console.log('LOG', m), esc,

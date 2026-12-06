@@ -25,11 +25,11 @@ async function xmlInfo() {  // sections, their questions (base id → types, par
 }
 
 async function validate(info, wrongQ) {
-  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, M = info.meta;
   const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { 'content-type': 'application/json' } });
   w.fetch = async (u) => {
-    const p = new URL(String(u), 'https://beta-content-tools.nagwa.com').pathname + new URL(String(u), 'https://beta-content-tools.nagwa.com').search;
+    const p = new URL(String(u), 'https://content-tools.nagwa.com').pathname + new URL(String(u), 'https://content-tools.nagwa.com').search;
     let m;
     if (/session-metadata/.test(p)) return json({ adminMetadata: { metasession_id: M.metasession_id, metasession_number: M.metasession_number, metaclass_id: M.metaclass_id, metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', metasession_title: '', language: M.language, country: M.country, subject: M.subject, subject_id: '603128185835', grade: M.grade, grade_id: '195136132631', term: M.term, season: M.season, academic_year: M.academic_year } });
     if ((m = p.match(/fetch-section\/(\d{12})/))) return json({ data: { section_id: m[1], section_title: info.titles[m[1]] || '', subject_id: '603128185835', subject_name: M.subject, subject_language_iso_code: M.language, term_code: 't' + M.term, grade_id: '195136132631', grade_url_text: M.grade, country_iso_code: M.country, question_ids: [] } });

@@ -8,7 +8,8 @@ here="$(cd "$(dirname "$0")" && pwd)"; cd "$here"
 [ -d node_modules ] || npm ci --silent
 CDN=https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases
 if [ "${1:-}" = "--latest" ]; then
-  curl -fsS https://beta-content-tools.nagwa.com/session-authoring-tool/ | grep -oE 'releases/[^/]+/assets/index-[A-Za-z0-9_-]+\.js' | head -1 | sed -E 's#releases/([^/]+)/assets/(.*)#\1 \2#'
+  # The tool's page needs a sign-in (403 to curl): if this fails, read the index-*.js address from the signed-in tab's <script> tags.
+  curl -fsS https://content-tools.nagwa.com/session-authoring-tool/ | grep -oE 'releases/[^/]+/assets/index-[A-Za-z0-9_-]+\.js' | head -1 | sed -E 's#releases/([^/]+)/assets/(.*)#\1 \2#'
   exit 0
 fi
 read -r release file < SAT_RELEASE

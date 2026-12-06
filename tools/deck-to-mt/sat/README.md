@@ -23,4 +23,4 @@ cd ../extension-tests && node test-sat.js && node test-blocks.js ../extension
 cd ../userscript && node build.js
 ```
 
-The minified names change with each release. If `extract.mjs` doesn't find one, search the new bundle for the same code (e.g. `\slidestandalone{` for the writer, `insertColumnWidgetAtIndex` for the store) and update the names in `build.mjs`.
+The minified names change with each release: the `N` table in `build.mjs` holds them (keys = 684's names, values = the pinned release's). `node rename.mjs <old bundle> <new bundle> <old names…>` finds the new names by matching each declaration's code with local names ignored; check by hand any it marks `exact ×2` or more (pick the one next to the other matched names). The release page needs a sign-in, so `./build.sh --latest` may get 403: then read the `index-*.js` address from the signed-in tab. Since v1.24 the pin is the **live** tool's release (707.7ff626cd). If `extract.mjs` doesn't find one, search the new bundle for the same code (e.g. `\slidestandalone{` for the writer, `insertColumnWidgetAtIndex` for the store) and update the names in `build.mjs`.

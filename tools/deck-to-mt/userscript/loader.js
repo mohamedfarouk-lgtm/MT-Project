@@ -3,7 +3,7 @@
 // @namespace    nagwa-deck-to-mt
 // @version      __VERSION__
 // @description  Builds Nagwa MT packages from a Google Slides deck in the Session Authoring Tool, then validates the exported package. Uses your own sign-in; no API keys.
-// @match        https://beta-content-tools.nagwa.com/session-authoring-tool*
+// @match        https://content-tools.nagwa.com/session-authoring-tool*
 // @match        https://qms.nagwa.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_info
@@ -38,7 +38,7 @@
   'use strict';
   const VERSION = '__VERSION__', META_URL = '__META_URL__', USER_URL = '__USER_URL__';
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-  const onSat = () => location.host === 'beta-content-tools.nagwa.com' && location.pathname.startsWith('/session-authoring-tool');
+  const onSat = () => location.host === 'content-tools.nagwa.com' && location.pathname.startsWith('/session-authoring-tool');
   const onQmsJob = () => location.host === 'qms.nagwa.com' && /^\/questions\/\d+/.test(location.pathname);
   if (!onSat() && location.host !== 'qms.nagwa.com') return;
   const root = document.documentElement;

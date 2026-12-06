@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Deck → MT",
-  "version": "1.23",
+  "version": "1.24",
   "description": "Builds Nagwa MT packages from a Google Slides deck in the Session Authoring Tool, then validates the exported package. Uses your own sign-in; no API keys.",
   "action": { "default_title": "Deck → MT (open on the Session Authoring Tool or a QMS job page)" },
   "background": { "service_worker": "background.js" },
   "permissions": ["scripting", "activeTab"],
   "host_permissions": [
-    "https://beta-content-tools.nagwa.com/*",
+    "https://content-tools.nagwa.com/*",
     "https://qms.nagwa.com/*",
     "https://images.nagwa.com/*",
     "https://docs.google.com/*",

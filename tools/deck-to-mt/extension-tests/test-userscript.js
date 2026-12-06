@@ -39,7 +39,7 @@ function page(url, google, version = '0.1', body = '', before = null) {
 }
 const html = () => ({ status: 200, responseHeaders: 'content-type: text/html\r\n', response: new ArrayBuffer(10), responseText: '<html>' });
 const pptx = () => ({ status: 200, responseHeaders: PPTX_H, response: bytes.buffer });
-const SAT = 'https://beta-content-tools.nagwa.com/session-authoring-tool/';
+const SAT = 'https://content-tools.nagwa.com/session-authoring-tool/';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {

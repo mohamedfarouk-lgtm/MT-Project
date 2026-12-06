@@ -11,8 +11,8 @@ Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey v
 (Automatic updates need the extension published privately to the Nagwa Google Workspace through the Chrome Web Store — a Workspace admin can do that later.)
 
 ## Use
-Since v1.9.6 the extension works on the **beta** tools: https://beta-content-tools.nagwa.com/session-authoring-tool/ (sign in there; the beta Questions tool is used for new questions).
-- **Session Authoring Tool** (beta) tab → click the extension icon → the panel opens. Paste the deck link (shared inside Nagwa or with you is enough) → **Dry run** to check without changing anything, or **Build** to make the package (it stops for your OK before every step that changes something). **■ Stop** stops at any time.
+Since v1.24 the extension works on the **live** tools only: https://content-tools.nagwa.com/session-authoring-tool/ and https://content-tools.nagwa.com/questions-authoring-tool/ (sign in to both). Sessions built on beta stay on beta (each site keeps its own drafts); build them again on live to have them there. After updating, reload the extension (↻) in `chrome://extensions`: it now asks for the live site instead of beta.
+- **Session Authoring Tool** tab → click the extension icon → the panel opens. Paste the deck link (shared inside Nagwa or with you is enough) → **Dry run** to check without changing anything, or **Build** to make the package (it stops for your OK before every step that changes something). **■ Stop** stops at any time.
 - **QMS job page** → click the extension icon → it ticks every question; you press **Publish**.
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.

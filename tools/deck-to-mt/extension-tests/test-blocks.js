@@ -4,7 +4,7 @@
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const extDir = process.argv[2] || path.join(__dirname, '../extension');
-const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true });
+const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
 if (!w.crypto || !w.crypto.randomUUID) Object.defineProperty(w, 'crypto', { value: globalThis.crypto, configurable: true });
 w.Element.prototype.scrollIntoView = function () {};
@@ -31,7 +31,7 @@ for (const [id, s] of Object.entries(slides)) { s.tex = header('Vocabulary', 'OL
 const meta = { language: 'en', grade: '2', country: 'eg', subject: 'English', term: '1', sessionTitle: 'Test' };
 const saves = [], compiles = [];
 w.fetch = async (url, init = {}) => {
-  const u = new URL(url, 'https://beta-content-tools.nagwa.com'), P = u.pathname.replace('/session-authoring-tool/api', '');
+  const u = new URL(url, 'https://content-tools.nagwa.com'), P = u.pathname.replace('/session-authoring-tool/api', '');
   const body = init.body ? JSON.parse(init.body) : null;
   const J = x => new Response(JSON.stringify(x), { status: 200, headers: { 'content-type': 'application/json' } });
   if (P === '/new-session') return J({ session: { sessionId: SID, meta, items: Object.keys(slides).map(k => ({ kind: 'slide', slideId: k })), slideRefs: Object.fromEntries(Object.entries(slides).map(([k, s]) => [k, s.slideRef])) } });

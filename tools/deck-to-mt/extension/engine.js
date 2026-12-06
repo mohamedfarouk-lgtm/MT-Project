@@ -19,6 +19,8 @@
  *       trying each way the tool may store it and checking export readiness after each. A session already built from this deck
  *       is finished (title, Export, validation) instead of refused.
  * v1.9.6: runs on the BETA tools (beta-content-tools.nagwa.com); the Session and Questions tool calls follow the page's host.
+ * v1.24: back on the LIVE tools (content-tools.nagwa.com) only (Mohamed, 2026-12-06): beta keeps its own drafts, so sessions
+ *       built there never showed in the live Session tool.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -93,8 +95,8 @@
     alert(`Deck → MT: selected ${boxes.filter(b => b.checked).length} question(s).\nCheck the list, then press "${btn ? btn.innerText.trim() : 'Publish'}" yourself.\nThen go back to the Session tool and press Continue.`);
     return;
   }
-  if (HOST !== 'beta-content-tools.nagwa.com' || !location.pathname.startsWith('/session-authoring-tool')) {
-    alert(`Deck → MT: open the Session Authoring Tool (beta-content-tools.nagwa.com/session-authoring-tool/) and ${HOW} there.`);
+  if (HOST !== 'content-tools.nagwa.com' || !location.pathname.startsWith('/session-authoring-tool')) {
+    alert(`Deck → MT: open the Session Authoring Tool (content-tools.nagwa.com/session-authoring-tool/) and ${HOW} there.`);
     return;
   }
   if (document.getElementById('d2m-host')) { document.getElementById('d2m-host').style.display = ''; return; }
@@ -151,7 +153,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.23 · beta';
+  const VERSION = 'v1.24';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';

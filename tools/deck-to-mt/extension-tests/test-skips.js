@@ -16,7 +16,7 @@ const csvRows = m && vm.runInNewContext(`(${m[0].trim()})`);
 
 // both validators in one page (as in the Session tool)
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
-const w = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only' }).window;
+const w = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only' }).window;
 // JSZip waits on postMessage, which jsdom doesn't deliver: as in the browser (test-run.js does the same)
 w.postMessage = data => setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
 for (const f of ['mmt-validate.js', 'mtvalidate.js']) w.eval(fs.readFileSync(path.join(ext, f), 'utf8'));

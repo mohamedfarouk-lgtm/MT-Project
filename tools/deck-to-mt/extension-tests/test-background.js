@@ -24,7 +24,7 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
   {
     const bg = loadBackground(u => (/authuser=1$/.test(u) ? pptx() : html()));
     // bridge.js in a page, talking to this background
-    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://beta-content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only' });
+    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only' });
     const w = dom.window; w.chrome = { runtime: { sendMessage: (m, cb) => bg.send(m).then(cb) } };
     w.eval(fs.readFileSync(path.join(ext, 'bridge.js'), 'utf8'));
     ok('bridge announces itself to the engine', w.document.documentElement.dataset.d2mBridge === '1');
