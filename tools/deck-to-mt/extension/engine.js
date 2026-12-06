@@ -21,6 +21,9 @@
  * v1.9.6: runs on the BETA tools (beta-content-tools.nagwa.com); the Session and Questions tool calls follow the page's host.
  * v1.24: back on the LIVE tools (content-tools.nagwa.com) only (Mohamed, 2026-12-06): beta keeps its own drafts, so sessions
  *       built there never showed in the live Session tool.
+ * v1.25: Continue… (the sessions this browser started and didn't export: pick one, it goes on from where it stopped with the
+ *       deck it was built from) and Clear draft… (the Session tool's own Clear Draft for one session, after a look-up and typing
+ *       the last 4 digits; QMS questions and the remembered question IDs are kept, so a rebuild reuses them).
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -153,7 +156,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.24';
+  const VERSION = 'v1.25';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -189,6 +192,8 @@ input{width:100%;min-width:0;padding:9px 11px;border:1.5px solid var(--line);bor
 input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,.15)}
 .hint{font-size:11.5px;color:var(--muted)}
 .grid{display:grid;grid-template-columns:1fr 1fr 1.4fr auto;gap:8px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.clr{background:#fff7ed;color:#c2410c}
 button.b,.d2m-btn{border:0;border-radius:10px;padding:9px 13px;font:inherit;font-weight:600;cursor:pointer;transition:transform .12s,box-shadow .12s,opacity .12s}
 button.b:hover:not(:disabled),.d2m-btn:hover{transform:translateY(-1px);box-shadow:0 6px 14px rgba(0,0,0,.15)}
 button.b:disabled{opacity:.4;cursor:not-allowed;transform:none;box-shadow:none}
@@ -242,7 +247,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">■ Stop</button>
       </div>
       <input type="file" id="d2m-val-file" accept=".zip" hidden>
-      <button class="b val" id="d2m-review" title="Look at the open session's slides and fix any that don't look right (move, resize, edit text), then save and compile">Check &amp; edit slides…</button>
+      <div class="grid3">
+        <button class="b val" id="d2m-continue" title="Go on with a session you started in this browser and didn't export: it continues from where it stopped, with the deck it was built from (nothing is done twice)">Continue…</button>
+        <button class="b val" id="d2m-review" title="Look at the open session's slides and fix any that don't look right (move, resize, edit text), then save and compile">Check &amp; edit slides…</button>
+        <button class="b clr" id="d2m-clear" title="Clear a session's draft in the Session tool (as its Clear Draft does), to build it again from the start. QMS questions are not touched">Clear draft…</button>
+      </div>
     </div>
     <div class="sec"><div class="lbl">Progress</div><div class="steps" id="d2m-steps"></div>
       <div class="bar" id="d2m-bar"><i id="d2m-fill"></i></div><div class="cap"><span id="d2m-cap1"></span><span id="d2m-cap2"></span></div></div>
@@ -279,8 +288,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
   const ui = {
     status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; },
-    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; $('d2m-bar').classList.toggle('run', b); },
-    stage(k) { let hit = false; RUN.stage = k;
+    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-clear'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; $('d2m-bar').classList.toggle('run', b); },
+    stage(k) { let hit = false; RUN.stage = k; if (k && RUN.sid && !RUN.dry) runSave(RUN.sid, { stage: k });
       ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
     progress(d, t, label) { $('d2m-fill').style.width = (t ? Math.round(d / t * 100) : 0) + '%'; $('d2m-cap1').textContent = t ? (label || '') : ''; $('d2m-cap2').textContent = t ? `${d} / ${t}` : ''; },
   };
@@ -345,7 +354,23 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
     }
   }
-  const RESTART = ' To build it again from the start, use Clear Draft in the Session tool first.';
+  const RESTART = ' To build it again from the start, press “Clear draft…” in this panel first (or Clear Draft in the Session tool).';
+
+  /* ---------- sessions started in this browser (v1.25: Continue…) ---------- */
+  // One record per session a real Build worked on: the deck it was built from, the last step reached, how the run ended,
+  // whether it was exported or its draft cleared. Kept in this site's storage (30 most recent). The Session tool's draft is
+  // always what decides what is done: a Build of the same deck continues a part-built session on any computer.
+  const RUNS_KEY = 'd2m-runs';
+  function runsGet() { try { const r = JSON.parse(localStorage.getItem(RUNS_KEY) || '{}'); return r && typeof r === 'object' ? r : {}; } catch (e) { return {}; } }
+  function runSave(sid, patch) {
+    if (!/^\d{12}$/.test(String(sid || ''))) return;
+    try {
+      const r = runsGet(); r[sid] = { ...(r[sid] || {}), ...patch, at: Date.now() };
+      localStorage.setItem(RUNS_KEY, JSON.stringify(Object.fromEntries(Object.entries(r).sort((a, b) => b[1].at - a[1].at).slice(0, 30))));
+    } catch (e) {}
+  }
+  const STAGE_NAME = k => (STAGES.find(x => x[0] === k) || [k, k || 'the start'])[1];
+  const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} day(s) ago`; };
 
   /* ---------- 1. read the deck (PowerPoint export) ---------- */
   async function unzip(buf) {
@@ -2276,7 +2301,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // Dry run / Build: the same run; Dry run changes nothing. The status pill and steps follow the run; ■ Stop works any time.
   async function start(dry) {
     if (RUN.active) return;
-    Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '' });
+    Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '', sid: null, dry });
     try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}
     ui.busy(true); ui.stage(null); ui.progress(0, 0); ui.status('running', dry ? 'Dry run' : 'Building');
     try { await run(dry); }
@@ -2288,6 +2313,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const o = RUN.outcome || (RUN.stop ? 'stopped' : 'done');
       if (o === 'done') ui.stage('done');
       ui.status(o === 'done' ? 'done' : o, { done: dry ? 'Dry run done' : 'Done', stopped: 'Stopped', error: 'Error' }[o] || o);
+      if (RUN.sid && !dry) runSave(RUN.sid, { outcome: o });
     }
   }
   $('d2m-dryrun').onclick = () => start(true);
@@ -2297,6 +2323,97 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!RUN.critical) for (const z of [...sleepers]) if (!z.critical) z.stop(stoppedHere());
     if (RUN.cancelAsk) RUN.cancelAsk();
   };
+
+  /* ---------- Continue… and Clear draft… (v1.25) ---------- */
+  const deckKey = u => { try { return deckIdOf(u); } catch (e) { return ''; } };
+  // Continue: the sessions a Build in this browser worked on and didn't export. Picking one fills in its deck and runs Build,
+  // which finds the part-built session, asks, and does only what is missing (each step checks the Session tool first).
+  $('d2m-continue').onclick = () => {
+    if (RUN.active) return;
+    const a = $('d2m-actions'); a.innerHTML = '';
+    const list = Object.entries(runsGet()).filter(([, r]) => r.deck && !r.exported && !r.cleared).sort((x, y) => y[1].at - x[1].at).slice(0, 6);
+    if (!list.length) {
+      log('No unfinished session was started in this browser. Paste the deck link and press <b>Build</b>: a session part-built from the same deck is continued (each step checks the Session tool first, so nothing is done twice).', 'warn');
+      return;
+    }
+    log('<b>Continue a session</b> started in this browser and not exported yet. It goes on from where it stopped, with the same deck; you still OK every step that changes something.', 'h');
+    for (const [sid, r] of list) {
+      log(`${esc(r.title || '(no title)')} · ${sid} · stopped at <b>${esc(STAGE_NAME(r.stage))}</b>${r.outcome && !['running', 'done'].includes(r.outcome) ? ` (${esc(r.outcome)})` : ''} · ${ago(r.at)}`);
+      a.appendChild(btn(`Continue ${sid}`, () => { a.innerHTML = ''; $('d2m-url').value = r.deck; start(false); }));
+    }
+    a.appendChild(btn('Cancel', () => { a.innerHTML = ''; }));
+  };
+
+  // Clear draft: the Session tool's own Clear Draft (POST /new-session/delete, as its "Clear current draft?" does) for one
+  // session, after a look-up and the last 4 digits typed. Never part of a run (a Dry run can't reach it). QMS questions,
+  // exported packages and the remembered question IDs are not touched, so a rebuild reuses the same questions.
+  $('d2m-clear').onclick = () => clearDraft().catch(e => { log(esc(e.message), 'err'); ui.busy(false); ui.status('error', 'Error'); });
+  async function clearDraft() {
+    if (RUN.active) return;
+    const a = $('d2m-actions'); a.innerHTML = '';
+    const runs = runsGet(), url = $('d2m-url').value.trim(), recent = Object.entries(runs).sort((x, y) => y[1].at - x[1].at);
+    const guess = (recent.find(([, r]) => r.deck && url && deckKey(r.deck) === deckKey(url)) || recent[0] || [''])[0];
+    const inp = document.createElement('input'); inp.placeholder = 'Metasession ID (12 digits)'; inp.value = guess; inp.id = 'd2m-clr-sid';
+    inp.style.cssText = 'flex:1;min-width:150px';
+    log('<b>Clear draft</b>: which session? (filled in from your last Build with this deck, if any)', 'h');
+    a.appendChild(inp); a.appendChild(btn('Cancel', () => { a.innerHTML = ''; })); a.appendChild(btn('Look up', () => look().catch(e => log(esc(e.message), 'err'))));
+    async function look() {
+      const sid = inp.value.trim();
+      if (!/^\d{12}$/.test(sid)) return log('Type the session’s 12-digit metasession ID.', 'warn');
+      let s;
+      try { s = await getSession(sid); }
+      catch (e) { if (e.status === 404) return log(`Session ${sid} has no draft in the Session tool: nothing to clear.`, 'ok'); throw e; }
+      const m = s.meta || {}, items = s.items || [], nSl = items.filter(x => x.kind === 'slide').length;
+      // a merged English–Arabic workspace is cleared as a pair in the Session tool; Deck → MT works on English single sessions
+      const pair = Object.entries(m).filter(([k, v]) => /pair|merged|arsession|ensession|linkedsession/i.test(k) && v && (typeof v !== 'object' || Object.keys(v).length));
+      if (pair.length || (m.language && String(m.language).toLowerCase() !== 'en'))
+        return log(`Session ${sid} is ${pair.length ? `part of a merged English–Arabic workspace (${esc(pair.map(p => p[0]).join(', '))})` : `not an English session (${esc(m.language)})`}. Clear it in the Session tool, which handles that case.`, 'err');
+      let me = ''; try { me = ((await api('/auth/session')).user || {}).email || ''; } catch (e) {}
+      const by = s.updatedBy || s.createdBy || '', when = s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '';
+      const warns = [];
+      if (s.status === 'exported') warns.push('This draft was <b>exported</b>. The exported MT package stays as it is, but the draft it was made from is lost.');
+      if (by && me && by.toLowerCase() !== me.toLowerCase()) warns.push(`It was last changed by <b>${esc(by)}</b>, not you.`);
+      log(`<div class="d2m-cp"><b>Clear the draft of session ${sid}?</b>
+        <div>${esc(m.sessionTitle || '(no title)')} · ${items.length} item(s): ${nSl} slide(s), ${items.length - nSl} question(s) · ${esc(s.status || '?')} · revision ${esc(s.revision ?? '?')}</div>
+        <div>Last changed${by ? ` by ${esc(by)}` : ''}${when ? `, ${esc(when)}` : ''}.</div>
+        ${warns.map(x => `<div>⚠ ${x}</div>`).join('')}
+        <div>This deletes the session's draft in the Session tool, as its Clear Draft does. <b>It can't be undone.</b> Not touched: the questions in QMS, exported MT packages, and the question IDs this browser remembers (a rebuild reuses them, nothing is created twice).</div>
+        <div>Type the last 4 digits of the ID to confirm.</div></div>`, warns.length ? 'warn' : undefined);
+      a.innerHTML = '';
+      const four = document.createElement('input'); four.placeholder = 'last 4 digits'; four.id = 'd2m-clr-four'; four.maxLength = 4; four.style.cssText = 'width:110px';
+      const go = btn(`Clear draft of ${sid}`, () => doClear(sid, s).catch(e => { log(esc(e.message), 'err'); ui.busy(false); ui.status('error', 'Error'); }));
+      go.disabled = true; go.style.background = '#fee2e2'; go.style.color = '#b91c1c';
+      four.oninput = () => { go.disabled = four.value.trim() !== sid.slice(-4); };
+      a.appendChild(four); a.appendChild(btn('Cancel', () => { a.innerHTML = ''; log('Nothing was cleared.'); })); a.appendChild(go);
+    }
+    async function doClear(sid, s) {
+      a.innerHTML = ''; ui.busy(true); ui.status('running', 'Clearing draft');
+      try {
+        await api('/new-session/delete', { sessionId: sid });
+        let gone = false;
+        try { await getSession(sid); } catch (e) { if (e.status === 404) gone = true; else throw e; }
+        if (!gone) throw new Error(`The Session tool still has a draft for ${sid} after Clear Draft. Open the session in the Session tool and check.`);
+        const deck = (runs[sid] && runs[sid].deck) || (sid === guess && url) || '';
+        runSave(sid, { cleared: true, exported: false, stage: null, outcome: 'cleared', ...(deck ? { deck } : {}) });
+        try { localStorage.setItem('d2m-after-clear', JSON.stringify({ sid, deck, at: Date.now() })); } catch (e) {}
+        log(`Draft of session ${sid} cleared ✓ (the Session tool has no draft for it now; it had ${(s.items || []).length} item(s)). The questions in QMS and the remembered question IDs are kept.`, 'ok');
+        log('<b>Reload this tab before you build</b>: if the Session tool page still holds the old copy, it could save it back. After the reload, open Deck → MT again: it checks the draft is still gone and fills in the deck link, then press <b>Build</b>.', 'warn');
+        $('d2m-actions').appendChild(btn('Reload the tab now', () => location.reload()));
+        ui.status('done', 'Draft cleared');
+      } finally { ui.busy(false); }
+    }
+  }
+  // after a Clear draft and the reload: check the draft stayed gone, and fill in the deck for the rebuild
+  (() => {
+    let ac = null; try { ac = JSON.parse(localStorage.getItem('d2m-after-clear') || 'null'); } catch (e) {}
+    if (!ac || !/^\d{12}$/.test(String(ac.sid || '')) || Date.now() - (ac.at || 0) > 864e5) return;
+    try { localStorage.removeItem('d2m-after-clear'); } catch (e) {}
+    getSession(ac.sid).then(
+      () => log(`⚠ Session ${ac.sid} has a draft again after Clear draft: the Session tool page probably saved its old copy back. Press “Clear draft…” again now (this tab has been reloaded).`, 'warn'),
+      e => { if (e.status !== 404) return; if (ac.deck) $('d2m-url').value = ac.deck;
+        log(`The draft of session ${ac.sid} is still cleared (checked after the reload). ${ac.deck ? 'Its deck link is filled in: press <b>Build</b> to build it again from the start.' : 'Paste its deck link and press <b>Build</b> to build it again.'}`, 'ok'); });
+  })();
+
   async function run(dry) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0;
     const url = $('d2m-url').value.trim();
@@ -2330,6 +2447,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!/^\d{12}$/.test(sid || '')) throw new Error('No 12-digit metasession_id found on the title slide.');
     const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
+    if (!dry) { RUN.sid = sid; runSave(sid, { deck: url, title: String(admin.metasession_title || '').trim() || pl.title || '', outcome: 'running', cleared: false }); }
     // the deck against the MMT tool's rules, before anything changes
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
@@ -2565,7 +2683,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       // stays the same after the order save), so the session's slides are the deck's first N explanation slides.
       // Every later step checks first, so continuing does only what is missing (slides, questions, order & notes, title, Export).
       if (newQs.length || slidesIn > sl.length || foreign.length)
-        throw new Error(`Session ${sid} already has ${sess.items.length} item(s), and they don't match this deck (${slidesIn} slide(s) for ${sl.length} in the deck${foreign.length ? `; questions not in this deck: ${foreign.slice(0, 5).join(', ')}` : ''}${newQs.length ? `; the deck still has ${newQs.length} new question(s)` : ''}). Use Clear Draft in the tool first, or pick another session.`);
+        throw new Error(`Session ${sid} already has ${sess.items.length} item(s), and they don't match this deck (${slidesIn} slide(s) for ${sl.length} in the deck${foreign.length ? `; questions not in this deck: ${foreign.slice(0, 5).join(', ')}` : ''}${newQs.length ? `; the deck still has ${newQs.length} new question(s)` : ''}). Press “Clear draft…” in this panel (or Clear Draft in the tool) first, or pick another session.`);
       const qIn = deckQs.filter(id => inSess.has(id)).length;
       if (!await checkpoint(`found session ${sid} already ${qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built'} from this deck: ${slidesIn} of ${sl.length} slide(s), ${qIn} of ${deckQs.length} question(s).`,
         'continue it: build only the missing slides, add only the missing questions, save the order and teacher notes, set the title, then Export. Nothing is done twice.',
@@ -3329,6 +3447,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     });
     if (!st || st.state !== 'completed') throw new Error(`Export ended as “${st && st.state}”${st && st.errorCode ? ' (' + st.errorCode + ')' : ''}. Open Export in the tool for details.`);
     line.textContent = 'Export finished and published.';
+    runSave(sid, { exported: true });
     log(`<a href="${SAT}/session/download-mt?sessionId=${sid}&t=${Date.now()}" download="${sid}_mt.zip">Download MT package</a> · <a href="${SAT}/session/download-pdf?sessionId=${sid}&t=${Date.now()}" download>Download PDF</a>`, 'ok');
     log('The whole session, from the title slide to the Thank You slide, is in the exported PDF:', 'h');
     $('d2m-actions').innerHTML = '';

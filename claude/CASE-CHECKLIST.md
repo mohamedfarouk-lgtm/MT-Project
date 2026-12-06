@@ -31,7 +31,7 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 20 | Audio (listening) question | Existing IDs used as they are. **New / updated (v1.22):** `audi_script:` → the Questions tool's Generate Audio inserted at the end of the stem, after an OK; v1.23: speakers `Name (Voice): words` → its multi-speaker audio; tested on a simulated tool only | Not built | G06 T2 S01 | |
 | 21 | Update existing question (same ID) via update tool → publish in QMS Update tab | Handled (v1.15): `question_status: update` slides sent through the update tool, published after asking; dry run not yet in Chrome | Not built | G06 T2 S01 row 12, 48, 52 | |
 | 22 | Worksheet questions as practice | Handled (role practice) | Not built | EG G03 T1 S08 deck (~25 practice) | |
-| 23 | Session not empty at start | Stops, **unless it was already built from this deck (v1.9.5): then it finishes it** (title, Export, validation) | Stops | session 708102731948 | Otherwise Clear Draft first |
+| 23 | Session not empty at start | Stops, **unless it was already built from this deck (v1.9.5): then it finishes it** (title, Export, validation). **v1.25:** “Continue…” lists unfinished sessions of this browser; “Clear draft…” clears the draft from the panel (look-up, 4 digits, QMS untouched) | Stops | session 708102731948 | Otherwise Clear draft… first |
 | 24 | English–Arabic pair sessions | Not built | Not built | — | |
 | 25 | Placeholder text like `[TRANSCRIPT NEEDED]` | — | Not built (refuse) | S01 row 52 | |
 | 26 | Rows not Approved | — | Not built (refuse) | S01 | |

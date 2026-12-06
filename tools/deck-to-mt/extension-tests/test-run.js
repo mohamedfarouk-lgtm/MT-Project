@@ -26,7 +26,7 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 
 /* ---------- the simulated tools ---------- */
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
-let slideN = 0, metaReads = 0;
+let slideN = 0, metaReads = 0, deleted = false;  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
 const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
 const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
@@ -35,7 +35,8 @@ function route(method, p, body) {
   const u = new URL(p, 'https://content-tools.nagwa.com');
   const P = u.pathname.replace('/session-authoring-tool/api', 'SAT').replace('/questions-authoring-tool/api', 'QAT');
   const bump = () => { sess.revision++; };
-  if (P === 'SAT/auth/session' || P === 'QAT/session-tags') return {};
+  if (P === 'SAT/auth/session') return { ok: true, user: { email: 'tester@nagwa.com' } };
+  if (P === 'QAT/session-tags') return {};
   if (P === 'SAT/session-metadata') {  // MMT_SHAPES=1: the MMT deck check's read (the 2nd) gets MMT's nested shape, so the deck rules really run
     metaReads++;
     // MMT_SHAPES=real: the layout the Session tool really sends (sample from a Chrome run, 2026-12-03; session id/title changed to the test session)
@@ -52,8 +53,9 @@ function route(method, p, body) {
   if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
   // v1.22 the Questions tool's Generate Audio (its body as read from the tool's code: transcript, voice, instruction)
   if (P === 'QAT/generate-audio' || P === 'QAT/generate-multi-audio') { audioGen.push({ path: P.slice(4), ...body }); return { success: true, audio: 'UklGRiQAAABXQVZF', mimeType: 'audio/wav', url: `temp-audio/a${audioGen.length}.wav`, ...(body.transcript ? { transcript: body.transcript } : {}) }; }
-  if (P === 'SAT/new-session') return { session: JSON.parse(JSON.stringify(sess)) };
-  if (P === 'SAT/new-session/open') return { ok: true };
+  if (P === 'SAT/new-session') return deleted || (u.searchParams.get('session_id') && u.searchParams.get('session_id') !== SID) ? [404] : { session: JSON.parse(JSON.stringify(sess)) };
+  if (P === 'SAT/new-session/open') { deleted = false; return { ok: true }; }
+  if (P === 'SAT/new-session/delete') { if (body.sessionId !== SID) return [404]; Object.assign(sess, { items: [], sections: [], slideRefs: {} }); slideN = 0; deleted = true; return { ok: true }; }  // v1.25 the tool's Clear Draft
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
   if (P === 'SAT/new-session/sections/refresh-from-qms') return { ok: true };
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
@@ -263,10 +265,13 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   q('#d2m-url').value = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/edit';
   if (q('#d2m-dryrun')) (dry ? q('#d2m-dryrun') : q('#d2m-build')).click();  // v1.12 panel
   else { q('#d2m-dry').checked = dry; q('#d2m-read').click(); }                // v1.11 panel
-  let failed = null, lastLines = 0, stopped = 0;
+  let failed = null, lastLines = 0, stopped = 0, continued = 0;
   for (;;) {
     await new Promise(r => realSetTimeout(r, 20));
     if (stopWhen && !stopped && [...root().querySelectorAll('#d2m-log .d2m-line')].some(l => stopWhen.test(text(l)))) { stopped = calls.length; q('#d2m-stop').click(); }
+    // CONTINUE=1 (with --stop-when): once the stopped run has ended, press Continue… and pick the session (v1.25)
+    if (process.env.CONTINUE && stopped && !continued && !q('#d2m-build').disabled) { continued = calls.length; q('#d2m-continue').click(); await new Promise(r => realSetTimeout(r, 20));
+      const pick = [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === `Continue ${SID}`); if (!pick) { failed = 'Continue… listed no session'; break; } pick.click(); lastActivity = Date.now(); continue; }
     const btns = [...root().querySelectorAll('#d2m-actions button')];
     const self = process.env.SELF_PUBLISH && btns.find(b => /publish it myself/i.test(text(b)));  // SELF_PUBLISH=1: answer “I’ll publish it myself”
     if (self) { checkpoints.push(text(self)); self.click(); continue; }
@@ -278,9 +283,37 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
     if (n !== lastLines) { lastLines = n; lastActivity = Date.now(); }
     if (Date.now() - lastActivity > 10000) break;
   }
+  // CLEAR=1: after the run, Clear draft… (v1.25): the look-up, a wrong confirmation (button stays off), the right one, then checks
+  let clear = null;
+  if (process.env.CLEAR) {
+    const wait = ms => new Promise(r => realSetTimeout(r, ms)), before = calls.length;
+    const ids = () => Object.keys(w.localStorage).filter(k => k.startsWith('d2m-ids:')).map(k => w.localStorage.getItem(k)).join('|');
+    if (!ids()) w.localStorage.setItem(`d2m-ids:${SID}:1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx`, JSON.stringify({ new01: { id: '123456789012', jobId: 'job', at: 'then' } }));  // what a real run leaves
+    const idsBefore = ids();
+    q('#d2m-clear').click(); await wait(50);
+    const prefilled = q('#d2m-clr-sid') && q('#d2m-clr-sid').value;
+    if (process.env.CLEAR_SID) q('#d2m-clr-sid').value = process.env.CLEAR_SID;
+    [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === 'Look up').click(); await wait(400);
+    const goBtn = () => [...root().querySelectorAll('#d2m-actions button')].find(b => /^Clear draft of/.test(text(b)));
+    const four = q('#d2m-clr-four');
+    let offWhenWrong = null, called = false;
+    if (four && goBtn()) {
+      four.value = '0000'; four.oninput(); offWhenWrong = goBtn().disabled;
+      four.value = (process.env.CLEAR_SID || SID).slice(-4); four.oninput(); goBtn().click(); await wait(400);
+    }
+    const after = calls.slice(before);
+    called = after.some(c => /^POST .*new-session\/delete/.test(c));
+    let runs = {}; try { runs = JSON.parse(w.localStorage.getItem('d2m-runs') || '{}'); } catch (e) {}
+    clear = { prefilled, offWhenWrong, called, idsEntries: idsBefore ? idsBefore.split('|').length : 0, calls: after, gone: deleted, idsKept: ids() === idsBefore && (!idsBefore || ids().length > 0), record: runs[SID] || null,
+      afterClear: w.localStorage.getItem('d2m-after-clear'), reload: [...root().querySelectorAll('#d2m-actions button')].some(b => /Reload the tab/.test(text(b))) };
+    console.log('clear draft: ' + JSON.stringify({ ...clear, calls: clear.calls.filter(c => /^POST/.test(c)) }));
+    const want = process.env.CLEAR_SID ? { called: false, gone: false } : { prefilled: SID, offWhenWrong: true, called: true, gone: true, idsKept: true, reload: true };
+    const bad = Object.entries(want).filter(([k, v]) => clear[k] !== v);
+    if (bad.length) { console.log('FAIL clear draft: ' + bad.map(([k, v]) => `${k} is ${clear[k]}, expected ${v}`).join('; ')); process.exitCode = 1; } else console.log('PASS clear draft');
+  }
   const log = [...root().querySelectorAll('#d2m-log .d2m-line')].map(text).filter(Boolean);
   const upd = q('#d2m-upd'), launcher = w.document.querySelector('#d2m-launcher');
-  const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, qatLog, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null,
+  const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, qatLog, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null, continuedAt: continued || null, clear,
     userscript: userscript ? { gmCalls, panelUpdate: upd && !upd.hidden ? text(upd) : null, launcherUpdate: launcher ? (b => b.hidden ? null : text(b))(launcher.shadowRoot.querySelector('#u')) : null } : undefined };
   if (outFile) fs.writeFileSync(outFile, JSON.stringify(out, null, 1));
   if (stopped) console.log(`pressed Stop; calls after it: ${out.callsAfterStop.length ? out.callsAfterStop.join(' | ') : 'none'}; status pill: ${out.status}`);
