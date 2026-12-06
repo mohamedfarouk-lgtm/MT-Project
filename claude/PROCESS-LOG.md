@@ -3,7 +3,7 @@
 Shared log for the work on building MT packages for English sessions automatically.
 **Read this first. Update it when you finish a piece of work** (see "How to keep this log updated" at the end).
 
-Last updated: 2026-12-03 · by Farouk (with Claude Code)
+Last updated: 2026-12-06 · by Farouk (with Claude Code)
 
 ---
 
@@ -20,19 +20,19 @@ Two input formats:
 
 | Input | Status |
 |---|---|
-| **Google Slides deck** (Term 1 style) | Working: bookmark **Deck → MT v1.8** |
+| **Google Slides deck** (Term 1 style) | Working: **Deck → MT v1.20** (Chrome extension / Tampermonkey); the v1.8 bookmark is frozen |
 | **Drive folder with a "Design review" Sheet + storyboard** (Term 2 style) | Designed, not built yet: planned as **v2.0** |
 
 Both modes stay in the same script: **Deck → MT** and **Drive link → MT**. Deck → MT comes first.
 
 ### The tool: Deck → MT Chrome extension (decided 2026-12-01)
 The bookmark becomes a **Chrome extension** (`tools/deck-to-mt/extension/`, install in its README). It keeps the bookmark's way of working (runs in the signed-in page, no keys, stops for OK before live steps) and covers the whole workflow, built in phases:
-1. **v1.9 (built, not yet tried in Chrome):** extension shell around the v1.8 engine; decks shared inside Nagwa; validation after Export + "Validate an MT zip…".
+1. **v1.9 (built, loaded in Chrome 2026-12-01):** extension shell around the v1.8 engine; decks shared inside Nagwa; validation after Export + "Validate an MT zip…".
 2. **v1.10:** API adapter for the validator from the signed-in tools (season, sections, Rule 40/60, questions); auto-fix the fixable issues (season, titles, slide_id ≠ question_id, type mismatch, section title) and **ask before re-export**.
-3. **v1.11–1.13 (built 2026-12-03, not yet run in Chrome):** v1.13 = also a Tampermonkey script for the team (install from a link, Update button; `tools/deck-to-mt/userscript/README.md`). v1.12 = new panel (Session Builder layout), Stop any time, before/after counts. v1.11: the **MMT tool's validations** in the extension (deck check before building + MT package check), API calls answered from the signed-in tools (section 3.6).
-4. **v1.12:** missing Deck cases: reuse slides by `slide_id` (32), word-card grid (38), listen-and-repeat (39).
+3. **v1.11–1.13 (built 2026-12-03, run in Chrome 2026-12-03):** v1.13 = also a Tampermonkey script for the team (install from a link, Update button; `tools/deck-to-mt/userscript/README.md`). v1.12 = new panel (Session Builder layout), Stop any time, before/after counts. v1.11: the **MMT tool's validations** in the extension (deck check before building + MT package check), API calls answered from the signed-in tools (section 3.6).
+4. **Still to build:** missing Deck cases: reuse slides by `slide_id` (32), word-card grid (38), listen-and-repeat (39).
 5. **v2.0:** Drive folder → MT (section 4).
-6. **v2.1:** update existing questions through the update tool → QMS Update tab (case 21).
+6. ~~v2.1: update existing questions~~ — built in v1.15 (case 21).
 The bookmark (`deck2mt.js`, v1.8) is frozen; new work goes into `extension/engine.js`.
 
 ### Next features: move reused questions (built, v1.14), update published questions (built, v1.15) (decided 2026-12-03)
@@ -273,5 +273,7 @@ Example folder: https://drive.google.com/drive/folders/1Zs31GqAfb_sevaTG8_AjJtS5
 | 2026-12-03 | Merhan + Claude Code | Merhan's Chrome run on deck S07 (Connect Plus G2 Final Revision) gave 93 deck-check issues: 92 were MMT not reading temporary question IDs. Built **v1.15.1** (those lines not counted; test deck `deck-new.pptx`). Harness tests pass; committed and pushed (9981d7d). Next: dry run of S07 in Chrome after Update. MMT's "Session duration is missing" line not counted (not needed, Merhan). |
 | 2026-12-03 | Merhan + Claude Code | "IDs not found in Nagwa's library" on S07 → found alt text was never read (export drops it). Built **v1.15.2** (alt text from the comments API wins over comments). Tests pass; committed and pushed (c1c6819). Next: S07 dry run in Chrome after Update |
 | 2026-12-03 | Merhan + Claude Code | Built **v1.15.3** (alt-text ID used even when the library lookup doesn't find it) and **v1.16** (graphics_team notes, Existing assets unticked for those questions, session tag = deck name from the Questions tool's real form, read via Chrome remote debugging; Blanks line second in teacher notes). Tests pass; committed and pushed (344438c). Next: S07 dry run in Chrome after Update, then a real build (with OK). Open: why `content-assets/resolve` refuses some pictograms |
-| 2026-12-03 | Merhan + Claude Code | S07: fixed the five word-ordering questions to horizontal in QMS (published; update job 09ebc139, checked in QMS Preview) and built **v1.17** (ordering of letters/words set horizontal before Create JSON; pictograms the Session tool can't decode → PNG made in Chrome and uploaded). 167128146147 (GAP) in job f664b87f is still unpublished — not in the five. Not committed yet |
+| 2026-12-03 | Merhan + Claude Code | S07: fixed the five word-ordering questions to horizontal in QMS (published; update job 09ebc139, checked in QMS Preview) and built **v1.17** (ordering of letters/words set horizontal before Create JSON; pictograms the Session tool can't decode → PNG made in Chrome and uploaded). 167128146147 (GAP) in job f664b87f is still unpublished — not in the five. Committed and pushed (2a3885a) |
 | 2026-12-03 | Merhan + Claude Code | S07 export was blocked (Tampermonkey still v1.15 → old pictograms became pending Graphic placeholders). With Merhan's OK, fixed session 125180624168 by hand: slide 2 (deck 5) and slide 4 (deck 7) rebuilt as grids, the 3 old pictograms placed as PNGs (first real use of `slide-canvas/upload-image`: works), garden placed with 835151860354 (the deck's alt text wrongly repeats the house's 564172629084 — fix the deck). Export readiness now ok, 0 blockers; not exported. **Learned for the script (next version):** (1) the Session tool compiles the LaTeX the caller sends; the script's own LaTeX stacks everything in one column (picture grids came out as one giant picture) — the editor generates LaTeX from the widgets, and on opening a slide it adds "repair" widgets for anything in the stored LaTeX that the widgets lack, so the two must match. (2) Layouts: `layoutKind` column / multi-columns (`layoutColumns:[{id:'column-1',widthPct}]`, widget `layout:{columnId}`, every widget must be in a column) / custom (`layoutSections:[{id,kind:'one-column'…'four-columns'}]`, widget `layout:{sectionId, columnId:'<index>', columnWidthPct:22}`). Max 4 columns: a 5-card row = a table, picture in a cell = `<span class="image-placeholder-wrapper" data-img-width=…><img class="uploaded-image" src="data/new_sessions/…/x.png"></span>` (src must be the relative path, not /api/asset?path=…, or export says "not a safe relative path"). Every widget needs a non-zero `position`. (3) Picture width should come from the deck (picture w ÷ card w), not 60/40. (4) `svgToPng`'s 2× cap left small SVGs at ~150 px: scale to ~1200 px. (5) Session tool bug: on save it renumbers a slide's picture files by widget order and can overwrite one with another (garden copied over the river); after adding a picture, check the preview. Rollback copy of the two slides' old canvases: job tmp `rollback-slides.json`. |
+| 2026-12-04 | Merhan + Claude Code | Built **v1.18** (flash-card slides drawn like the deck, absolute mode), **v1.19** (Check & edit slides window; grades 1–3 bold → Blue; Edit log Apps Script) and **v1.20** (approved skips sheet read with the person's sign-in, passed to both validators). Details in 3.4. Committed and pushed (de4ed57). Not checked: Export after v1.18, the Edit log deployment, v1.19–1.20 in the installed extension / Tampermonkey |
+| 2026-12-06 | Farouk + Claude Code | Caught up the local copy (9 commits behind); all extension tests pass (engine tests take `../extension/engine.js`, `test-run.js` takes `../extension`). Fixed stale lines in this log and the case checklist (cases 21, 29) |
