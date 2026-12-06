@@ -20,6 +20,10 @@ const table = '<table><colgroup><col style="width: 50%"><col style="width: 50%">
 const header = (title, body) => `\\documentclass[Session_Slide, nagwalang = en, numerals = european, directions = ltr, nagwagrade = low]{nagwa}\n\n\\begin{document}\n    \\metasessionID{${SID}}\n    \\sessioncountry{eg}\n    \\subject{English}\n    \\languageofinstruction{en}\n    \\grade{02}\n    \\term{1}\n    \\sessiontitle{Test}\n    \\slidestandalone{${title}}{\n\n${body}\n\n    }\n\\end{document}\n`;
 const slides = {
   S1: { widgetCanvas: { version: 1, canvasAspect: '16:9', exportMode: 'flow', layoutKind: 'column', widgets: [W('text', { kind: 'text', html: '<p>Read the table.</p>' }), W('table', { kind: 'table', html: table })] } },
+  S3: { widgetCanvas: { version: 1, canvasAspect: '16:9', exportMode: 'flow', layoutKind: 'column', widgets: [
+    W('image', { kind: 'image', src: 'data/new_sessions/125180624168/slides/S3/S3_fig1.png', alt: '', metadata: { widthUnit: '%', widthValue: 60 } }),
+    W('text', { kind: 'text', html: '<p>Between</p>' }),
+    W('image', { kind: 'image', src: 'data/new_sessions/125180624168/slides/S3/S3_fig2.png', alt: '', metadata: { widthUnit: '%', widthValue: 60 } })] } },
   S2: { widgetCanvas: { version: 1, canvasAspect: '16:9', exportMode: 'flow', layoutKind: 'two-columns', widgets: [
     W('text', { kind: 'text', html: '<p>Left words</p>' }, { layout: { column: 'left' } }), W('text', { kind: 'text', html: '<p>Right words</p>' }, { layout: { column: 'right' } })] } },
 };
@@ -108,6 +112,19 @@ const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, 
   const s2 = saves[saves.length - 1];
   ok(s2.slideId === 'S2' && s2.widgetCanvas.layoutKind === 'two-columns' && /minipage/.test(s2.tex) && s2.tex.indexOf('Left words') < s2.tex.indexOf('Right words') && s2.tex.indexOf('Right words') < s2.tex.indexOf('tabular'), 'saved as two columns: the table under the right column\'s text', s2.tex);
   ok(s2.tex === header('Vocabulary', bodyOf(satTex(s2.widgetCanvas))), 'two columns: saved code = the Session tool\'s writer');
+  ok(Array.isArray(s2.assets), "the writer's assets list is sent with the save");
+  // 3. pictures keep their order (the server numbers picture files by order): text may pass a picture, two pictures may not swap
+  click(R.querySelector('#d2m-rv .item[data-id="S3"]'));
+  await until(() => R.querySelectorAll('#d2m-rv .blk img').length === 2, 'two pictures');
+  const kinds = () => [...R.querySelectorAll('#d2m-rv .blk')].map(b => b.querySelector('img') ? (b.querySelector('img').src.match(/fig\d/) || ['?'])[0] : 'text');
+  click(R.querySelectorAll('#d2m-rv .blk')[1].querySelector('[data-a="up"]')); await tick();
+  ok(kinds().join() === 'text,fig1,fig2', 'text moved above a picture', kinds());
+  click(R.querySelectorAll('#d2m-rv .blk')[2].querySelector('[data-a="up"]')); await tick();
+  ok(kinds().join() === 'text,fig1,fig2' && /Two pictures can't change places/.test(R.querySelector('#rv-msg').textContent), "two pictures can't swap (move undone, message shown)", kinds());
+  click(R.querySelector('#rv-redo')); await tick();
+  ok(kinds().join() === 'text,fig1,fig2', 'Redo does not bring the refused move back', kinds());
+  click(R.querySelectorAll('#d2m-rv .blk')[1].querySelector('[data-a="up"]')); await tick();
+  ok(kinds().join() === 'fig1,text,fig2', 'a picture may still move past text', kinds());
   console.log(fails ? `${fails} failed` : 'all passed');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

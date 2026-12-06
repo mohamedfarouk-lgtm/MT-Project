@@ -52,7 +52,7 @@ if MORE:  # deck-more.pptx: a picture placed from a Pictogram ID, and an existin
 if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-digit IDs)
     slide(["question_id: new01", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Which shape is round?", "@CHOICES", "*A circle", "-A cube", "-A square"])
 if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it (Farouk, 2026-12-06): audi_script: + what is said
-    slide(["question_id: new02", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Listen and choose the animal.", "@CHOICES", "*A cat", "-A dog", "-A fish", "audi_script: Look! It is a cat.", "It says meow."])
+    slide(["question_id: new02", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Listen and choose the animal.", "@CHOICES", "*A cat", "-A dog", "-A fish", "audi_script: Look! It is a cat.", "Tom: It says meow."])
 if UNK:  # deck-unknown.pptx: an ID in the alt text that the library lookup doesn't find (S07, 2026-12-03)
     s = slide(["slide_id: new", "This is ginger."])
     pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))

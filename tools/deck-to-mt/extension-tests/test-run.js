@@ -307,8 +307,8 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
     audioIssue = failed ? `stopped at ${failed}` : dry
       ? (audioGen.length ? 'a dry run generated audio' : !log.some(l => /1 listening question\(s\) have an audi_script: new02 \(slide \d+\)/.test(l)) ? 'dry run does not name the listening question' : '')
       : audioGen.length !== 1 ? `${audioGen.length} audio generated, expected 1`
-      : audioGen[0].transcript !== 'Look! It is a cat. It says meow.' || audioGen[0].voice !== 'Charon' || audioGen[0].instruction !== '' ? `generate-audio body ${JSON.stringify(audioGen[0])}`
-      : pasted.length !== 1 || !/“Look! It is a cat\. It says meow\.” audio\/wav temp-audio\/a1\.wav$/.test(pasted[0]) ? `inserted: ${pasted.join(' | ')}`
+      : audioGen[0].transcript !== 'Look! It is a cat.\nTom: It says meow.' || audioGen[0].voice !== 'Charon' || audioGen[0].instruction !== '' ? `generate-audio body ${JSON.stringify(audioGen[0])}`
+      : pasted.length !== 1 || !/“Look! It is a cat\.\nTom: It says meow\.” audio\/wav temp-audio\/a1\.wav$/.test(pasted[0]) ? `inserted: ${pasted.join(' | ')}`
       : !checkpoints.includes('Continue: generate audio') ? `no OK asked before generating (checkpoints: ${checkpoints.join(' / ')})`
       : qatLog.indexOf(pasted[0]) > qatLog.findIndex(l => /^create json/.test(l)) ? 'audio inserted after Create JSON'
       : (() => { const e = (qatLog.find(l => /^editor /.test(l)) || ''); return /audi_?o?_script|It says meow|D2M-AUDIO/.test(e.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/s, '')) ? `the script or its token is left in the question text: ${e}`

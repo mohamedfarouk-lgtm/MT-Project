@@ -594,7 +594,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // too). The script may go on over the next lines, up to the next tag line (`key:` or @TAG). Its lines are taken out of the
   // question text; a token marks where the audio goes (the end of the question's first @STEM, else its first @STATEMENT),
   // and is replaced by the Questions tool's own audio (Generate Audio + Insert) in a real run, or removed in a dry run.
-  const AUDIO_KEY = /^audi(?:o)?_script\s*:\s*/i, AUDIO_VOICE = 'Charon';  // Charon: the tool's default voice for Speaker 1
+  const AUDIO_KEY = /^audi(?:o)?_script\s*:\s*/i, AUDIO_VOICE = 'Charon';
+  const DECK_KEY = /^(type|language|question_id|question_role|question_status|slide_id|slide_title|section_id|section_title|section_type|metasession_id|video_id|activity_id|audi(?:o)?_script)\s*:/i;  // Charon: the tool's default voice for Speaker 1
   const AUDIO_TOKEN_RE = /\n?⟦D2M-AUDIO-(\d+)⟧/g;
   const noAudioTokens = t => String(t || '').replace(AUDIO_TOKEN_RE, '');
   let audioN = 0;
@@ -603,8 +604,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     for (let i = 0; i < lines.length; i++) {
       if (!AUDIO_KEY.test(lines[i])) { out.push(lines[i]); continue; }
       const parts = [lines[i].replace(AUDIO_KEY, '')];
-      while (i + 1 < lines.length && !/^@[A-Z_]+/.test(lines[i + 1]) && !/^[a-z_]+\s*:/i.test(lines[i + 1])) parts.push(lines[++i]);
-      const t = parts.join(' ').replace(/\s+/g, ' ').trim(); if (t) scripts.push(t);
+      while (i + 1 < lines.length && !/^@[A-Z_]+/.test(lines[i + 1]) && !DECK_KEY.test(lines[i + 1])) parts.push(lines[++i]);
+      const t = parts.map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n'); if (t) scripts.push(t);
     }
     return { lines: out, scripts };
   }
@@ -618,6 +619,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
 
   function plan(slides) {
+    audioN = 0;  // token numbers start again for each reading of the deck
     const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [] };
     let sec = null;
     for (const s of slides) {
@@ -1032,7 +1034,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // an update's text for the Questions tool: the “id:” header line keeps the question's own ID (no new ID is reserved)
   const updText = list => list.map(q => `id: ${q.id}\n${q.text}`).join('\n---\n');
   // a sent update's fingerprint (its text and section: the same text is never sent twice) and its stems (to see it published in QMS)
-  const fingerprint = q => { let h = 5381; const t = q.updTo + '\n' + q.text; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+  const fingerprint = q => { let h = 5381; const t = q.updTo + '\n' + noAudioTokens(q.text) + (q.audios ? '\n' + q.audios.map(a => a.script).join('\n') : ''); for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
   const stemsOf = j => ((j && j.content && j.content.parts) || []).map(p => String(p.stem || '')).join('\n§\n');
   async function qatFrame() {
     const f = document.createElement('iframe'); f.src = '/questions-authoring-tool/'; f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1200px;height:900px;';
@@ -1791,9 +1793,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // the code the Session tool writes for this canvas, inside the slide's stored header
   function satSlideTex(canvas, ref, meta, sid, storedTex) {
     const S = SATX(), m = { ...(meta || {}), newMetasessionId: String(sid) };
-    const t = S.slideTex(canvas, ref.slideTitle || ref.title || 'Slide', ref.slideType || 'instructional', m, S.lang(m.language || 'en')).tex;
+    const r = S.slideTex(canvas, ref.slideTitle || ref.title || 'Slide', ref.slideType || 'instructional', m, S.lang(m.language || 'en')), t = r.tex;
     const b = /\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t);
-    return (b && withBody(storedTex, b[1])) || t;
+    return { tex: (b && withBody(storedTex, b[1])) || t, assets: r.assets || [] };
   }
   // the blocks in the order the tool writes them, grouped as the slide shows them: rows of side-by-side columns
   function blockRows(st) {
@@ -1880,7 +1882,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       tools.onmousedown = e => e.preventDefault();
       tools.onclick = e => {
         const a = e.target.dataset.a; if (!a) return;
-        if (a === 'up') st.moveStructuredWidgetUp(w.id); else if (a === 'down') st.moveStructuredWidgetDown(w.id);
+        if (a === 'up' || a === 'down') {
+          // the server numbers a slide's picture files by their order, and a save that changes it can put one picture in
+          // place of another: a move that changes the order of two pictures is undone (text and tables may pass pictures)
+          const pics = () => blockRows(st).flat().flatMap(c => c.list).filter(x => x.type === 'image').map(x => x.id).join();
+          const before = pics(), n0 = st.past.length;
+          if (a === 'up') st.moveStructuredWidgetUp(w.id); else st.moveStructuredWidgetDown(w.id);
+          if (pics() !== before) { if (st.past.length > n0) { st.undo(); st.future.pop(); } msg('Two pictures can\'t change places here: the Session tool numbers picture files by their order, and the change could put one picture in place of another. Do that in the Session tool.', true); }
+          typing = null; render(); return;
+        }
         else if (a === 'del') { st.removeWidget(w.id); sel = null; }
         typing = null; render();
       };
@@ -1973,8 +1983,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const r = await sendEdits(), n = `${changes.length} change${changes.length > 1 ? 's' : ''}`;
       return r.waiting ? ` ${n} noted; ${r.waiting} waiting in this browser (${r.why}).` : ` ${n} recorded in the Edit log.`;
     }
-    async function saveCanvas(canvas, tex, label) {
-      const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets: [],
+    async function saveCanvas(canvas, tex, label, assets = []) {
+      const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets,
         slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
       const c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false }); // only a slide that compiles is saved
       await api('/new-session/slide-widget/save', { ...body, addToSession: false });
@@ -1985,11 +1995,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     q('#rv-save').onclick = async () => {
       ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
       const canvas = JSON.parse(st.serializeCanvas());
-      let tex;
-      try { tex = satSlideTex(canvas, ref, meta, sid, g.tex); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); }
+      let tex, assets;
+      try { ({ tex, assets } = satSlideTex(canvas, ref, meta, sid, g.tex)); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); }
       q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
       try {
-        await saveCanvas(canvas, tex, 'saved from the editing window (blocks)');
+        await saveCanvas(canvas, tex, 'saved from the editing window (blocks)', assets);
         q('#rv-restore').disabled = false;
         const note = await recordEdits(editChanges(logBase, st.widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets));
         msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
@@ -2176,9 +2186,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const st = e.shiftKey ? 5 : 1, dir = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
       if (dir) { e.preventDefault(); actions.nudge(dir[0], dir[1]); }
     });
-    async function saveCanvas(canvas, tex, label) {
+    async function saveCanvas(canvas, tex, label, assets = []) {
       const ref = g.slideRef || {};
-      const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets: [],
+      const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets,
         slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
       const c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false }); // only a slide that compiles is saved
       await api('/new-session/slide-widget/save', { ...body, addToSession: false });
@@ -2191,15 +2201,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const canvas = { ...wc, widgets };
       // Deck → MT card slides (v1.18) keep their drawn code as a TeX override; any other free slide gets the Session tool's own code
       const cards = absolute && widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || '')) || !!(wc.manualTexOverride || '').trim();
-      let tex;
-      if (absolute && !cards && SATX()) { delete canvas.manualTexOverride; try { tex = satSlideTex(canvas, g.slideRef || {}, meta, sid, g.tex); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); } }
+      let tex, assets = [];
+      if (absolute && !cards && SATX()) { delete canvas.manualTexOverride; try { ({ tex, assets } = satSlideTex(canvas, g.slideRef || {}, meta, sid, g.tex)); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); } }
       else tex = withBody(g.tex, absolute ? absoluteTex(widgets) : flowTex(widgets, g.tex));
       if (!tex) return msg('The slide\'s stored code has an unexpected shape; edit this one in the Session tool.', true);
       // a card slide keeps its drawing through the editor's TeX override; not while a picture waits for Graphic
       if (absolute && cards && !widgets.some(w => w.type === 'image' && !w.content.src)) canvas.manualTexOverride = tex; else delete canvas.manualTexOverride;
       q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
       try {
-        await saveCanvas(canvas, tex, 'saved from the editing window');
+        await saveCanvas(canvas, tex, 'saved from the editing window', assets);
         q('#rv-restore').disabled = false;
         const note = await recordEdits(editChanges(logBase, widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets));
         msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
@@ -3175,6 +3185,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
                 if (String(j.question_id) !== q.id || String(j.section_id) !== String(q.updTo)) throw new Error(`question ${q.id}: the JSON says question ${j.question_id}, section ${j.section_id}.`);
                 const refs = [...new Set((JSON.stringify(j).match(new RegExp(`${q.id}_\\d+\\.[a-z0-9]+`, 'gi')) || []))].filter(n => !f[n]);
                 if (refs.length) throw new Error(`question ${q.id}: picture file(s) ${refs.join(', ')} are not in the Questions tool's ZIP.`);
+                if (q.audios && (!/data-node-type=\\?"audio\\?"/.test(JSON.stringify(j)) || !Object.keys(f).some(n => /\.(mp3|wav|ogg|m4a)$/i.test(n)))) throw new Error(`question ${q.id}: its audio is not in the Questions tool's JSON / ZIP, so the update was not sent.`);
                 files[q.id] = f; q.updStems = stemsOf(j);
               }
             }, 'If it is a sign-in or loading problem, sign in to the Questions tool in another tab, then Retry. If the question text is wrong, fix the deck and read it again.');
