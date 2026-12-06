@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs every Deck → MT check (the list in the project README). From the project root:  bash tools/deck-to-mt/extension-tests/run-all.sh
+# Prints only failures and a total; exit code = number of failures. Needs: cd tools/deck-to-mt/mmt && npm ci (once).
+cd "$(dirname "$0")/../../.." || exit 99
+E=tools/deck-to-mt/extension; T=tools/deck-to-mt/extension-tests; U=tools/deck-to-mt/userscript/deck-to-mt.user.js
+fails=0; n=0
+run() { n=$((n+1)); out=$("$@" 2>&1); c=$?; if [ $c -ne 0 ] || echo "$out" | grep -q "^FAIL"; then fails=$((fails+1)); echo "FAIL: $*"; echo "$out" | grep -E "FAIL|Error" | head -5; fi; }
+for t in preview question-text alt-text notes session-tag oq-direction readiness review audio; do run node $T/test-$t.js $E/engine.js; done
+[ -f $T/test-report.js ] && run node $T/test-report.js $E/engine.js
+run node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
+run node tools/deck-to-mt/edit-log/test-log.js tools/deck-to-mt/edit-log/Code.gs
+run node $T/test-run.js $E
+run node $T/test-run.js $E --dry
+for d in deck-more deck-unknown deck-cards deck-update deck-audio; do DECK=$d.pptx run node $T/test-run.js $E; done
+DECK=deck-new.pptx MMT_SHAPES=1 run node $T/test-run.js $E --dry
+DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 run node $T/test-run.js $E
+DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 PNG_UPLOAD=1 run node $T/test-run.js $E
+DECK=deck-cards.pptx CARDS_FAIL=1 run node $T/test-run.js $E
+CLEAR=1 run node $T/test-run.js $E
+CLEAR=1 CLEAR_SID=999999999999 run node $T/test-run.js $E
+TOOL_RELEASE=999.abcdef12 run node $T/test-run.js $E --dry
+TOOL_RELEASE="$(grep -oE 'release: "[^"]+"' $E/sat-editor.js | cut -d'"' -f2)" run node $T/test-run.js $E --dry
+[ -n "$EXTRA_RUNS" ] && eval "$EXTRA_RUNS"
+run node $T/test-background.js $E
+run node $T/test-userscript.js $U
+run node $T/test-run.js --userscript $U
+SKIPS=none run node $T/test-run.js --userscript $U
+CLEAR=1 run node $T/test-run.js --userscript $U
+run node $T/test-sections.js
+run node $T/test-skips.js $E
+run node $T/test-sat.js
+run node $T/test-blocks.js $E
+echo "$((n-fails)) of $n checks passed"
+exit $fails

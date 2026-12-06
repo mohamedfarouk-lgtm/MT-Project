@@ -83,6 +83,8 @@ function route(method, p, body) {
 /* ---------- the page ---------- */
 const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
 const w = dom.window;
+// TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
+if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
 const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
 const OLD_SVG = `<?xml version="1.0"?>
@@ -315,6 +317,12 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
   const upd = q('#d2m-upd'), launcher = w.document.querySelector('#d2m-launcher');
   const out = { dry, failed, checkpoints, calls, log, moveJobs, qmsTabs, qatLog, status: text(q('#d2m-ptxt')), callsAfterStop: stopped ? calls.slice(stopped) : null, continuedAt: continued || null, clear,
     userscript: userscript ? { gmCalls, panelUpdate: upd && !upd.hidden ? text(upd) : null, launcherUpdate: launcher ? (b => b.hidden ? null : text(b))(launcher.shadowRoot.querySelector('#u')) : null } : undefined };
+  if (process.env.TOOL_RELEASE) {
+    const ours = (fs.readFileSync(path.join(extDir, 'sat-editor.js'), 'utf8').match(/release: "([^"]+)"/) || [])[1];
+    const warned = log.some(l => /Session tool now runs frontend release/.test(l)), want = process.env.TOOL_RELEASE !== ours;
+    console.log(`${warned === want ? 'PASS' : 'FAIL'} release check: tool ${process.env.TOOL_RELEASE}, editing window ${ours}: ${warned ? 'warned' : 'no warning'}`);
+    if (warned !== want) process.exitCode = 1;
+  }
   if (outFile) fs.writeFileSync(outFile, JSON.stringify(out, null, 1));
   if (stopped) console.log(`pressed Stop; calls after it: ${out.callsAfterStop.length ? out.callsAfterStop.join(' | ') : 'none'}; status pill: ${out.status}`);
   console.log(`${dry ? 'dry run' : 'live run'}: ${calls.length} calls, ${checkpoints.length} checkpoints, ${log.length} log lines${failed ? `, STOPPED AT "${failed}"` : ''}`);

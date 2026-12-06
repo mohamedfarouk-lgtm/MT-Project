@@ -24,6 +24,8 @@
  * v1.25: Continue… (the sessions this browser started and didn't export: pick one, it goes on from where it stopped with the
  *       deck it was built from) and Clear draft… (the Session tool's own Clear Draft for one session, after a look-up and typing
  *       the last 4 digits; QMS questions and the remembered question IDs are kept, so a rebuild reuses them).
+ * v1.26: warns when the Session tool runs a newer frontend release than the one the editing window's code was built from
+ *       (its minified names change with each release): in the panel and in Check & edit slides, with the rebuild steps.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -156,7 +158,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.25';
+  const VERSION = 'v1.26';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1756,6 +1758,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     ROOT.appendChild(el);
     const q = s => el.querySelector(s);
     q('#rv-sid').textContent = sid;
+    const rm = releaseMismatch();
+    if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = '⚠ ' + RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
     q('#rv-close').onclick = () => { el.remove(); REVIEW.el = null; };
     let sess;
     try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
@@ -1862,6 +1866,16 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // tool's frontend by tools/deck-to-mt/sat/): add, edit, move and delete text and table blocks; table cells, rows,
   // columns, merges; picture width and order. Pictures are not added or deleted here (the server numbers picture files by order).
   const SATX = () => window.D2M_SAT || null;
+  // v1.26: the Session tool's frontend release (from its own script tag) against the one sat-editor.js was built from
+  function toolRelease() {
+    for (const sc of document.querySelectorAll('script[src]')) { const m = /\/frontend\/releases\/([^/]+)\/assets\/index-[\w-]+\.js/.exec(sc.src); if (m) return m[1]; }
+    return '';
+  }
+  function releaseMismatch() {
+    const tool = toolRelease(), ours = (SATX() || {}).release || '';
+    return tool && ours && tool !== ours ? { tool, ours } : null;
+  }
+  const RELEASE_HINT = m => `The Session tool now runs frontend release ${esc(m.tool)}; the editing window's copy of its code is from ${esc(m.ours)}. Slides still open and save, but check each saved slide's preview, and ask for a Deck → MT update (rebuild: tools/deck-to-mt/sat/README.md, rename.mjs).`;
   const STRUCTURED = ['column', 'two-columns', 'multi-columns', 'custom'];
   // the code the Session tool writes for this canvas, inside the slide's stored header
   function satSlideTex(canvas, ref, meta, sid, storedTex) {
@@ -2414,8 +2428,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         log(`The draft of session ${ac.sid} is still cleared (checked after the reload). ${ac.deck ? 'Its deck link is filled in: press <b>Build</b> to build it again from the start.' : 'Paste its deck link and press <b>Build</b> to build it again.'}`, 'ok'); });
   })();
 
+  { const rm = releaseMismatch(); if (rm) log('⚠ ' + RELEASE_HINT(rm), 'warn'); }
+
   async function run(dry) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0;
+    { const rm = releaseMismatch(); if (rm) log('⚠ ' + RELEASE_HINT(rm), 'warn'); }
     const url = $('d2m-url').value.trim();
     ui.stage('read');
     // both tools have their own sign-in; check before doing anything

@@ -30,6 +30,7 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the live Session 
 - Never commit keys, tokens or `credentials.json` (`.gitignore` blocks the usual names; keys go in environment variables, OAuth files in `~/mt-secrets`).
 
 ## Checks
+All of them: `bash tools/deck-to-mt/extension-tests/run-all.sh` (prints failures and a total). Old vs new on every test deck: `bash tools/deck-to-mt/extension-tests/compare-old.sh <commit>`.
 ```
 node tools/deck-to-mt/extension-tests/test-preview.js tools/deck-to-mt/extension/engine.js
 node tools/deck-to-mt/extension-tests/test-question-text.js tools/deck-to-mt/extension/engine.js
