@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip'));
-const moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [];
+const moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [], audioGen = [];
 
 const usIdx = process.argv.indexOf('--userscript'), userscript = usIdx > 0 ? path.resolve(process.argv[usIdx + 1]) : null;
 const extDir = path.resolve(userscript ? path.join(__dirname, '../extension') : (process.argv[2] || path.join(__dirname, '../extension')));
@@ -50,6 +50,8 @@ function route(method, p, body) {
     if (process.env.MMT_SHAPES === 'real') return { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: QCONTENT[m[1]] || { parts: [{ n: 1, type: qtype, stem: '<p>…</p>' }] } };
     return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(QCONTENT[m[1]] ? { content: QCONTENT[m[1]] } : {}), ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
   if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
+  // v1.22 the Questions tool's Generate Audio (its body as read from the tool's code: transcript, voice, instruction)
+  if (P === 'QAT/generate-audio') { audioGen.push(body); return { success: true, audio: 'UklGRiQAAABXQVZF', mimeType: 'audio/wav', url: `temp-audio/a${audioGen.length}.wav`, transcript: body.transcript }; }
   if (P === 'SAT/new-session') return { session: JSON.parse(JSON.stringify(sess)) };
   if (P === 'SAT/new-session/open') return { ok: true };
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
@@ -212,6 +214,12 @@ function fakeQat(f) {
   if (!('innerText' in fw.HTMLElement.prototype)) Object.defineProperty(fw.HTMLElement.prototype, 'innerText', { get() { return this.textContent; }, configurable: true });
   d.execCommand = () => true;
   const ed = d.getElementById('questionInput-editor');
+  // the editor's own audio insert (richTextManager.insertAudioPlaceholder): replaces the selection with its audio placeholder
+  fw.richTextManager = { generatedAudioUrl: null, async insertAudioPlaceholder(b64, transcript, mime, opts) {
+    const sel = fw.getSelection(), r = sel.getRangeAt(0); r.deleteContents();
+    const m = d.createElement('span'); m.className = 'audio-placeholder-wrapper'; const a = d.createElement('audio');
+    a.setAttribute('transcript', transcript); a.setAttribute('data-voice', opts.voice || ''); if (this.generatedAudioUrl) a.setAttribute('data-server-url', this.generatedAudioUrl);
+    m.appendChild(a); r.insertNode(m); qatLog.push(`insert audio ${opts.voice} “${transcript}” ${mime} ${this.generatedAudioUrl}`); this.generatedAudioUrl = null; } };
   ed.dispatchEvent = ev => { if (ev.type === 'paste') ed.textContent = ev.clipboardData.getData('text/plain'); return true; };
   d.getElementById('fetchSectionBtn').onclick = () => { const v = d.getElementById('mainSectionIdInput').value; qatLog.push('section ' + v); d.getElementById('sectionMetadataDisplay').textContent = `Subject English Section ${v}`; };
   const blocks = () => ed.textContent.split('\n---\n').filter(b => b.trim());
@@ -224,6 +232,7 @@ function fakeQat(f) {
       const type = (b.match(/^type:\s*(\w+)/m) || [])[1] || 'mcq', stem = (b.match(/@STEM\n([^\n]+)/) || [])[1] || '';
       return { question_id: qid, parent_id: qid, language_code: 'en', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: sec, source: 'human', number_of_parts: 1, content: { parts: [{ n: 1, type, stem: `<p><span>${stem}</span></p>` }] } }; });
     qatLog.push('create json ' + made.map(j => j.question_id).join(','));
+    qatLog.push('editor ' + ed.innerHTML);
     let m = d.getElementById('jsonOutputModal'); if (!m) { m = d.createElement('div'); m.id = 'jsonOutputModal'; d.body.appendChild(m); }
     m.textContent = JSON.stringify(made.length === 1 ? made[0] : made, null, 2) + ' Copy JSON';
     const c = d.createElement('button'); c.id = 'json-modal-close-btn'; c.onclick = () => m.remove(); m.appendChild(c);
@@ -290,6 +299,22 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
       calls.some(c => /send-to-graphic/.test(c)) ? 'sent to Graphic although placed' : '') :
     process.env.ADD_NEEDS_HASH && !calls.some(c => /send-to-graphic/.test(c)) ? 'not sent to Graphic' : '');
   if (unkIssue) console.log(`FAIL unknown picture ID: ${unkIssue}`);
+  // deck-audio.pptx (v1.22): the listening question's audi_script → the Questions tool's Generate Audio, inserted where its stem ends;
+  // a dry run generates nothing; the script's lines are not in the question text
+  let audioIssue = '';
+  if (process.env.DECK === 'deck-audio.pptx') {
+    const pasted = qatLog.filter(l => /^insert audio/.test(l));
+    audioIssue = failed ? `stopped at ${failed}` : dry
+      ? (audioGen.length ? 'a dry run generated audio' : !log.some(l => /1 listening question\(s\) have an audi_script: new02 \(slide \d+\)/.test(l)) ? 'dry run does not name the listening question' : '')
+      : audioGen.length !== 1 ? `${audioGen.length} audio generated, expected 1`
+      : audioGen[0].transcript !== 'Look! It is a cat. It says meow.' || audioGen[0].voice !== 'Charon' || audioGen[0].instruction !== '' ? `generate-audio body ${JSON.stringify(audioGen[0])}`
+      : pasted.length !== 1 || !/“Look! It is a cat\. It says meow\.” audio\/wav temp-audio\/a1\.wav$/.test(pasted[0]) ? `inserted: ${pasted.join(' | ')}`
+      : !checkpoints.includes('Continue: generate audio') ? `no OK asked before generating (checkpoints: ${checkpoints.join(' / ')})`
+      : qatLog.indexOf(pasted[0]) > qatLog.findIndex(l => /^create json/.test(l)) ? 'audio inserted after Create JSON'
+      : (() => { const e = (qatLog.find(l => /^editor /.test(l)) || ''); return /audi_?o?_script|It says meow|D2M-AUDIO/.test(e.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/s, '')) ? `the script or its token is left in the question text: ${e}`
+        : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*<\/span>\n\n@CHOICES/s.test(e) ? `audio not right after the stem: ${e}` : ''; })();
+    if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening question, generates nothing' : 'audio: generated once (Charon) after an OK, inserted before Create JSON');
+  }
   // deck-cards.pptx (v1.18): the flash-card slide is drawn like the deck (absolute mode), the other slides stay one column
   let cardIssue = '';
   if (process.env.DECK === 'deck-cards.pptx' && !dry) {
@@ -321,5 +346,5 @@ const text = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue ? 1 : 0);
+  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue ? 1 : 0);
 })();

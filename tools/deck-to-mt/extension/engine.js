@@ -151,7 +151,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.21 · beta';
+  const VERSION = 'v1.22 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -590,6 +590,32 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return null;
   }
   const normTags = t => t.replace(/@(GRAPHIC_NOTE|ALTTEXT)\s*:\s*/g, '@$1 ');
+  // v1.22 listening questions: the writer puts `audi_script: <what is said>` on the question slide (`audio_script:` is read
+  // too). The script may go on over the next lines, up to the next tag line (`key:` or @TAG). Its lines are taken out of the
+  // question text; a token marks where the audio goes (the end of the question's first @STEM, else its first @STATEMENT),
+  // and is replaced by the Questions tool's own audio (Generate Audio + Insert) in a real run, or removed in a dry run.
+  const AUDIO_KEY = /^audi(?:o)?_script\s*:\s*/i, AUDIO_VOICE = 'Charon';  // Charon: the tool's default voice for Speaker 1
+  const AUDIO_TOKEN_RE = /\n?⟦D2M-AUDIO-(\d+)⟧/g;
+  const noAudioTokens = t => String(t || '').replace(AUDIO_TOKEN_RE, '');
+  let audioN = 0;
+  function takeAudio(lines) {
+    const out = [], scripts = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!AUDIO_KEY.test(lines[i])) { out.push(lines[i]); continue; }
+      const parts = [lines[i].replace(AUDIO_KEY, '')];
+      while (i + 1 < lines.length && !/^@[A-Z_]+/.test(lines[i + 1]) && !/^[a-z_]+\s*:/i.test(lines[i + 1])) parts.push(lines[++i]);
+      const t = parts.join(' ').replace(/\s+/g, ' ').trim(); if (t) scripts.push(t);
+    }
+    return { lines: out, scripts };
+  }
+  // the token goes at the end of the first @STEM block (else @STATEMENT, else the end of the text)
+  function markAudio(body, n) {
+    const tok = `⟦D2M-AUDIO-${n}⟧`, m = /@(STEM|STATEMENT)\b[^\n]*/i.exec(body);
+    if (!m) return `${body}\n${tok}`;
+    const next = body.slice(m.index + m[0].length).search(/\n\s*\n|\n@/);
+    const at = next < 0 ? body.length : m.index + m[0].length + next;
+    return body.slice(0, at) + `\n${tok}` + body.slice(at);
+  }
 
   function plan(slides) {
     const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [] };
@@ -604,6 +630,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         sec = { sectionId: secId.replace(/\D/g, ''), title: kv(lines, 'section_title') || '', type, typeGiven: !!given }; out.sections.push(sec); continue;
       }
       if (qid) {
+        const au = takeAudio(lines), audios = au.scripts.map(script => ({ n: ++audioN, script }));
+        lines.splice(0, lines.length, ...au.lines);
         // multi-part question: one slide per part, ids BASE.1 … BASE.n (the base is one question)
         const mp = qid.match(/^(.+?)\.(\d{1,2})$/), base = mp ? mp[1] : qid, part = mp ? +mp[2] : null;
         const role = (kv(lines, 'question_role') || 'practice').toLowerCase();
@@ -617,7 +645,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           prev.parts = (prev.parts || 1) + 1; prev.slides.push(s.n);
           if (hasText && prev.text) {
             const at = typeIdx >= 0 ? typeIdx : firstTag;
-            const body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n');
+            let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n');
+            for (const a of audios) body = markAudio(body, a.n);
+            if (audios.length) prev.audios = [...(prev.audios || []), ...audios];
             prev.text += '\n\n@PART\n' + body.replace(/^\n+/, '');
             const nn = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
             prev.graphicNotes += nn.length; prev.idImages += nn.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length; prev.toGraphic = prev.graphicNotes - prev.idImages;
@@ -626,6 +656,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         }
         if (isUpdate && !/^\d{12}$/.test(base)) { out.warnings.push(`Slide ${s.n}: question_status: update needs the question's existing 12-digit question_id (found “${qid}”), skipped.`); continue; }
         if (isUpdate && !hasText) { out.warnings.push(`Slide ${s.n}: question ${qid} is marked question_status: update but has no updated question text (“type:” line …), so it is used as it is in QMS.`); }
+        if (audios.length && !hasText) out.warnings.push(`Slide ${s.n}: question ${qid} has an audi_script but no question text (“type:” line …), so no audio is made: an existing question keeps the audio it has in QMS.`);
         if (!hasText && /^\d{12}$/.test(base)) {
           // existing question: the slide only has question_id and question_role (and maybe a picture); the question already lives in QMS
           out.items.push({ kind: 'q', n: s.n, base, slides: [s.n], id: base, tmp: null, role, text: '', notes: s.notes, sec, graphicNotes: 0, idImages: 0, toGraphic: 0, images: 0 });
@@ -634,12 +665,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (!hasText) { out.warnings.push(`Slide ${s.n}: new question ${qid} has no “type:” line (a new question needs its full text), skipped.`); continue; }
         // rebuild the question text with blank lines before each @TAG, as the Questions tool expects (part 1 of a multi-part question starts at its @STATEMENT)
         const at = firstTag >= 0 && (typeIdx < 0 || firstTag < typeIdx) ? firstTag : typeIdx;
-        const body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+        let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+        for (const a of audios) body = markAudio(body, a.n);
         const notes = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
         const withId = notes.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length;
         const isId = isUpdate || (part === null && /^\d{12}$/.test(qid));
         const q = { kind: 'q', n: s.n, base, slides: [s.n], id: isId ? base : null, tmp: isId ? null : base, role, text: body, notes: s.notes, sec,
-          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0, update: isUpdate };
+          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0, update: isUpdate, ...(audios.length ? { audios } : {}) };
         // an update keeps its picture only through its @GRAPHIC_NOTE (the update replaces the whole question)
         if (isUpdate && s.images && !notes.length) { q.images = s.images; out.warnings.push(`Slide ${s.n}: question ${base} (update) shows a picture but has no @GRAPHIC_NOTE, so the updated question would lose its image.`); }
         // a picture on a question slide is only a preview; the question's image comes from its @GRAPHIC_NOTE
@@ -1011,7 +1043,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return { f, w, d };
   }
   const dismissRestore = async d => { const no = d.getElementById('restore-no-btn'); if (no && no.offsetParent) { no.click(); await sleep(400); return true; } return false; };
-  async function qatPrepare(fr, sectionId, text) {
+  async function qatPrepare(fr, sectionId, text, audios = null) {
+    if (!audios) text = noAudioTokens(text);
     const d = fr.d(); await dismissRestore(d);
     const ed = d.getElementById('questionInput-editor'); ed.focus(); d.execCommand('selectAll');
     const dt0 = new DataTransfer(); dt0.setData('text/plain', ' '); ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt0, bubbles: true, cancelable: true }));
@@ -1031,12 +1064,42 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const dt = new DataTransfer(); dt.setData('text/plain', text); ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     await sleep(500); setLtr();
     if (getComputedStyle(ed).direction !== 'ltr') throw new Error('The Questions tool editor would not switch to left-to-right.');
+    if (audios) await qatAudio(fr, audios);
     d.getElementById('smart-analyze-btn').click(); await sleep(2500);
     const chips = [...d.querySelectorAll('.preview-summary-chip')].map(c => c.innerText.trim());
     const cards = d.querySelectorAll('.question-card-head').length;
     const errors = +((chips.find(c => /error|خطأ|أخطاء/.test(c)) || '0').match(/\d+/) || [0])[0];
     return { cards, errors, chips };
   }
+  // v1.22: each audio token in the editor → the Questions tool's own audio, as its Insert Audio window makes it: the script goes to
+  // its Generate Audio service (POST api/generate-audio {transcript, voice, instruction}, read from the tool's code 2026-12-06),
+  // then the token is selected and the tool's own insertAudioPlaceholder puts the audio there (uploaded to its temp-audio
+  // store; on Create JSON / Send it becomes the QMS audio with its transcript). A generated audio is kept on the item, so a
+  // Retry does not generate it again. audios: [{ n, script, name }]
+  async function qatAudio(fr, audios) {
+    const d = fr.d(), w = fr.w, rtm = w.richTextManager, ed = d.getElementById('questionInput-editor');
+    if (!rtm || typeof rtm.insertAudioPlaceholder !== 'function') throw new Error('The Questions tool has no audio insert any more (its page changed). Nothing was generated.');
+    for (const a of audios) {
+      const tok = `⟦D2M-AUDIO-${a.n}⟧`, tw = d.createTreeWalker(ed, w.NodeFilter.SHOW_TEXT);
+      let node; while ((node = tw.nextNode()) && !node.nodeValue.includes(tok));
+      if (!node) throw new Error(`The place for the audio of ${a.name} was not found in the Questions tool editor.`);
+      if (!a.made) {
+        const r = await api('/generate-audio', { transcript: a.script, voice: AUDIO_VOICE, instruction: '' }, QAT);
+        if (!r || !r.audio) throw new Error(`The Questions tool's Generate Audio gave no audio for ${a.name}${r && r.error ? ` (${r.error})` : ''}.`);
+        a.made = { audio: r.audio, mime: r.mimeType || 'audio/wav', url: r.url || null, transcript: r.transcript || a.script };
+        log(`Audio generated for ${esc(a.name)} (voice ${AUDIO_VOICE}): “${esc(a.script.length > 80 ? a.script.slice(0, 80) + '…' : a.script)}”.`, 'ok');
+      }
+      const i = node.nodeValue.indexOf(tok), range = d.createRange();
+      range.setStart(node, i); range.setEnd(node, i + tok.length);
+      const sel = w.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      rtm.generatedAudioUrl = a.made.url;
+      await rtm.insertAudioPlaceholder(a.made.audio, a.made.transcript, a.made.mime, { speaker: 'Speaker 1', voice: AUDIO_VOICE });
+    }
+    const left = (ed.textContent.match(/⟦D2M-AUDIO-\d+⟧/g) || []).length, placed = ed.querySelectorAll('.audio-placeholder-wrapper audio').length;
+    if (left || placed < audios.length) throw new Error(`Audio placed for ${placed} of ${audios.length} listening question(s) in the Questions tool.`);
+  }
+  // the audio items of a list of questions, named for the log
+  const audioItems = (list, nameOf) => list.flatMap(q => (q.audios || []).map(a => Object.assign(a, { name: nameOf(q) })));
   // Tick "Existing assets (ID)" for questions whose @GRAPHIC_NOTE has a Pictogram/Image ID, so the tool fetches the image and skips Graphic.
   async function qatResolveIds(fr, list) {
     const d = fr.d(); const failed = [];
@@ -2386,6 +2449,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         try { const em = await jetEmail(); log(`Dry run: the update tool is reachable; the update job would be sent with your email ${esc(em)}.`, 'ok'); }
         catch (e) { log(`Dry run: the updates need the update tool, which says: ${esc(e.message)} Open <a target="_blank" href="${JET_PAGE}">the tool</a> and sign in before the real run.`, 'warn'); }
       }
+      const listening = [...newQs, ...updQs].filter(q => q.audios);
+      if (listening.length) log(`Dry run: ${listening.length} listening question(s) have an audi_script: ${listening.map(q => `<span class="mono">${esc(q.tmp || q.id)}</span> (slide ${q.n})`).join(', ')}. The real run asks before generating their audio with the Questions tool (voice ${AUDIO_VOICE}); the Preview below is without it.`, 'ok');
       if (newQs.length) {
         log(`Dry run: checking the ${newQs.length} new question(s) with the Questions tool's Preview (no IDs reserved, nothing sent)…`, 'h');
         const fr = await qatFrame();
@@ -2462,8 +2527,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         for (const [secId, list] of bySec) {
           log(`Preparing ${list.length} new question(s) for section ${secId}…`, 'h');
           const text = list.map(q => q.text).join('\n---\n');
+          const auds = audioItems(list, q => `question ${q.tmp} (slide ${q.n})`);
+          if (auds.length && !await checkpoint(`${auds.length} listening question(s) in section ${secId} have an audi_script: ${list.filter(q => q.audios).map(q => `<span class="mono">${esc(q.tmp)}</span>`).join(', ')}.`,
+            `generate their audio with the Questions tool's Generate Audio (voice ${AUDIO_VOICE}) and put it at the end of each question's stem, as its Insert Audio does. Nothing is sent to QMS yet.`,
+            'generate audio', `No audio was generated and nothing was sent for section ${secId}.`)) return;
           const pv = await attempt(`Preview the new questions of section ${secId}`, async () => {
-            const pv = await qatPrepare(fr, secId, text);
+            const pv = await qatPrepare(fr, secId, text, auds.length ? auds : null);
             if (pv.cards !== list.length || pv.errors) throw new Error(`The Questions tool previewed ${pv.cards} of ${list.length} question(s) with ${pv.errors} error(s). Open the Questions tool, paste them in to see the problem.`);
             const badImg = await qatResolveIds(fr, list);
             if (badImg.length) throw new Error(`The Questions tool could not fetch the image by ID for: ${badImg.map(q => q.tmp).join(', ')}. Check the IDs in their @GRAPHIC_NOTE.`);
@@ -2873,7 +2942,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     // Deck question text → a readable question page: stem, lettered choices (correct one marked), answer, image notes.
     function questionTextHtml(text) {
       let out = '', tag = '', letter = 0;
-      for (const raw of String(text || '').split('\n')) {
+      for (const raw of String(text || '').replace(/⟦D2M-AUDIO-\d+⟧/g, '🔊 (audio from audi_script)').split('\n')) {
         const l = raw.trim(); if (!l) continue;
         let m = l.match(/^type\s*:\s*(.*)$/i);
         if (m) { out += `<div class="qtype">${esc(m[1].toUpperCase())}</div>`; continue; }
@@ -3086,8 +3155,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const fr = await qatFrame();
         try {
           for (const [secId, part] of groupBy(toSend, q => q.updTo)) {
+            const auds = audioItems(part, q => `question ${q.id} (slide ${q.n})`);
+            if (auds.length && !await checkpoint(`${auds.length} updated listening question(s) have an audi_script: ${part.filter(q => q.audios).map(q => `<span class="mono">${q.id}</span>`).join(', ')}.`,
+              `generate their audio with the Questions tool's Generate Audio (voice ${AUDIO_VOICE}) and put it at the end of each question's stem. Nothing is sent yet.`,
+              'generate audio', 'No audio was generated and no update was sent.')) return;
             await attempt(`Prepare the updated questions of section ${secId}`, async () => {
-              const pv = await qatPrepare(fr, secId, updText(part));
+              const pv = await qatPrepare(fr, secId, updText(part), auds.length ? auds : null);
               if (pv.cards !== part.length || pv.errors) throw new Error(`The Questions tool previewed ${pv.cards} of ${part.length} updated question(s) with ${pv.errors} error(s). Paste them into the Questions tool to see the problem.`);
               const badImg = await qatResolveIds(fr, part);
               if (badImg.length) throw new Error(`The Questions tool could not fetch the image by ID for: ${badImg.map(q => q.id).join(', ')}.`);
