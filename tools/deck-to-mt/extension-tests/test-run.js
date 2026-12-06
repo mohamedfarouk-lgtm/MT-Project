@@ -194,7 +194,7 @@ if (userscript) {
       w.postMessage({ __d2m: t + '-result', id: e.data.id, ...(ok ? { ok: true, text: OLD_SVG } : { ok: false, error: 'not simulated' }) });
     });
   }
-  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
 }
 
 /* ---------- a fake Questions Authoring Tool page (iframe): editor, section, Preview, Create JSON, Download ZIP ---------- */

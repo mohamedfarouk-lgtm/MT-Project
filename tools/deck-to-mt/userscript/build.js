@@ -6,7 +6,7 @@ const here = __dirname, ext = path.join(here, '../extension');
 const REPO_RAW = 'https://raw.githubusercontent.com/mohamedfarouk-lgtm/MT-Project/main/tools/deck-to-mt/userscript';
 const version = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8')).version;
 const read = f => fs.readFileSync(path.join(ext, f), 'utf8');
-const sat = ['mmt-validate.js', 'mtvalidate.js', 'engine.js'].map(f => `/* ===== ${f} ===== */\n${read(f)}\n`).join('\n');
+const sat = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'].map(f => `/* ===== ${f} ===== */\n${read(f)}\n`).join('\n');
 const qms = read('engine.js');
 const loader = fs.readFileSync(path.join(here, 'loader.js'), 'utf8');
 const fill = s => s.split('__VERSION__').join(version).split('__META_URL__').join(REPO_RAW + '/deck-to-mt.meta.js').split('__USER_URL__').join(REPO_RAW + '/deck-to-mt.user.js');

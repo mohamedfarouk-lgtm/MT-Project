@@ -151,7 +151,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.20 · beta';
+  const VERSION = 'v1.21 · beta';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1719,6 +1719,227 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     } catch (e) { return { sent, waiting: q.length, why: e.message }; }
     return { sent, waiting: 0 };
   }
+  // ---- v1.21: slides in the Session tool's block layouts (one column, two columns, columns, sections) are edited as
+  // blocks with the tool's own canvas store and saved with its own code writer (extension/sat-editor.js, built from the
+  // tool's frontend by tools/deck-to-mt/sat/): add, edit, move and delete text and table blocks; table cells, rows,
+  // columns, merges; picture width and order. Pictures are not added or deleted here (the server numbers picture files by order).
+  const SATX = () => window.D2M_SAT || null;
+  const STRUCTURED = ['column', 'two-columns', 'multi-columns', 'custom'];
+  // the code the Session tool writes for this canvas, inside the slide's stored header
+  function satSlideTex(canvas, ref, meta, sid, storedTex) {
+    const S = SATX(), m = { ...(meta || {}), newMetasessionId: String(sid) };
+    const t = S.slideTex(canvas, ref.slideTitle || ref.title || 'Slide', ref.slideType || 'instructional', m, S.lang(m.language || 'en')).tex;
+    const b = /\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t);
+    return (b && withBody(storedTex, b[1])) || t;
+  }
+  // the blocks in the order the tool writes them, grouped as the slide shows them: rows of side-by-side columns
+  function blockRows(st) {
+    const S = SATX(), O = S.order, vis = st.widgets.filter(w => w.visible !== false), rows = [];
+    const col = (label, list, insert) => ({ label, list, insert });
+    if (st.layoutKind === 'column') rows.push([col('', O.column(vis), (i, t, c) => st.insertColumnWidgetAtIndex(i, t, c))]);
+    else if (st.layoutKind === 'two-columns') {
+      const full = O.twoFull(vis); if (full.length) rows.push([col('Full width', full, null)]);
+      rows.push(['left', 'right'].map(s => col(s === 'left' ? 'Left' : 'Right', O.twoSide(vis, s), (i, t, c) => st.insertTwoColumnWidgetAtIndex(s, i, t, c))));
+    } else if (st.layoutKind === 'multi-columns') {
+      const e = O.multiEdges(vis, st.layoutColumns);
+      if (e.leading.length) rows.push([col('Above the columns', e.leading, null)]);
+      rows.push(st.layoutColumns.map((c, k) => col(`Column ${k + 1}`, O.multiColumn(vis, c.id), (i, t, x) => st.insertNativeColumnWidgetAtIndex(c.id, i, t, x))));
+      if (e.trailing.length) rows.push([col('Below the columns', e.trailing, null)]);
+    } else for (const [k, sec] of st.layoutSections.entries()) {
+      const name = `Section ${k + 1}`;
+      if (sec.kind === 'one-column') rows.push([col(name, O.sectionOne(vis, sec.id), (i, t, c) => st.insertWidgetInSection(sec.id, null, i, t, c))]);
+      else if (sec.kind === 'two-columns') rows.push(['left', 'right'].map(s => col(`${name} · ${s}`, O.sectionSide(vis, sec.id, s), (i, t, c) => st.insertWidgetInSection(sec.id, s, i, t, c))));
+      else if (O.numbered(sec.kind)) rows.push(Array.from({ length: O.sectionColumns(sec.kind) }, (_, n) => col(`${name} · column ${n + 1}`, O.sectionColumn(vis, sec.id, n), (i, t, c) => st.insertWidgetInSection(sec.id, n, i, t, c))));
+    }
+    return rows;
+  }
+  // a rendered table: the tool's own grid (merged cells included) → each cell element's {row, col}
+  function cellCoords(tableEl) {
+    const g = SATX().table.grid(tableEl), at = new Map();
+    for (const m of [g.physicalCells, ...Object.values(g).filter(v => v instanceof Map)]) {
+      if (!m) continue;
+      for (const [k, el] of m) { const [r, c] = String(k).split(':').map(Number); if (el && el.nodeType === 1 && !at.has(el)) at.set(el, { row: r, col: c }); }
+    }
+    return at;
+  }
+  const BLOCK_CSS = `#d2m-rv .blocks{width:min(860px,100%);display:flex;flex-direction:column;gap:10px}
+#d2m-rv .brow{display:flex;gap:10px;align-items:flex-start}#d2m-rv .bcol{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px;border:1px dashed #cbd5e1;border-radius:8px;padding:6px}
+#d2m-rv .bcol>.lbl{font-size:11px;color:#64748b}#d2m-rv .blk{position:relative;border:1px solid var(--line);border-radius:8px;background:#fff;color:#111;padding:6px 8px}
+#d2m-rv .blk.sel{border-color:#6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.25)}#d2m-rv .blk .tools{display:none;position:absolute;right:4px;top:-12px;gap:2px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:1px}
+#d2m-rv .blk.sel .tools{display:flex}#d2m-rv .blk .tools button{border:0;background:none;cursor:pointer;padding:1px 5px;font-size:12px}
+#d2m-rv .blk .tx{outline:0;min-height:1.2em}#d2m-rv .blk .tx p{margin:0}#d2m-rv .blk table{border-collapse:collapse;width:100%}
+#d2m-rv .blk td,#d2m-rv .blk th{border:1px solid #475569;padding:3px 5px;min-width:2em;vertical-align:middle;outline:0}#d2m-rv .blk td.on,#d2m-rv .blk th.on{background:#e0e7ff}
+#d2m-rv .blk img{display:block;margin:0 auto;max-width:100%}#d2m-rv .blk .other{font-size:12px;color:#64748b}
+#d2m-rv .add{display:flex;gap:4px}#d2m-rv .add button{flex:1;border:1px dashed #cbd5e1;background:none;border-radius:6px;font-size:11px;color:#64748b;cursor:pointer;padding:2px}
+#d2m-rv .tbar{display:none;gap:4px;flex-wrap:wrap;margin:0 12px}#d2m-rv .tbar.on{display:flex}#d2m-rv .tbar button{font-size:12px}`;
+  async function editBlocks(ctx) {
+    const { sid, slideId, listItem, meta, g, ed } = ctx, S = SATX();
+    const low = gradeStyle(meta && meta.grade) === 'low', ref = g.slideRef || {};
+    if (!ROOT.getElementById('d2m-blk-css')) { const st = document.createElement('style'); st.id = 'd2m-blk-css'; st.textContent = BLOCK_CSS; ROOT.appendChild(st); }
+    const st = S.newCanvas(); st.hydrateFromJson(JSON.stringify(g.widgetCanvas || {}));
+    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex };
+    let logBase = JSON.parse(JSON.stringify(st.widgets));
+    const B = (id, label, title, cls) => `<button id="${id}" title="${title}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
+    ed.innerHTML = `<div class="bar2">
+        ${low ? B('rv-b', '<b style="color:#55A4E0">B</b>', 'Grades 1–3 have no bold: makes the text the Session tool’s Blue (Ctrl+B)') : B('rv-b', '<b>B</b>', 'Bold (Ctrl+B)')}
+        ${B('rv-i', '<i>I</i>', 'Italic (Ctrl+I)')}${B('rv-u', '<u>U</u>', 'Underline (Ctrl+U)')}
+        <span class="sw" title="Text colour (the Session tool’s colours)">${[['Black', '000000'], ...SAT_PALETTE].map(([n, h]) => `<button class="swb" data-col="#${h}" title="${n}" style="background:#${h}"></button>`).join('')}</span>
+        ${B('rv-al', '⯇', 'Align left')}${B('rv-ac', '≡', 'Align center')}${B('rv-ar', '⯈', 'Align right')}${B('rv-aj', '☰', 'Justify')}
+        ${B('rv-undo', 'Undo', 'Undo (Ctrl+Z)')}${B('rv-redo', 'Redo', 'Redo (Ctrl+Shift+Z)')}
+        <span class="msg" id="rv-msg">Blocks as in the Session tool (${esc(st.layoutKind)} layout): click a block to select it, type to edit, ↑ ↓ to move it, + to add one. Tables: click a cell; Shift+click to select several.</span>
+        ${B('rv-restore', 'Undo save', 'Put back the slide as it was when you opened it')}
+        ${B('rv-save', 'Save &amp; compile', 'Compile with the Session tool’s own code, and save only if it compiles', 'go')}</div>
+      <div class="tbar" id="rv-tbar">${B('tb-ra', '+ Row above', 'Insert a row above')}${B('tb-rb', '+ Row below', 'Insert a row below')}${B('tb-cl', '+ Column left', 'Insert a column on the left')}${B('tb-cr', '+ Column right', 'Insert a column on the right')}${B('tb-dr', '− Row', 'Delete the row')}${B('tb-dc', '− Column', 'Delete the column')}${B('tb-m', 'Merge', 'Merge the selected cells (Shift+click to select)')}${B('tb-u', 'Unmerge', 'Split a merged cell')}</div>
+      <div class="lowbar" id="rv-low" hidden></div>
+      <div class="stage"><div id="rv-area" class="blocks"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
+    const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
+    q('#rv-restore').disabled = true;
+    if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
+    const area = q('#rv-area');
+    let sel = null;      // the selected block's id
+    let typing = null;   // the block being typed in: one undo step per visit
+    const clean = el => { const c = el.cloneNode(true); c.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable')); c.querySelectorAll('.on').forEach(x => { x.classList.remove('on'); if (!x.className) x.removeAttribute('class'); }); return c.innerHTML; };
+    const startTyping = id => { if (typing !== id) { st.pushHistorySnapshot(); typing = id; } };
+    const setHtml = (w, html) => st.updateWidget(w.id, { content: { ...w.content, html } }, true);
+    function lowBar() {
+      const el = q('#rv-low'); if (!low) return;
+      const n = st.widgets.filter(w => w.type === 'text' || w.type === 'table').reduce((a, w) => a + boldToBlue(w.content.html).n, 0);
+      el.hidden = !n; if (!n) return;
+      el.innerHTML = `Grade ${esc(String(meta.grade))}: the slide font for grades 1–3 has no bold, so bold text is coloured the Session tool’s Blue instead. This slide has ${n} bold part${n > 1 ? 's' : ''}. <button id="rv-blue">Make them blue</button>`;
+      el.querySelector('#rv-blue').onclick = () => { st._pushHistory(); for (const w of st.widgets) if (w.type === 'text' || w.type === 'table') setHtml(w, boldToBlue(w.content.html).html); render(); msg('Bold changed to Blue. Save & compile to apply it.'); };
+    }
+    const tableSel = () => { const s = st.tableCellSelection; return s && s.widgetId === sel ? s : null; };
+    function block(w) {
+      const d = document.createElement('div'); d.className = 'blk' + (w.id === sel ? ' sel' : ''); d.dataset.id = w.id;
+      const tools = document.createElement('div'); tools.className = 'tools';
+      tools.innerHTML = `<button data-a="up" title="Move up">↑</button><button data-a="down" title="Move down">↓</button>${w.type === 'image' ? '' : '<button data-a="del" title="Delete this block">✕</button>'}`;
+      d.appendChild(tools);
+      tools.onmousedown = e => e.preventDefault();
+      tools.onclick = e => {
+        const a = e.target.dataset.a; if (!a) return;
+        if (a === 'up') st.moveStructuredWidgetUp(w.id); else if (a === 'down') st.moveStructuredWidgetDown(w.id);
+        else if (a === 'del') { st.removeWidget(w.id); sel = null; }
+        typing = null; render();
+      };
+      if (w.type === 'text') {
+        const t = document.createElement('div'); t.className = 'tx'; t.setAttribute('contenteditable', 'true'); t.innerHTML = w.content.html;
+        t.addEventListener('input', () => { startTyping(w.id); setHtml(st.widgets.find(x => x.id === w.id), t.innerHTML); });
+        t.addEventListener('blur', () => { typing = null; lowBar(); });
+        d.appendChild(t);
+      } else if (w.type === 'table') {
+        const box = document.createElement('div'); box.innerHTML = w.content.html; d.appendChild(box);
+        const tbl = box.querySelector('table');
+        if (tbl) {
+          const at = cellCoords(tbl), s = tableSel();
+          if (s) { const top = Math.min(s.anchor.row, s.focus.row), bot = Math.max(s.anchor.row, s.focus.row), lft = Math.min(s.anchor.column, s.focus.column), rgt = Math.max(s.anchor.column, s.focus.column);
+            for (const [el, c] of at) if (c.row >= top && c.row <= bot && c.col >= lft && c.col <= rgt) el.classList.add('on'); }
+          for (const [el, c] of at) {
+            el.setAttribute('contenteditable', 'true');
+            el.addEventListener('mousedown', e => {
+              const cur = tableSel();
+              if (e.shiftKey && cur) { e.preventDefault(); st.setTableCellSelection({ widgetId: w.id, anchor: { ...cur.anchor }, focus: { row: c.row, column: c.col }, active: { row: c.row, column: c.col }, mode: 'cell' }); sel = w.id; render(); return; }
+              st.setSelectedTableCell({ widgetId: w.id, row: c.row, col: c.col });
+              at.forEach((_, x) => x.classList.toggle('on', x === el));
+            });
+            el.addEventListener('input', () => { startTyping(w.id); setHtml(st.widgets.find(x => x.id === w.id), clean(box)); });
+            el.addEventListener('blur', () => { typing = null; });
+          }
+        }
+      } else if (w.type === 'image') {
+        const m = w.content.metadata || {}, wv = m.widthValue || 60;
+        d.insertAdjacentHTML('beforeend', w.content.src ? `<img src="${assetUrl(w.content.src)}" alt="" style="width:${wv}%">` : '<div class="other">[picture waiting for Graphic]</div>');
+        const r = document.createElement('label'); r.className = 'other'; r.innerHTML = `Width <input type="number" min="5" max="100" step="5" value="${wv}" style="width:4em"> %`;
+        r.querySelector('input').onchange = e => { const v = Math.max(5, Math.min(100, +e.target.value || wv)); st.setWidgetImageFlowSettings(w.id, { widthPercent: v }); render(); };
+        d.appendChild(r);
+      } else { const o = document.createElement('div'); o.className = 'other'; o.textContent = `[${w.type}: edit it in the Session tool; it can be moved here]`; d.appendChild(o); }
+      d.addEventListener('mousedown', e => { if (e.target.closest('.tools') || sel === w.id) return; sel = w.id; area.querySelectorAll('.blk').forEach(x => x.classList.toggle('sel', x.dataset.id === sel)); q('#rv-tbar').classList.toggle('on', w.type === 'table'); }, true);
+      return d;
+    }
+    function addRow(insert, i) {
+      const a = document.createElement('div'); a.className = 'add';
+      a.innerHTML = '<button data-t="text" title="Add a text block here">+ Text</button><button data-t="table" title="Add a table here (2 rows × 2 columns)">+ Table</button>';
+      a.onclick = e => { const t = e.target.dataset.t; if (!t) return; insert(i, t, t === 'table' ? S.newTable(2, 2) : { kind: 'text', html: '<p>New text</p>' }); sel = st.selectedWidgetIds[0] || sel; typing = null; render(); };
+      return a;
+    }
+    function render() {
+      area.innerHTML = ''; lowBar();
+      for (const row of blockRows(st)) {
+        const r = document.createElement('div'); r.className = 'brow';
+        for (const c of row) {
+          const col = document.createElement('div'); col.className = 'bcol';
+          if (c.label) { const l = document.createElement('div'); l.className = 'lbl'; l.textContent = c.label; col.appendChild(l); }
+          if (c.insert) col.appendChild(addRow(c.insert, 0));
+          c.list.forEach((w, k) => { col.appendChild(block(w)); if (c.insert) col.appendChild(addRow(c.insert, k + 1)); });
+          r.appendChild(col);
+        }
+        area.appendChild(r);
+      }
+      const w = st.widgets.find(x => x.id === sel); q('#rv-tbar').classList.toggle('on', !!w && w.type === 'table');
+    }
+    render();
+    // text formatting: the selection in the text or cell being typed in
+    const editing = () => { const a = ROOT.activeElement; return a && a.closest && a.closest('[contenteditable=true]'); };
+    const fmt = (c, v) => { const t = editing(); if (!t) return msg('Click into a text or a table cell first, then select the words.'); document.execCommand('styleWithCSS', false, true); document.execCommand(c, false, v); t.dispatchEvent(new Event('input')); };
+    const bold = () => low ? fmt('foreColor', LOW_BLUE) : fmt('bold');
+    q('#rv-b').onmousedown = e => { e.preventDefault(); bold(); };
+    q('#rv-i').onmousedown = e => { e.preventDefault(); fmt('italic'); if (low) msg('Italic is kept in the text, but the grades 1–3 font has no italic, so it prints plain.'); };
+    q('#rv-u').onmousedown = e => { e.preventDefault(); fmt('underline'); };
+    ed.querySelectorAll('.swb').forEach(b => { b.onmousedown = e => { e.preventDefault(); fmt('foreColor', b.dataset.col); }; });
+    for (const [id, c] of [['rv-al', 'justifyLeft'], ['rv-ac', 'justifyCenter'], ['rv-ar', 'justifyRight'], ['rv-aj', 'justifyFull']]) q('#' + id).onmousedown = e => { e.preventDefault(); fmt(c); };
+    const undo = () => { typing = null; st.undo(); render(); }, redo = () => { typing = null; st.redo(); render(); };
+    q('#rv-undo').onclick = undo; q('#rv-redo').onclick = redo;
+    // table structure: the tool's own actions on the selected cell(s)
+    const tact = (fn, need) => () => { if (!tableSel()) return msg('Click a table cell first.', true); typing = null; const r = fn(); if (r && r.ok === false) msg(r.message || 'The Session tool refused that change.', true); else msg(need || 'Done. Save & compile to apply it.'); render(); };
+    q('#tb-ra').onmousedown = e => e.preventDefault(); q('#rv-tbar').onmousedown = e => e.preventDefault();
+    q('#tb-ra').onclick = tact(() => st.insertTableRow(true)); q('#tb-rb').onclick = tact(() => st.insertTableRow(false));
+    q('#tb-cl').onclick = tact(() => st.insertTableColumn(true)); q('#tb-cr').onclick = tact(() => st.insertTableColumn(false));
+    q('#tb-dr').onclick = tact(() => st.deleteTableRow()); q('#tb-dc').onclick = tact(() => st.deleteTableColumn());
+    q('#tb-m').onclick = tact(() => st.mergeSelectedTableCells()); q('#tb-u').onclick = tact(() => st.unmergeSelectedTableCell());
+    ed.tabIndex = 0;
+    ed.addEventListener('keydown', e => {
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (editing()) { if (mod && k === 'b') { e.preventDefault(); bold(); } return; }
+      if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+      if (mod && k === 'y') { e.preventDefault(); return redo(); }
+    });
+    const logRows = changes => changes.map(c => [VERSION, String(sid), String(slideId), String(ref.slideTitle || ''), String((meta && meta.grade) || ''),
+      String((meta && meta.subject) || ''), st.layoutKind, ...c].map(x => String(x).slice(0, 2000)));
+    async function recordEdits(changes) {
+      if (!changes.length) return '';
+      queueEdits(logRows(changes));
+      const r = await sendEdits(), n = `${changes.length} change${changes.length > 1 ? 's' : ''}`;
+      return r.waiting ? ` ${n} noted; ${r.waiting} waiting in this browser (${r.why}).` : ` ${n} recorded in the Edit log.`;
+    }
+    async function saveCanvas(canvas, tex, label) {
+      const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets: [],
+        slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
+      const c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false }); // only a slide that compiles is saved
+      await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+      const pv = c.previewPngPath || g.previewPngPath;
+      q('#rv-pv').src = assetUrl(pv); if (listItem) listItem.querySelector('img').src = assetUrl(pv);
+      log(`Slide ${esc(slideId)}: ${label}.`, 'ok');
+    }
+    q('#rv-save').onclick = async () => {
+      ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
+      const canvas = JSON.parse(st.serializeCanvas());
+      let tex;
+      try { tex = satSlideTex(canvas, ref, meta, sid, g.tex); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); }
+      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+      try {
+        await saveCanvas(canvas, tex, 'saved from the editing window (blocks)');
+        q('#rv-restore').disabled = false;
+        const note = await recordEdits(editChanges(logBase, st.widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets));
+        msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+      } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
+      finally { q('#rv-save').disabled = false; }
+    };
+    q('#rv-restore').onclick = async () => {
+      q('#rv-restore').disabled = true; msg('Putting the slide back…');
+      try { await saveCanvas(backup.widgetCanvas, backup.tex, 'put back as it was'); st.hydrateFromJson(JSON.stringify(backup.widgetCanvas || {})); sel = null; render(); const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets)); msg('The slide is back as it was when you opened it.' + note); }
+      catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
+    };
+    return { st, render, save: () => q('#rv-save').onclick() };
+  }
   async function editSlide(sid, slideId, listItem, meta) {
     const ed = REVIEW.el.querySelector('#rv-ed');
     ed.innerHTML = '<div class="stage"><div class="hint">Loading the slide…</div></div>';
@@ -1726,6 +1947,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     try { g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
     catch (e) { ed.innerHTML = `<div class="stage"><div class="err">${esc(e.message)}</div></div>`; return; }
     const wc = JSON.parse(JSON.stringify(g.widgetCanvas || {})), widgets = wc.widgets || [];
+    if (wc.exportMode !== 'absolute' && STRUCTURED.includes(wc.layoutKind) && !(wc.manualTexOverride || '').trim()) {
+      if (SATX()) return editBlocks({ sid, slideId, listItem, meta, g, ed });
+      ed.innerHTML = '<div class="stage"><div class="err">The Session tool\'s code (sat-editor.js) is not loaded: reload Deck → MT (Update), then open the slide again.</div></div>'; return;
+    }
     const absolute = wc.exportMode === 'absolute', low = gradeStyle(meta && meta.grade) === 'low';
     const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex }; // the slide as it was when opened
     let logBase = JSON.parse(JSON.stringify(widgets)); // what the edit log compares the next save with
@@ -1753,6 +1978,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
     q('#rv-restore').disabled = true;
     if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
+    // the window writes one-column and card slides only: a two-column, multi-column or sectioned slide saved here
+    // would come out as one column (flowTex ignores widget columns), so those are not saved from the window
+    // left for this view: free (absolute) slides, and flow slides with a TeX override or no block layout — those last
+    // are not saved from here (their code is not written from the blocks)
+    const ownOverride = absolute && (wc.manualTexOverride || '').trim() && !widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || ''));
+    if (ownOverride) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg('This free slide has a TeX override written in the Session tool; saving here would replace it. Edit it in the Session tool.', true); }
+    if (!absolute) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg((wc.manualTexOverride || '').trim() ? 'This slide uses a TeX override in the Session tool, so its code is not written from the blocks: edit it in the Session tool.' : `This slide has no block layout the window knows (“${wc.layoutKind || 'none'}”): edit it in the Session tool.`, true); }
     const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
     const past = [], future = [];
     const snap = () => { past.push(JSON.stringify(widgets)); if (past.length > 60) past.shift(); future.length = 0; };
@@ -1894,11 +2126,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     q('#rv-save').onclick = async () => {
       ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
       const canvas = { ...wc, widgets };
-      const body = absolute ? absoluteTex(widgets) : flowTex(widgets, g.tex);
-      const tex = withBody(g.tex, body);
+      // Deck → MT card slides (v1.18) keep their drawn code as a TeX override; any other free slide gets the Session tool's own code
+      const cards = absolute && widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || '')) || !!(wc.manualTexOverride || '').trim();
+      let tex;
+      if (absolute && !cards && SATX()) { delete canvas.manualTexOverride; try { tex = satSlideTex(canvas, g.slideRef || {}, meta, sid, g.tex); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); } }
+      else tex = withBody(g.tex, absolute ? absoluteTex(widgets) : flowTex(widgets, g.tex));
       if (!tex) return msg('The slide\'s stored code has an unexpected shape; edit this one in the Session tool.', true);
       // a card slide keeps its drawing through the editor's TeX override; not while a picture waits for Graphic
-      if (absolute && !widgets.some(w => w.type === 'image' && !w.content.src)) canvas.manualTexOverride = tex; else delete canvas.manualTexOverride;
+      if (absolute && cards && !widgets.some(w => w.type === 'image' && !w.content.src)) canvas.manualTexOverride = tex; else delete canvas.manualTexOverride;
       q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
       try {
         await saveCanvas(canvas, tex, 'saved from the editing window');

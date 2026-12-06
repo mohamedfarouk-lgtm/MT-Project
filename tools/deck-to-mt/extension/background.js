@@ -13,7 +13,7 @@ chrome.action.onClicked.addListener(async tab => {
   if (!onSat && !onQms) { chrome.tabs.create({ url: SAT_URL }); return; }
   const target = { tabId: tab.id };
   if (onSat) await chrome.scripting.executeScript({ target, files: ['bridge.js'] });  // isolated world: talks to this worker
-  await chrome.scripting.executeScript({ target, files: onSat ? ['mmt-validate.js', 'mtvalidate.js', 'engine.js'] : ['engine.js'], world: 'MAIN' });
+  await chrome.scripting.executeScript({ target, files: onSat ? ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'] : ['engine.js'], world: 'MAIN' });
 });
 
 // Deck downloads are kept here briefly and handed to the page in chunks (messages have a size limit).

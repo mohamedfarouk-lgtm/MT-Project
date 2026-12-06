@@ -1,0 +1,9 @@
+{
+  "name": "deck-to-mt-sat-editor",
+  "private": true,
+  "description": "Builds ../extension/sat-editor.js: the Session Authoring Tool's own slide-code writer and canvas editor, taken from its frontend release (see build.sh)",
+  "devDependencies": {
+    "acorn": "^8.14.0",
+    "eslint-scope": "^8.2.0"
+  }
+}
