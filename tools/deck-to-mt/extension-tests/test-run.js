@@ -102,10 +102,19 @@ const OLD_SVG = `<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:i="&ns_ai;" viewBox="0 0 10 10"><switch><foreignObject requiredExtensions="&ns_ai;" width="1" height="1"><i:pgfRef/></foreignObject><g><rect width="10" height="10"/></g></switch><i:pgf>DATA</i:pgf></svg>`;
 let lastActivity = Date.now();
 const norm = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\d+/g, 'd2m-KEY');
+// HANG=lost|landed|stop (v1.31.3, Mohamed): the first slide save never answers. lost: it never reached the draft; landed: it
+// did, only the answer never came; stop: the person presses Stop while it hangs. A hung call ends only if the page cancels it.
+let hung = 0, hungAt = 0;
 w.fetch = async (input, init = {}) => {
   lastActivity = Date.now();
   await new Promise(r => realSetTimeout(r, 15));  // like a server: each call takes a moment
   const url = String(input), method = (init.method || 'GET').toUpperCase();
+  if (process.env.HANG && !hung && url.includes('/new-session/slide-widget/save')) {
+    hung = 1; hungAt = calls.length; calls.push('POST SAT/new-session/slide-widget/save (no answer)');
+    if (process.env.HANG === 'landed') { const b = JSON.parse(init.body); sess.items.push({ kind: 'slide', slideId: b.slideId, inRecapZone: !!b.inRecapZone }); sess.slideRefs[b.slideId] = { slideId: b.slideId }; saves.push(b); }
+    if (process.env.HANG === 'stop') realSetTimeout(() => root().querySelector('#d2m-stop').click(), 300);
+    return new Promise((res, rej) => { if (init.signal) init.signal.addEventListener('abort', () => rej(new w.DOMException('The operation was aborted.', 'AbortError'))); });
+  }
   if (/docs\.google\.com\/presentation\/d\/[\w-]+\/export\/pptx/.test(url)) { calls.push('GET deck export'); return userscript ? new Response('', { status: 403 }) : new Response(deckBytes, { status: 200 }); }  // userscript: like a Nagwa-only deck, the plain download is refused
   if (/^https:\/\/script\.google/.test(url)) { calls.push('GET comments api'); return new Response(JSON.stringify({ slides: [] }), { status: 200 }); }
   // the move tool (JSON Editor Tool): sign-in, section, question package, and the QMS update job (its multipart fields and zip are recorded)
@@ -394,6 +403,20 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : !log.some(l => /already published in QMS/.test(l)) ? 'the log does not say the updates are already published' : '';
     console.log(updIssue ? `FAIL continue after updates: ${updIssue}` : 'PASS continue after updates: already-published updates are neither sent nor published again');
   }
+  // HANG (v1.31.3): a save that never answers. lost/landed: after the time limit the tool checks the draft and retries only if
+  // the slide isn't there; every slide ends up in the session once and the run finishes. stop: Stop ends the run at once.
+  let hangIssue = '';
+  if (process.env.HANG) {
+    const slideSaves = saves.filter(b => b.addToSession).map(b => b.slideId), dup = slideSaves.filter((x, i) => slideSaves.indexOf(x) !== i);
+    const inSess = (sess.items || []).filter(x => x.kind === 'slide').map(x => x.slideId), dupS = inSess.filter((x, i) => inSess.indexOf(x) !== i);
+    const note = log.some(l => /did not answer in \d+ s/.test(l));
+    hangIssue = !hung ? 'no save was hung'
+      : process.env.HANG === 'stop' ? (!/^stopped/i.test(out.status) ? `status after Stop: ${out.status}${failed ? ` (failed at ${failed})` : ''}` : calls.slice(hungAt + 1).some(c => /^POST/.test(c)) ? `kept changing things after Stop: ${calls.slice(hungAt + 1).filter(c => /^POST/.test(c)).join(', ')}` : '')
+      : failed ? `stopped at ${failed}` : !note ? 'no note that the Session tool did not answer'
+      : dup.length || dupS.length ? `slide(s) saved twice: ${[...dup, ...dupS].join(', ')}`
+      : process.env.HANG === 'landed' && slideSaves.length !== inSess.length ? `saves ${slideSaves.length}, slides ${inSess.length}` : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
+    console.log(hangIssue ? `FAIL hung save (${process.env.HANG}): ${hangIssue}` : `PASS hung save (${process.env.HANG}): ${process.env.HANG === 'stop' ? 'Stop ends the run at once, nothing sent after it' : 'time limit, draft checked, each slide in the session once, run finished'}`);
+  }
   let audioIssue = '';
   if (process.env.DECK === 'deck-audio.pptx') {
     const pasted = qatLog.filter(l => /^insert audio/.test(l));
@@ -486,5 +509,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue ? 1 : 0);
+  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
 })();

@@ -41,6 +41,9 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.31.4: a slide's compile or save that gets no answer in 150 s is cancelled and treated as a server timeout: the draft is
+ *       checked (it may have gone through) and the call is retried only if it didn't. Stop cancels a call still waiting (not Send
+ *       to QMS or Start Export), so the run stops at once instead of hanging on “Stopping…”.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -142,12 +145,26 @@
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const texEsc = s => String(s).replace(/\\/g, '\\textbackslash{}').replace(/([&%$#_{}])/g, '\\$1').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}');
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random().toString(16).slice(2) + Date.now());
-  async function api(path, body, base = SAT) {
+  // v1.31.3 (Mohamed: stuck 105 s on a slide save): calls still waiting for an answer. Stop cancels the ones that are not
+  // critical; a call given a time limit (`limit`, ms) is cancelled when it runs out and fails like a server timeout (504),
+  // so apiPatient checks whether it went through anyway and retries only if it didn't.
+  const inflight = new Set();
+  async function api(path, body, base = SAT, limit = 0) {
     if (RUN.stop && !RUN.critical) throw stoppedHere();
     RUN.last = Date.now(); RUN.lastCall = path.split('?')[0];
-    const r = await fetch(base + path, body === undefined ? { credentials: 'include' } :
-      { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
+    const call = { ac: new AbortController(), critical: RUN.critical > 0, stopped: false, late: false };
+    const t = limit ? setTimeout(() => { call.late = true; call.ac.abort(); }, limit) : null;
+    inflight.add(call);
+    let r, j;
+    try {
+      r = await fetch(base + path, body === undefined ? { credentials: 'include', signal: call.ac.signal } :
+        { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: call.ac.signal });
+      j = await r.json().catch(e => { if (call.late || call.stopped) throw e; return {}; });
+    } catch (e) {
+      if (call.stopped) throw stoppedHere();
+      if (call.late) { const x = new Error(`${path.split('?')[0]}: the Session tool did not answer in ${Math.round(limit / 1000)} s`); x.status = 504; x.late = true; throw x; }
+      throw e;
+    } finally { clearTimeout(t); inflight.delete(call); }
     if (!r.ok || j.ok === false || j.success === false) {
       const msg = (j && (j.error || j.detail || (j.errorInfo && j.errorInfo.code))) || ('HTTP ' + r.status);
       const e = new Error(`${path}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`); e.payload = j; e.status = r.status; throw e;
@@ -158,14 +175,16 @@
   // The server sometimes times out (502/503/504), e.g. while compiling a slide. Retry, waiting longer each time.
   // Only for calls that are safe to repeat; `done()` can check whether a timed-out call actually went through.
   const BUSY = s => s === 502 || s === 503 || s === 504;
+  const CALL_LIMIT = 150000;  // a slide's compile or save that has not answered in 150 s is treated as timed out
   async function apiPatient(path, body, what, done) {
     const waits = [10, 20, 40, 60];
     for (let k = 0; ; k++) {
-      try { return await api(path, body); }
+      try { return await api(path, body, SAT, CALL_LIMIT); }
       catch (e) {
         if (!BUSY(e.status) || k >= waits.length) throw e;
-        if (done && await done().catch(() => false)) return { recovered: true };
-        log(esc(`${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`), 'warn');
+        if (done && await done().catch(() => false)) { if (e.late) log(esc(`${what}: the Session tool did not answer in ${CALL_LIMIT / 1000} s, but the draft shows it went through.`), 'warn'); return { recovered: true }; }
+        log(esc(e.late ? `${what}: the Session tool did not answer in ${CALL_LIMIT / 1000} s. Checked the draft: not there yet, so trying again in ${waits[k]} s (${k + 1}/${waits.length})…`
+          : `${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`), 'warn');
         await sleep(waits[k] * 1000);
         if (done && await done().catch(() => false)) return { recovered: true };
       }
@@ -173,7 +192,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.31.3';
+  const VERSION = 'v1.31.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2471,6 +2490,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   $('d2m-stop').onclick = () => {
     RUN.stop = true; ui.status('stopped', RUN.critical ? 'Stopping after this step…' : 'Stopping…');
     if (!RUN.critical) for (const z of [...sleepers]) if (!z.critical) z.stop(stoppedHere());
+    for (const c of [...inflight]) if (!c.critical) { c.stopped = true; c.ac.abort(); }  // v1.31.3: a call still waiting is cancelled too
     if (RUN.cancelAsk) RUN.cancelAsk();
   };
 

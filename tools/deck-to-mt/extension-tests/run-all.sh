@@ -22,6 +22,9 @@ DECK=deck-reuse.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E --dry
 DECK=deck-listen.pptx run node $T/test-run.js $E
 CLEAR=1 run node $T/test-run.js $E
+HANG=lost run node $T/test-run.js $E     # v1.31.3: a save that never answers → time limit, draft checked, retried
+HANG=landed run node $T/test-run.js $E
+HANG=stop run node $T/test-run.js $E
 CLEAR=1 CLEAR_SID=999999999999 run node $T/test-run.js $E
 TOOL_RELEASE=999.abcdef12 run node $T/test-run.js $E --dry
 TOOL_RELEASE="$(grep -oE 'release: "[^"]+"' $E/sat-editor.js | cut -d'"' -f2)" run node $T/test-run.js $E --dry
