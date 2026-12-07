@@ -19,6 +19,10 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
 
+## Deck formats added in v1.30
+- **Listen-and-repeat slides** (a word list with pictures on both sides: 3+2, 3+3, 4+4 or any other count) are drawn like the deck.
+- **Coloured letters** (for example the silent e in red) keep their colour on the slide. Black, greys and theme colours stay plain.
+
 ## Deck formats added in v1.29
 - **Reuse a slide from another session:** on the slide write `slide_id: <its 12-digit ID>` and, under it, `source_session_id: <the metasession ID it is in>`. The slide is copied into the session as it is (the Session tool's own add-slide). A 12-digit `slide_id` without its `source_session_id` is listed in the writer's report, and the slide is built from what the deck shows. (The session can't go on the `slide_id` line itself: the quality team's rules accept only 12 digits, 12 digits.N or `new` there.)
 - **Word cards without boxes** (a word above each picture, a sentence below, 2 or more side by side) are drawn like the deck, as card slides are.

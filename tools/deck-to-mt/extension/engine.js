@@ -161,7 +161,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.29';
+  const VERSION = 'v1.30';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -403,6 +403,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (!sz && t.trim() && pr && +pr.getAttribute('sz')) sz = +pr.getAttribute('sz') / 100;
       text += t; let h = esc(t), x = texEsc(t);
       if (t.trim()) { if (b) { h = `<strong>${h}</strong>`; x = `\\textbf{${x}}`; } if (i) { h = `<em>${h}</em>`; x = `\\textit{${x}}`; } }
+      // v1.30 coloured letters (“Listen and repeat”: the silent e in red): a clearly coloured run keeps its colour, written as the
+      // Session tool writes colour (its palette name, else [HTML]); black, greys and theme colours stay plain
+      const fill = pr && [...pr.children].find(c => c.localName === 'solidFill'), rgb = fill && [...fill.children].find(c => c.localName === 'srgbClr');
+      const hex = rgb ? String(rgb.getAttribute('val') || '').toUpperCase() : '';
+      if (t.trim() && /^[0-9A-F]{6}$/.test(hex)) {
+        const ch = [0, 2, 4].map(k => parseInt(hex.slice(k, k + 2), 16));
+        if (Math.max(...ch) - Math.min(...ch) > 60) { h = `<span style="color: #${hex}">${h}</span>`; x = TEX_PALETTE[hex] ? `\\textcolor{${TEX_PALETTE[hex]}}{${x}}` : `\\textcolor[HTML]{${hex}}{${x}}`; }
+      }
       html += h; tex += x;
     }
     const ppr = pEl.getElementsByTagNameNS(A, 'pPr')[0];
@@ -868,7 +876,19 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     }
     return best;
   }
-  const useAbsolute = item => !item.flowOnly && (cardFrames(item).length >= 2 || gridCols(item) >= 2) && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
+  // v1.30 pictures on both sides of a text box (“Listen and repeat”: a word list in the middle, pictures down the left and the
+  // right, 3+2, 3+3, 4+4…): true when some text box has a picture wholly to its left and one wholly to its right, 3+ in all.
+  // One column would put the words, then every picture under them.
+  function sidePics(item) {
+    const bl = item.blocks || [];
+    const pics = bl.filter(b => b.type === 'image' && b.pic && b.pic.w > 0 && b.pic.h > 0).map(b => b.pic);
+    if (pics.length < 3) return false;
+    return bl.filter(b => b.type === 'text' && geoOf(b)).map(geoOf).some(t => {
+      const L = pics.filter(g => g.x + g.w <= t.x + t.w * 0.05).length, R = pics.filter(g => g.x >= t.x + t.w * 0.95).length;
+      return L >= 1 && R >= 1 && L + R >= 3;
+    });
+  }
+  const useAbsolute = item => !item.flowOnly && (cardFrames(item).length >= 2 || gridCols(item) >= 2 || sidePics(item)) && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
   // nagwagrade: the Session tool's own rule (grades 1-3 → low, else high); it sets the text style, and a TeX override keeps what is written here
   const gradeStyle = g => { const n = parseInt(String(g ?? '').replace(/\D+/g, ''), 10); return n > 0 && n <= 3 ? 'low' : 'high'; };
   function slideDoc(meta, heading, body, grade = gradeStyle(meta.grade)) {

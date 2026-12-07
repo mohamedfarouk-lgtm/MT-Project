@@ -398,6 +398,21 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@CHOICES/s.test(editor) || !/Listen\. What is hot\?\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@ANSWER/s.test(editor) ? `audio not right after the stems: ${editor}` : '';
     if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening questions and voices, generates nothing' : 'audio: a dialogue (Tom Charon, Mum Aoede) and a one-voice audio generated after an OK, inserted after the stems before Create JSON');
   }
+  // deck-listen.pptx (v1.30): “Listen and repeat” (word list in the middle, pictures down both sides, 3+2 and 4+4) drawn like the
+  // deck; the letters written as separate runs come out as whole words with the sound in bold
+  if (process.env.DECK === 'deck-listen.pptx' && !dry) {
+    const abs = saves.filter(b => b.widgetCanvas.exportMode === 'absolute');
+    const pics = abs.map(b => b.widgetCanvas.widgets.filter(x => x.type === 'image').length);
+    const html = abs.map(b => b.widgetCanvas.widgets.filter(x => x.type === 'text').map(x => x.content.html).join(' ')).join(' ');
+    const g = failed ? `stopped at ${failed}` : abs.length !== 2 ? `${abs.length} slide(s) drawn like the deck, expected 2`
+      : JSON.stringify(pics) !== '[5,8]' ? `pictures per slide ${JSON.stringify(pics)}, expected [5,8]`
+      : !/M<strong>oo<\/strong>d/.test(html) || !/C<strong>ub<\/strong>/.test(html) ? `words or bold letters lost: ${html.replace(/<[^>]*data-d2m[^>]*>/g, '').slice(0, 300)}`
+      : !/C<strong>ub<\/strong><span style="color: #E14B3B">e<\/span>/.test(html) ? `the red silent e is not kept in the slide: ${(html.match(/C<strong>ub.{0,80}/) || [''])[0]}`
+      : !/\\textcolor\{Red\}\{e\}/.test(abs[1].tex || '') ? 'the red silent e is not in the slide code'
+      : saves.some(b => !abs.includes(b) && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout' : '';
+    console.log(g ? `FAIL listen and repeat: ${g}` : 'PASS listen and repeat: 3+2 and 4+4 pictures around the word list drawn like the deck, words whole with the sound in bold, the silent e in red');
+    if (g) process.exitCode = 1;
+  }
   // deck-reuse.pptx (v1.29): slide_id + source_session_id → the tool's add-slide (copied, not built); a 12-digit slide_id
   // without its session → built from the deck, and the writer is told
   if (process.env.DECK === 'deck-reuse.pptx') {
