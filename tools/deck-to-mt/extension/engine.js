@@ -197,7 +197,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.32.4';
+  const VERSION = 'v1.32.5';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';

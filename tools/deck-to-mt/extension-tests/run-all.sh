@@ -46,6 +46,7 @@ run node $T/test-sections.js
 run node $T/test-skips.js $E
 run node $T/test-sat.js
 run node $T/test-blocks.js $E
+run node $T/test-free-move.js $E
 run node $T/test-review-session.js $E   # v1.31.3: Check & edit slides opens the session being built
 echo "$((n-fails)) of $n checks passed"
 exit $fails
