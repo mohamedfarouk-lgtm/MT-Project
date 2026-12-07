@@ -386,17 +386,19 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     const multi = audioGen.find(g => g.path === 'generate-multi-audio'), single = audioGen.find(g => g.path === 'generate-audio');
     const editor = qatLog.find(l => /^editor /.test(l)) || '';
     audioIssue = failed ? `stopped at ${failed}` : dry
-      ? (audioGen.length ? 'a dry run generated audio' : !log.some(l => /2 listening question\(s\) have an audi_script: new02 \(slide \d+: Tom Charon, Mum Aoede\), new03 \(slide \d+: Speaker 1 Charon\)/.test(l)) ? 'dry run does not name the listening questions and their voices' : '')
-      : audioGen.length !== 2 ? `${audioGen.length} audio generated, expected 2`
+      ? (audioGen.length ? 'a dry run generated audio' : !log.some(l => /3 listening question\(s\) have an audi_script: new02 \(slide \d+: Tom Charon, Mum Aoede\), new03 \(slide \d+: Speaker 1 Charon\), new06 \(slide \d+: Speaker 1 Charon\)/.test(l)) ? 'dry run does not name the listening questions and their voices' : '')
+      : audioGen.length !== 3 ? `${audioGen.length} audio generated, expected 3`
       : !multi || JSON.stringify(multi.segments) !== JSON.stringify([{ speaker: 'Speaker 1', voice: 'Charon', transcript: 'Look! What is it?' }, { speaker: 'Speaker 2', voice: 'Aoede', transcript: 'It is a cat.' }, { speaker: 'Speaker 1', voice: 'Charon', transcript: 'It says meow.' }]) || multi.instruction !== '' ? `generate-multi-audio body ${JSON.stringify(multi)}`
-      : !single || single.transcript !== 'The sun is hot.' || single.voice !== 'Charon' ? `generate-audio body ${JSON.stringify(single)}`
+      : !single || single.transcript !== 'The sun is hot.' || single.voice !== 'Charon' || !audioGen.some(g => g.transcript === 'cake') ? `generate-audio body ${JSON.stringify(single)}`
       : !checkpoints.includes('Continue: generate audio') ? `no OK asked before generating (checkpoints: ${checkpoints.join(' / ')})`
       : !checkpoints.length || !log.length ? 'no log'
-      : (qatLog.filter(l => /^insert audio/.test(l)).length !== 2) ? `inserted: ${qatLog.filter(l => /^insert audio/.test(l)).join(' | ')}`
+      : (qatLog.filter(l => /^insert audio/.test(l)).length !== 3) ? `inserted: ${qatLog.filter(l => /^insert audio/.test(l)).join(' | ')}`
       : !/data-voice="Charon,Aoede,Charon"/.test(editor) ? `the dialogue's voices are not on its audio: ${editor}`
-      : /audi_?o?_script|It says meow|The sun is hot|D2M-AUDIO/.test(editor.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/gs, '')) ? `the script or its token is left in the question text: ${editor}`
-      : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@CHOICES/s.test(editor) || !/Listen\. What is hot\?\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@ANSWER/s.test(editor) ? `audio not right after the stems: ${editor}` : '';
-    if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening questions and voices, generates nothing' : 'audio: a dialogue (Tom Charon, Mum Aoede) and a one-voice audio generated after an OK, inserted after the stems before Create JSON');
+      : /audi_?o?_script|end_audio|It says meow|The sun is hot|D2M-AUDIO/.test(editor.replace(/<span class="audio-placeholder-wrapper">.*?<\/span>/gs, '')) ? `the script or its token is left in the question text: ${editor}`
+      : !/Listen and choose the animal\.\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@CHOICES/s.test(editor) || !/Listen\. What is hot\?\n<span class="audio-placeholder-wrapper">.*?<\/span>\n\n@ANSWER/s.test(editor) ? `audio not right after the stems: ${editor}`
+      : !/Listen and write the missing letter\.\n<span class="audio-placeholder-wrapper">.*?<\/span>\nc@BLANKke/s.test(editor) ? `the phonics audio is not where its audi_script was (between the instruction and c@BLANKke): ${editor}`
+      : !['new02', 'new03'].every(q => log.some(l => new RegExp(`question ${q}: the audi_script is not inside @STEM`).test(l))) || log.some(l => /question new06: the audi_script is not inside/.test(l)) ? 'no warning (or a wrong one) for an audi_script outside @STEM' : '';
+    if (audioIssue) console.log(`FAIL audio: ${audioIssue}`); else console.log(dry ? 'audio: dry run names the listening questions and voices, generates nothing' : 'audio: a dialogue (Tom Charon, Mum Aoede) and a one-voice audio generated after an OK, inserted after the stems before Create JSON; the phonics audio where its audi_script was, end_audio ending the script');
   }
   // deck-listen.pptx (v1.30): “Listen and repeat” (word list in the middle, pictures down both sides, 3+2 and 4+4) drawn like the
   // deck; the letters written as separate runs come out as whole words with the sound in bold

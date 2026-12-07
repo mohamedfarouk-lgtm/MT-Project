@@ -19,6 +19,9 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
 
+## Deck formats added in v1.31
+- **Listening audio where the writer puts it:** inside `@STEM` (or `@STATEMENT`), the audio goes exactly where the `audi_script:` line is, e.g. `Listen and write the missing letter.` / `audi_script: cake` / `end_audio` / `c@BLANKke`. A line `end_audio` ends the script (without it, the script runs to the next tag line). A script outside the stem still goes to the end of the stem, and the writer's report says so.
+
 ## Deck formats added in v1.30
 - **Listen-and-repeat slides** (a word list with pictures on both sides: 3+2, 3+3, 4+4 or any other count) are drawn like the deck.
 - **Coloured letters** (for example the silent e in red) keep their colour on the slide. Black, greys and theme colours stay plain.

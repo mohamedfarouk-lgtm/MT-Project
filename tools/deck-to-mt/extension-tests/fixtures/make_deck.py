@@ -5,7 +5,7 @@
    python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01).
    python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know).
    python3 make_deck.py --cards   → deck-cards.pptx (adds a flash-card slide: 4 rounded boxes, each with a picture and a label).
-   python3 make_deck.py --audio   → deck-audio.pptx (adds two new listening questions: new02, a dialogue with two voices over two lines; new03, one voice).
+   python3 make_deck.py --audio   → deck-audio.pptx (adds two new listening questions: new02, a dialogue with two voices over two lines; new03, one voice; new06, a phonics question whose audi_script sits inside @STEM and ends with end_audio).
    python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
    python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --listen  → deck-listen.pptx (v1.30: two "Listen and repeat" slides, a word list in the middle with pictures down both sides: 3+2 and 4+4).
@@ -62,6 +62,8 @@ if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-
 if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it (Farouk, 2026-12-06): audi_script: + what is said
     slide(["question_id: new02", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Listen and choose the animal.", "@CHOICES", "*A cat", "-A dog", "-A fish", "audi_script: Tom (Charon): Look! What is it? Mum (aoede): It is a cat.", "Tom: It says meow."])
     slide(["question_id: new03", "question_role: practice"], body=["type: frq", "language: en", "audi_script: The sun is hot.", "@STEM", "Listen. What is hot?", "@ANSWER", "The sun"])
+    # v1.31 (Mohamed, 2026-12-07): audi_script inside @STEM → the audio goes exactly there; end_audio ends the script, so the word after it stays question text
+    slide(["question_id: new06", "question_role: practice"], body=["type: string", "language: en", "@STEM", "Listen and write the missing letter.", "audi_script: cake", "end_audio", "c@BLANKke", "@ANSWER", "a"])
 if REPORT:  # deck-report.pptx: mistakes writers make (S21 deck: @GUILDELINES; EG G03 S08: GRAPHIC_NOTE without @)
     slide(["question_id: new04", "question_role: practice"], body=["type: string", "language: en", "@STEM", "Write the shape.", "Cub@BLANK", "GRAPHIC_NOTE: Pictogram ID: 563108023125", "@ANSWER", "e", "@GUILDELINES", "e - 1 - Correct answer."])
     slide(["question_id: new05", "question_role: practice"], body=["type: frq", "language: en", "audi_script: Tom (Bobby): Hello!", "@STEM", "Listen. Who speaks?", "@ANSWER", "Tom"])

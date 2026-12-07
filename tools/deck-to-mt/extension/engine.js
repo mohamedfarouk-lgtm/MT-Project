@@ -29,6 +29,9 @@
  * v1.27: a report for the deck's writer after a Dry run (and when a Build stops on deck problems): every problem the run
  *       found in the deck, by slide, with what to do: CSV + copy as text. New check: unknown or misspelled @TAGs in question
  *       text (the Questions tool's own tag list) and tags written without their @.
+ * v1.31: listening audio goes where its `audi_script:` line is when that line is inside @STEM / @STATEMENT (e.g. between a
+ *       phonics instruction and the word with the blank); a line `end_audio` ends the script. A script outside the stem goes
+ *       to the end of the stem as before, and the writer's report says so (Mohamed, 2026-12-07).
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -161,7 +164,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.30';
+  const VERSION = 'v1.31';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -679,15 +682,34 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     }
     return { segments: parts.map(x => ({ speaker: x.speaker, voice: x.voice, transcript: x.text, name: x.name })), errors };
   }
-  function takeAudio(lines) {
+  // v1.31 (Mohamed, 2026-12-07): the script ends at a line `end_audio` (or the next tag line), and the audio goes where the
+  // audi_script line was: a token line is left in its place (numbered from `first`, as plan numbers the audios).
+  const END_AUDIO = /^end_audio\s*:?\s*$/i;
+  function takeAudio(lines, first = 0) {
     const out = [], scripts = [];
     for (let i = 0; i < lines.length; i++) {
+      if (END_AUDIO.test(lines[i])) continue;
       if (!AUDIO_KEY.test(lines[i])) { out.push(lines[i]); continue; }
       const parts = [lines[i].replace(AUDIO_KEY, '')];
-      while (i + 1 < lines.length && !/^@[A-Z_]+/.test(lines[i + 1]) && !DECK_KEY.test(lines[i + 1])) parts.push(lines[++i]);
-      const t = parts.map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n'); if (t) scripts.push(t);
+      while (i + 1 < lines.length && !/^@[A-Z_]+/.test(lines[i + 1]) && !DECK_KEY.test(lines[i + 1]) && !END_AUDIO.test(lines[i + 1])) parts.push(lines[++i]);
+      if (i + 1 < lines.length && END_AUDIO.test(lines[i + 1])) i++;
+      const t = parts.map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+      if (t) { scripts.push(t); out.push(`⟦D2M-AUDIO-${first + scripts.length}⟧`); }
     }
     return { lines: out, scripts };
+  }
+  // the audio stays where its audi_script was when that is inside a @STEM / @STATEMENT block; otherwise it goes to the end of the
+  // first @STEM (as before v1.31) and the writer is told
+  function placeAudio(body, audios, n, qid, warnings) {
+    for (const a of audios) {
+      const tok = `⟦D2M-AUDIO-${a.n}⟧`, at = body.indexOf(tok);
+      const tag = at < 0 ? null : ([...body.slice(0, at).matchAll(/(?:^|\n)@([A-Z_]+)/gi)].pop() || [])[1];  // the block it is in: the last tag that starts a line
+      if (tag && /^(STEM|STATEMENT)$/i.test(tag)) continue;
+      if (at >= 0) body = body.replace(new RegExp(`\\n?${tok}`), '');
+      body = markAudio(body, a.n);
+      warnings.push(`Slide ${n}: question ${qid}: the audi_script is not inside @STEM, so its audio goes at the end of the stem. To place it exactly, put the audi_script line inside @STEM where the audio should be.`);
+    }
+    return body;
   }
   // the token goes at the end of the first @STEM block (else @STATEMENT, else the end of the text)
   function markAudio(body, n) {
@@ -712,7 +734,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         sec = { sectionId: secId.replace(/\D/g, ''), title: kv(lines, 'section_title') || '', type, typeGiven: !!given }; out.sections.push(sec); continue;
       }
       if (qid) {
-        const au = takeAudio(lines), audios = au.scripts.map(script => ({ n: ++audioN, script, ...audioSegments(script) }));
+        const au = takeAudio(lines, audioN), audios = au.scripts.map(script => ({ n: ++audioN, script, ...audioSegments(script) }));
         for (const a of audios) for (const e of a.errors) out.warnings.push(`Slide ${s.n}: question ${qid}: audi_script: ${e}. Fix the voice, then read the deck again (nothing is built while it is wrong).`);
         lines.splice(0, lines.length, ...au.lines);
         // multi-part question: one slide per part, ids BASE.1 … BASE.n (the base is one question)
@@ -729,7 +751,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           if (hasText && prev.text) {
             const at = typeIdx >= 0 ? typeIdx : firstTag;
             let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n');
-            for (const a of audios) body = markAudio(body, a.n);
+            body = placeAudio(body, audios, s.n, qid, out.warnings);
             if (audios.length) prev.audios = [...(prev.audios || []), ...audios];
             prev.text += '\n\n@PART\n' + body.replace(/^\n+/, '');
             const nn = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
@@ -749,7 +771,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         // rebuild the question text with blank lines before each @TAG, as the Questions tool expects (part 1 of a multi-part question starts at its @STATEMENT)
         const at = firstTag >= 0 && (typeIdx < 0 || firstTag < typeIdx) ? firstTag : typeIdx;
         let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
-        for (const a of audios) body = markAudio(body, a.n);
+        body = placeAudio(body, audios, s.n, qid, out.warnings);
         const notes = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
         const withId = notes.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length;
         const isId = isUpdate || (part === null && /^\d{12}$/.test(qid));
