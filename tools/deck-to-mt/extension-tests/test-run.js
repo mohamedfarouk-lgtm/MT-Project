@@ -380,6 +380,20 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   }
   // deck-audio.pptx (v1.22): the listening question's audio_script → the Questions tool's Generate Audio, inserted where its stem ends;
   // a dry run generates nothing; the script's lines are not in the question text
+  // deck-update.pptx + CONTINUE (v1.31.3, Mohamed): a run stopped after its updates were sent AND published, then continued:
+  // the updates are not sent again (as before) and not published again either: no second “publish it for me”, no QMS tab
+  // reopened, no second “Publish the update job…” note; the log says they are already published
+  let updIssue = '';
+  if (process.env.DECK === 'deck-update.pptx' && process.env.CONTINUE) {
+    const pubAsks = checkpoints.filter(c => /publish it for me/.test(c)).length, tabs = qmsTabs.filter(t => t !== 'closed').length;
+    const notes = log.filter(l => /Publish the update job in QMS \(Update Published Questions\) while/.test(l)).length;
+    updIssue = failed ? `stopped at ${failed}` : !continued ? 'never continued'
+      : pubAsks > 1 ? `asked ${pubAsks} times to publish the same update job`
+      : tabs > (userscript ? 1 : 0) ? `opened the update job in QMS ${tabs} time(s)`
+      : notes > (userscript ? 0 : 1) ? `told ${notes} times to publish the same update job`
+      : !log.some(l => /already published in QMS/.test(l)) ? 'the log does not say the updates are already published' : '';
+    console.log(updIssue ? `FAIL continue after updates: ${updIssue}` : 'PASS continue after updates: already-published updates are neither sent nor published again');
+  }
   let audioIssue = '';
   if (process.env.DECK === 'deck-audio.pptx') {
     const pasted = qatLog.filter(l => /^insert audio/.test(l));
@@ -494,5 +508,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue ? 1 : 0);
+  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue ? 1 : 0);
 })();

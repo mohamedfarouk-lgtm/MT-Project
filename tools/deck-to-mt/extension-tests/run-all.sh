@@ -29,15 +29,18 @@ TOOL_RELEASE=999.abcdef12 run node $T/test-run.js $E --dry
 TOOL_RELEASE="$(grep -oE 'release: "[^"]+"' $E/sat-editor.js | cut -d'"' -f2)" run node $T/test-run.js $E --dry
 DECK=deck-report.pptx EXPECT_REPORT='^9: Unknown tag @GUILDELINES → Did you mean @GUIDELINES|^9: Tag GRAPHIC_NOTE written without its @|^10: .*Bobby|^10: question new05: the audio_script is not inside @STEM|^10: question new05: write audio_script: \(not audi_script:\)|^11: A picture has no ID or link' run node $T/test-run.js $E --dry
 DECK=deck.pptx EXPECT_REPORT=none run node $T/test-run.js $E --dry
+DECK=deck-update.pptx CONTINUE=1 run node $T/test-run.js $E --stop-when '^Slide [0-9]+ \(1/'   # v1.31.3: published updates not published again
 [ -n "$EXTRA_RUNS" ] && eval "$EXTRA_RUNS"
 run node $T/test-background.js $E
 run node $T/test-userscript.js $U
 run node $T/test-run.js --userscript $U
 SKIPS=none run node $T/test-run.js --userscript $U
 CLEAR=1 run node $T/test-run.js --userscript $U
+DECK=deck-update.pptx CONTINUE=1 run node $T/test-run.js --userscript $U --stop-when '^Slide [0-9]+ \(1/'
 run node $T/test-sections.js
 run node $T/test-skips.js $E
 run node $T/test-sat.js
 run node $T/test-blocks.js $E
+run node $T/test-review-session.js $E   # v1.31.3: Check & edit slides opens the session being built
 echo "$((n-fails)) of $n checks passed"
 exit $fails
