@@ -9,7 +9,7 @@
    python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
    python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --listen  → deck-listen.pptx (v1.30: two "Listen and repeat" slides, a word list in the middle with pictures down both sides: 3+2 and 4+4).
-   python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, recap; one tagged slide that doesn't fit its layout; one unknown layout name).
+   python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
@@ -176,6 +176,16 @@ if LAYOUTS:  # deck-layouts.pptx (v1.32): the layout tag sits in the slide_id bo
     s = tagged("text_left_images_right_subtitle")  # v1.32.3: a subtitle, text left, two pictures stacked on the right
     box(s, 450000, 600000, 5200000, 2500000, ["Asking and Answering Questions", "The Question: What is this?", "The Answer: This is a bag."])
     pic(s, 6200000, 700000, 2000000, 1600000); pic(s, 6200000, 2500000, 2000000, 1600000)
+    s = tagged("writing_model_answer")  # v1.32.4: subtitle, task and model answer in three text boxes
+    box(s, 450000, 550000, 8300000, 350000, ["This is your example writing task with a possible model answer."])
+    box(s, 450000, 1000000, 8300000, 600000, ["Start your diary entry. Write the greeting and an opening sentence."])
+    box(s, 450000, 1800000, 8300000, 900000, ["Dear Diary,", "I had the most exciting day today!"])
+    s = tagged("writing_model_answer")  # v1.32.4: subtitle box, then task and model answer in one box split by a "Model answer:" line
+    box(s, 450000, 550000, 8300000, 350000, ["This is your writing task with a possible model answer."])
+    box(s, 450000, 1000000, 8300000, 2000000, ["Write about your weekend.", "Model answer:", "On Saturday, I visited my grandmother."])
+    s = tagged("writing_model_answer")  # v1.32.4: task and model answer run together: can't be split, so built the usual way and reported
+    box(s, 450000, 550000, 8300000, 350000, ["This is your example writing task with a possible model answer."])
+    box(s, 450000, 1000000, 8300000, 2000000, ["Write about your pet.", "My cat is called Mishmish."])
     s = tagged("text_left_image_right")  # doesn't fit: two pictures, so it is built the usual way
     box(s, 450000, 600000, 5000000, 1000000, ["Two pictures here."]); pic(s, 5800000, 700000, 1500000, 1500000); pic(s, 5800000, 2500000, 1500000, 1500000)
     s = tagged("picture_wall")  # not a layout name: reported, built from what the deck shows

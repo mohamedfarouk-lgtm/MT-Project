@@ -197,7 +197,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.32.3';
+  const VERSION = 'v1.32.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1176,7 +1176,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // override (absolute mode, picture widgets only, so the Session tool knows the slide's pictures). If the slide doesn't fit its
   // layout (e.g. a second picture on text_left_image_right), or the layout has no template yet, it is built the usual way and the
   // log says why. Pictures that still go to Graphic (placeholders) also use the usual way, so they can be swapped in later.
-  const LAYOUT_TEMPLATES = ['text_block', 'text_image_below', 'image_text_below', 'text_image_text', 'text_left_image_right', 'text_left_images_right', 'text_image_bottom_right',
+  const LAYOUT_TEMPLATES = ['text_block', 'text_image_below', 'image_text_below', 'text_image_text', 'text_left_image_right', 'text_left_images_right', 'text_image_bottom_right', 'writing_model_answer',
     'table_2col', 'table_3col', 'table_left_image_right', 'two_col_text', 'three_col_text', 'words_images_row', 'lines_images_right', 'word_image_card',
     'recap', 'phonics_list', 'cards_grid'];  // v1.32.1: recap, phonics_list and cards_grid from templates too (untagged slides keep the deck-copying builders)
   const LAYOUT_OWN = [];  // layouts left to the extension's own builders (none since v1.32.1)
@@ -1206,7 +1206,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const tplCol = (w, body, pos = 't') => `\\begin{minipage}[${pos}]{${w}\\textwidth}\\vspace{0pt}\\begin{center}\n${body}\n\\end{center}\\end{minipage}`;
   // the template body for one slide, or { why } when the slide doesn't fit the layout
   function templateBody(item, name, imgs) {
-    const base = layoutBase(name), sub = /_subtitle$/i.test(String(name).trim());
+    const base = layoutBase(name), sub = /_subtitle$/i.test(String(name).trim()) || base === 'writing_model_answer';  // writing_model_answer always opens with its subtitle
     const blocks = (item.blocks || []).slice().sort((a, b) => (geoOf(a) || {}).y - (geoOf(b) || {}).y || (geoOf(a) || {}).x - (geoOf(b) || {}).x);
     let texts = blocks.filter(b => b.type === 'text'), pics = blocks.filter(b => b.type === 'image'), tables = blocks.filter(b => b.type === 'table');
     if (pics.some(b => !imgs.get(b) || imgs.get(b).kind !== 'asset')) return { why: 'a picture still goes to Graphic' };
@@ -1239,6 +1239,20 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (pics.length < 2 || pics.length > 4) return { why: `${pics.length} picture(s) (the layout has 2–4; one picture is text_left_image_right)` };
         const H = Math.min(200, Math.floor((250 - 10 * (pics.length - 1)) / pics.length));
         body = `\\noindent\n\\begin{minipage}[t]{0.60\\textwidth}\n  \\vspace{0pt}\\raggedright\n${stack(texts)}\n\\end{minipage}\n\\hfill\n\\begin{minipage}[t]{0.36\\textwidth}\n  \\vspace{0pt}\\centering\n${pics.slice().sort((a, b) => g(a).y - g(b).y).map(p => `  ${tplImg(im(p), `width=\\linewidth,height=${H}pt`)}`).join('\\par\\vspace{10pt}\n')}\n\\end{minipage}`; break; }
+      case 'writing_model_answer': {  // v1.32.4: the subtitle, the task, then the model answer in the shaded box of the finished writing slides
+        if ((w = need(null, 0))) return { why: w };
+        if (pics.length > 1) return { why: `${pics.length} pictures (the layout has at most 1)` };
+        const LABEL = /^\s*(?:a\s+|possible\s+)?model\s+answer\s*(?::\s*|$)/i;  // “Model answer:” or a line that is just “Model answer”
+        let task, model;
+        const lab = texts.flatMap(t => t.ps).findIndex(p => LABEL.test(p.text) && p.text.replace(LABEL, '').length < p.text.length);
+        if (lab >= 0) {  // a “Model answer:” line: everything after it is the model answer (the label itself is dropped)
+          const all = texts.flatMap(t => t.ps), lp = all[lab], rest = lp.text.replace(LABEL, '').trim();
+          task = all.slice(0, lab); model = (rest ? [{ ...lp, tex: texEsc(rest), text: rest }] : []).concat(all.slice(lab + 1));
+        } else if (texts.length >= 2) { task = texts.slice(0, -1).flatMap(t => t.ps); model = texts[texts.length - 1].ps; }  // the model answer in its own text box (the last one)
+        else return { why: 'could not tell where the model answer starts: put it in its own text box, or start it with a “Model answer:” line' };
+        if (!task.length || !model.length) return { why: !task.length ? 'no task above the model answer' : 'no model answer' };
+        body = `\\raggedright\n${tplParas(task)}\\par\\vspace{10pt}\n\\noindent\\fcolorbox{Blue}{Grey!10}{%\n\\begin{minipage}{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule\\relax}\n\\raggedright\\vspace{6pt}\n${tplParas(model)}\n\\vspace{6pt}\n\\end{minipage}%\n}` + (pics.length ? `\\par\\vspace{8pt}\n\\begin{center}\n${tplImg(im(pics[0]), 'width=0.40\\textwidth,height=100pt')}\n\\end{center}` : '');
+        break; }
       case 'text_image_bottom_right':
         if ((w = need(1, 0))) return { why: w };
         body = `\\raggedright\n${stack(texts)}\\par\\vspace{6pt}\n\\begin{flushright}\n${tplImg(im(pics[0]), 'width=0.30\\textwidth,height=110pt')}\n\\end{flushright}`; break;
