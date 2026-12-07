@@ -1,4 +1,4 @@
-// node test-audio.js ../extension/engine.js — listening scripts (v1.22–v1.23): audi_script lines taken out of the question,
+// node test-audio.js ../extension/engine.js — listening scripts (v1.22–v1.23): audio_script lines taken out of the question,
 // speakers written `Name (Voice): words` (several on one line too), the voices the Questions tool has, its defaults.
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
@@ -28,14 +28,14 @@ ok('voice names in any case; names with spaces', r.segments[0].voice === 'Achird
 r = seg('Tom (Charon): The time is 10:30 now.');
 ok('a colon inside the words stays in the words', r.segments.length === 1 && r.segments[0].transcript === 'The time is 10:30 now.', r);
 // the script lines on the slide
-const t = m.takeAudio(['type: mcq', '@STEM', 'Listen.', 'audi_script: Tom (Charon): Hello!', 'Mum (Aoede): Hi, Tom.', 'Tom: Bye!', '@CHOICES', '*A', '-B']);
+const t = m.takeAudio(['type: mcq', '@STEM', 'Listen.', 'audio_script: Tom (Charon): Hello!', 'Mum (Aoede): Hi, Tom.', 'Tom: Bye!', '@CHOICES', '*A', '-B']);
 ok('the dialogue lines are taken out of the question, up to the next @TAG', t.lines.join('|') === 'type: mcq|@STEM|Listen.|⟦D2M-AUDIO-1⟧|@CHOICES|*A|-B' && t.scripts.length === 1 && t.scripts[0] === 'Tom (Charon): Hello!\nMum (Aoede): Hi, Tom.\nTom: Bye!', t);
-const t2 = m.takeAudio(['audio_script: Look!', 'question_role: practice']);
-ok('audio_script: is read too; a deck key ends the script', t2.scripts[0] === 'Look!' && t2.lines.join() === '⟦D2M-AUDIO-1⟧,question_role: practice', t2);
-// v1.31: the audio's place is kept (a token line where the audi_script was); end_audio ends the script, the next line is question text
-const t3 = m.takeAudio(['@STEM', 'Listen and write the missing letter.', 'AUDI_SCRIPT: cake', 'End_Audio', 'c@BLANKke', '@ANSWER', 'a'], 4);
-ok('end_audio ends the script; the token stays where the audi_script was (numbered after the earlier audios)', t3.scripts.join() === 'cake' && t3.lines.join('|') === '@STEM|Listen and write the missing letter.|⟦D2M-AUDIO-5⟧|c@BLANKke|@ANSWER|a', t3);
-const t4 = m.takeAudio(['audi_script: Tom (Charon): Hi!', 'Mum (Aoede): Hello.', 'end_audio:', 'Who speaks first?']);
+const t2 = m.takeAudio(['audi_script: Look!', 'question_role: practice']);
+ok('the old spelling audi_script: is still read; a deck key ends the script', t2.scripts[0] === 'Look!' && t2.lines.join() === '⟦D2M-AUDIO-1⟧,question_role: practice', t2);
+// v1.31: the audio's place is kept (a token line where the audio_script was); end_audio ends the script, the next line is question text
+const t3 = m.takeAudio(['@STEM', 'Listen and write the missing letter.', 'AUDIO_SCRIPT: cake', 'End_Audio', 'c@BLANKke', '@ANSWER', 'a'], 4);
+ok('end_audio ends the script; the token stays where the audio_script was (numbered after the earlier audios)', t3.scripts.join() === 'cake' && t3.lines.join('|') === '@STEM|Listen and write the missing letter.|⟦D2M-AUDIO-5⟧|c@BLANKke|@ANSWER|a', t3);
+const t4 = m.takeAudio(['audio_script: Tom (Charon): Hi!', 'Mum (Aoede): Hello.', 'end_audio:', 'Who speaks first?']);
 ok('a dialogue over two lines, then end_audio: (with a colon)', t4.scripts[0] === 'Tom (Charon): Hi!\nMum (Aoede): Hello.' && t4.lines.join('|') === '⟦D2M-AUDIO-1⟧|Who speaks first?', t4);
 console.log(fail ? `${fail} failed` : 'all passed');
 process.exit(fail ? 1 : 0);

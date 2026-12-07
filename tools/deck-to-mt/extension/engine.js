@@ -29,13 +29,15 @@
  * v1.27: a report for the deck's writer after a Dry run (and when a Build stops on deck problems): every problem the run
  *       found in the deck, by slide, with what to do: CSV + copy as text. New check: unknown or misspelled @TAGs in question
  *       text (the Questions tool's own tag list) and tags written without their @.
- * v1.31: listening audio goes where its `audi_script:` line is when that line is inside @STEM / @STATEMENT (e.g. between a
+ * v1.31: listening audio goes where its `audio_script:` line is when that line is inside @STEM / @STATEMENT (e.g. between a
  *       phonics instruction and the word with the blank); a line `end_audio` ends the script. A script outside the stem goes
  *       to the end of the stem as before, and the writer's report says so (Mohamed, 2026-12-07).
  * v1.31.1: panel cleanup (unslop-ui skill): one solid accent colour instead of gradients, no shimmer or hover lift, sentence-case
  *       section labels, no decorative icons (⇄, ■, ⬆); the hint says picture IDs come from alt text or a comment; Drive folder on hold.
  *       Dark mode: the Validate / Continue / Check & edit / Clear draft / Stop buttons get dark colours. Messages: no em dashes in
  *       the “I published …, continue” buttons; no ⏳ / ⚠ in front of lines already coloured as warnings.
+ * v1.31.2: the listening tag is `audio_script:` (Mohamed, 2026-12-07): every message says so; the old spelling `audi_script:` is
+ *       still read and the writer's report asks to change it.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -168,7 +170,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.31.1';
+  const VERSION = 'v1.31.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -634,7 +636,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return null;
   }
   const normTags = t => t.replace(/@(GRAPHIC_NOTE|ALTTEXT)\s*:\s*/g, '@$1 ');
-  // v1.22 listening questions: the writer puts `audi_script: <what is said>` on the question slide (`audio_script:` is read
+  // v1.22 listening questions: the writer puts `audio_script: <what is said>` on the question slide (`audi_script:`, the old spelling, is read
   // too). The script may go on over the next lines, up to the next tag line (`key:` or @TAG). Its lines are taken out of the
   // question text; a token marks where the audio goes (the end of the question's first @STEM, else its first @STATEMENT),
   // and is replaced by the Questions tool's own audio (Generate Audio + Insert) in a real run, or removed in a dry run.
@@ -684,7 +686,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return { segments: parts.map(x => ({ speaker: x.speaker, voice: x.voice, transcript: x.text, name: x.name })), errors };
   }
   // v1.31 (Mohamed, 2026-12-07): the script ends at a line `end_audio` (or the next tag line), and the audio goes where the
-  // audi_script line was: a token line is left in its place (numbered from `first`, as plan numbers the audios).
+  // audio_script line was: a token line is left in its place (numbered from `first`, as plan numbers the audios).
   const END_AUDIO = /^end_audio\s*:?\s*$/i;
   function takeAudio(lines, first = 0) {
     const out = [], scripts = [];
@@ -699,7 +701,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     }
     return { lines: out, scripts };
   }
-  // the audio stays where its audi_script was when that is inside a @STEM / @STATEMENT block; otherwise it goes to the end of the
+  // the audio stays where its audio_script was when that is inside a @STEM / @STATEMENT block; otherwise it goes to the end of the
   // first @STEM (as before v1.31) and the writer is told
   function placeAudio(body, audios, n, qid, warnings) {
     for (const a of audios) {
@@ -708,7 +710,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (tag && /^(STEM|STATEMENT)$/i.test(tag)) continue;
       if (at >= 0) body = body.replace(new RegExp(`\\n?${tok}`), '');
       body = markAudio(body, a.n);
-      warnings.push(`Slide ${n}: question ${qid}: the audi_script is not inside @STEM, so its audio goes at the end of the stem. To place it exactly, put the audi_script line inside @STEM where the audio should be.`);
+      warnings.push(`Slide ${n}: question ${qid}: the audio_script is not inside @STEM, so its audio goes at the end of the stem. To place it exactly, put the audio_script line inside @STEM where the audio should be.`);
     }
     return body;
   }
@@ -735,8 +737,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         sec = { sectionId: secId.replace(/\D/g, ''), title: kv(lines, 'section_title') || '', type, typeGiven: !!given }; out.sections.push(sec); continue;
       }
       if (qid) {
+        if (lines.some(l => /^audi_script\s*:/i.test(l))) out.warnings.push(`Slide ${s.n}: question ${qid}: write audio_script: (not audi_script:). It is read either way for now.`);
         const au = takeAudio(lines, audioN), audios = au.scripts.map(script => ({ n: ++audioN, script, ...audioSegments(script) }));
-        for (const a of audios) for (const e of a.errors) out.warnings.push(`Slide ${s.n}: question ${qid}: audi_script: ${e}. Fix the voice, then read the deck again (nothing is built while it is wrong).`);
+        for (const a of audios) for (const e of a.errors) out.warnings.push(`Slide ${s.n}: question ${qid}: audio_script: ${e}. Fix the voice, then read the deck again (nothing is built while it is wrong).`);
         lines.splice(0, lines.length, ...au.lines);
         // multi-part question: one slide per part, ids BASE.1 … BASE.n (the base is one question)
         const mp = qid.match(/^(.+?)\.(\d{1,2})$/), base = mp ? mp[1] : qid, part = mp ? +mp[2] : null;
@@ -762,7 +765,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         }
         if (isUpdate && !/^\d{12}$/.test(base)) { out.warnings.push(`Slide ${s.n}: question_status: update needs the question's existing 12-digit question_id (found “${qid}”), skipped.`); continue; }
         if (isUpdate && !hasText) { out.warnings.push(`Slide ${s.n}: question ${qid} is marked question_status: update but has no updated question text (“type:” line …), so it is used as it is in QMS.`); }
-        if (audios.length && !hasText) out.warnings.push(`Slide ${s.n}: question ${qid} has an audi_script but no question text (“type:” line …), so no audio is made: an existing question keeps the audio it has in QMS.`);
+        if (audios.length && !hasText) out.warnings.push(`Slide ${s.n}: question ${qid} has an audio_script but no question text (“type:” line …), so no audio is made: an existing question keeps the audio it has in QMS.`);
         if (!hasText && /^\d{12}$/.test(base)) {
           // existing question: the slide only has question_id and question_role (and maybe a picture); the question already lives in QMS
           out.items.push({ kind: 'q', n: s.n, base, slides: [s.n], id: base, tmp: null, role, text: '', notes: s.notes, sec, graphicNotes: 0, idImages: 0, toGraphic: 0, images: 0 });
@@ -2769,7 +2772,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         catch (e) { log(`Dry run: the updates need the update tool, which says: ${esc(e.message)} Open <a target="_blank" href="${JET_PAGE}">the tool</a> and sign in before the real run.`, 'warn'); }
       }
       const listening = [...newQs, ...updQs].filter(q => q.audios);
-      if (listening.length) log(`Dry run: ${listening.length} listening question(s) have an audi_script: ${listening.map(q => `<span class="mono">${esc(q.tmp || q.id)}</span> (slide ${q.n}: ${(q.audios || []).map(a => (a.segments || []).filter((x, i, all) => all.findIndex(y => y.speaker === x.speaker) === i).map(x => `${esc(x.name || x.speaker)} ${x.voice}`).join(', ')).join('; ')})`).join(', ')}. The real run asks before generating their audio with the Questions tool; the Preview below is without it.`, 'ok');
+      if (listening.length) log(`Dry run: ${listening.length} listening question(s) have an audio_script: ${listening.map(q => `<span class="mono">${esc(q.tmp || q.id)}</span> (slide ${q.n}: ${(q.audios || []).map(a => (a.segments || []).filter((x, i, all) => all.findIndex(y => y.speaker === x.speaker) === i).map(x => `${esc(x.name || x.speaker)} ${x.voice}`).join(', ')).join('; ')})`).join(', ')}. The real run asks before generating their audio with the Questions tool; the Preview below is without it.`, 'ok');
       if (newQs.length) {
         log(`Dry run: checking the ${newQs.length} new question(s) with the Questions tool's Preview (no IDs reserved, nothing sent)…`, 'h');
         const fr = await qatFrame();
@@ -2803,7 +2806,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       log('Dry run finished. Nothing was sent, published or added.', 'ok'); window.__d2m = { pl, meta }; return;
     }
     const badVoice = qs.filter(q => (q.audios || []).some(a => a.errors.length));
-    if (badVoice.length) log(`A voice in the audi_script of ${badVoice.map(q => `${esc(q.tmp || q.id)} (slide ${q.n})`).join(', ')} is not one of the Questions tool's voices (see above). Fix it, then read the deck again.`, 'err');
+    if (badVoice.length) log(`A voice in the audio_script of ${badVoice.map(q => `${esc(q.tmp || q.id)} (slide ${q.n})`).join(', ')} is not one of the Questions tool's voices (see above). Fix it, then read the deck again.`, 'err');
     if (blocked.length || termBlock || newQs.some(q => q.images) || badVoice.length) { showReport(sid); return; }
     if (!await checkpoint('read the deck and checked the plan (nothing changed yet).',
       `open session ${sid} and check that it is empty, then ${newQs.length ? `prepare the ${newQs.length} new question(s) in the Questions tool` : 'build the session'}.`,
@@ -2851,7 +2854,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           log(`Preparing ${list.length} new question(s) for section ${secId}…`, 'h');
           const text = list.map(q => q.text).join('\n---\n');
           const auds = audioItems(list, q => `question ${q.tmp} (slide ${q.n})`);
-          if (auds.length && !await checkpoint(`${auds.length} listening question(s) in section ${secId} have an audi_script: ${list.filter(q => q.audios).map(q => `<span class="mono">${esc(q.tmp)}</span>`).join(', ')}.`,
+          if (auds.length && !await checkpoint(`${auds.length} listening question(s) in section ${secId} have an audio_script: ${list.filter(q => q.audios).map(q => `<span class="mono">${esc(q.tmp)}</span>`).join(', ')}.`,
             `generate their audio with the Questions tool's Generate Audio (${voicesText(auds)}) and put it at the end of each question's stem, as its Insert Audio does. Nothing is sent to QMS yet.`,
             'generate audio', `No audio was generated and nothing was sent for section ${secId}.`)) return;
           const pv = await attempt(`Preview the new questions of section ${secId}`, async () => {
@@ -3317,7 +3320,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     // Deck question text → a readable question page: stem, lettered choices (correct one marked), answer, image notes.
     function questionTextHtml(text) {
       let out = '', tag = '', letter = 0;
-      for (const raw of String(text || '').replace(/⟦D2M-AUDIO-\d+⟧/g, '🔊 (audio from audi_script)').split('\n')) {
+      for (const raw of String(text || '').replace(/⟦D2M-AUDIO-\d+⟧/g, '🔊 (audio from audio_script)').split('\n')) {
         const l = raw.trim(); if (!l) continue;
         let m = l.match(/^type\s*:\s*(.*)$/i);
         if (m) { out += `<div class="qtype">${esc(m[1].toUpperCase())}</div>`; continue; }
@@ -3531,7 +3534,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         try {
           for (const [secId, part] of groupBy(toSend, q => q.updTo)) {
             const auds = audioItems(part, q => `question ${q.id} (slide ${q.n})`);
-            if (auds.length && !await checkpoint(`${auds.length} updated listening question(s) have an audi_script: ${part.filter(q => q.audios).map(q => `<span class="mono">${q.id}</span>`).join(', ')}.`,
+            if (auds.length && !await checkpoint(`${auds.length} updated listening question(s) have an audio_script: ${part.filter(q => q.audios).map(q => `<span class="mono">${q.id}</span>`).join(', ')}.`,
               `generate their audio with the Questions tool's Generate Audio (${voicesText(auds)}) and put it at the end of each question's stem. Nothing is sent yet.`,
               'generate audio', 'No audio was generated and no update was sent.')) return;
             await attempt(`Prepare the updated questions of section ${secId}`, async () => {

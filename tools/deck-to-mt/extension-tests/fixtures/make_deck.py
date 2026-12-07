@@ -59,11 +59,11 @@ if MORE:  # deck-more.pptx: a picture placed from a Pictogram ID, and an existin
     slide(["question_id: 888899990000.2", "question_role: practice"])
 if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-digit IDs)
     slide(["question_id: new01", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Which shape is round?", "@CHOICES", "*A circle", "-A cube", "-A square"])
-if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it (Farouk, 2026-12-06): audi_script: + what is said
-    slide(["question_id: new02", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Listen and choose the animal.", "@CHOICES", "*A cat", "-A dog", "-A fish", "audi_script: Tom (Charon): Look! What is it? Mum (aoede): It is a cat.", "Tom: It says meow."])
-    slide(["question_id: new03", "question_role: practice"], body=["type: frq", "language: en", "audi_script: The sun is hot.", "@STEM", "Listen. What is hot?", "@ANSWER", "The sun"])
-    # v1.31 (Mohamed, 2026-12-07): audi_script inside @STEM → the audio goes exactly there; end_audio ends the script, so the word after it stays question text
-    slide(["question_id: new06", "question_role: practice"], body=["type: string", "language: en", "@STEM", "Listen and write the missing letter.", "audi_script: cake", "end_audio", "c@BLANKke", "@ANSWER", "a"])
+if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it: audio_script: + what is said (v1.31.2, Mohamed: the tag is audio_script; audi_script still read, new05 keeps it)
+    slide(["question_id: new02", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Listen and choose the animal.", "@CHOICES", "*A cat", "-A dog", "-A fish", "audio_script: Tom (Charon): Look! What is it? Mum (aoede): It is a cat.", "Tom: It says meow."])
+    slide(["question_id: new03", "question_role: practice"], body=["type: frq", "language: en", "audio_script: The sun is hot.", "@STEM", "Listen. What is hot?", "@ANSWER", "The sun"])
+    # v1.31 (Mohamed, 2026-12-07): audio_script inside @STEM → the audio goes exactly there; end_audio ends the script, so the word after it stays question text
+    slide(["question_id: new06", "question_role: practice"], body=["type: string", "language: en", "@STEM", "Listen and write the missing letter.", "audio_script: cake", "end_audio", "c@BLANKke", "@ANSWER", "a"])
 if REPORT:  # deck-report.pptx: mistakes writers make (S21 deck: @GUILDELINES; EG G03 S08: GRAPHIC_NOTE without @)
     slide(["question_id: new04", "question_role: practice"], body=["type: string", "language: en", "@STEM", "Write the shape.", "Cub@BLANK", "GRAPHIC_NOTE: Pictogram ID: 563108023125", "@ANSWER", "e", "@GUILDELINES", "e - 1 - Correct answer."])
     slide(["question_id: new05", "question_role: practice"], body=["type: frq", "language: en", "audi_script: Tom (Bobby): Hello!", "@STEM", "Listen. Who speaks?", "@ANSWER", "Tom"])
