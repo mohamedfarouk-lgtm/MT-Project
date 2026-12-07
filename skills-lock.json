@@ -42,6 +42,20 @@
       "source": "DietrichGebert/ponytail",
       "sourceType": "github"
     },
+    "pptx": {
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "computedHash": "e3c37c284de3a271a7e135d0cea5ead7cfaf002b83719d72e958963ccc5dd52f",
+      "skillPath": "skills/pptx/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "requesting-code-review": {
+      "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+      "computedHash": "32bcc25e8c3315d0150f646ee0067c9d4bfbc7719c34012db9c202e17cce8a14",
+      "skillPath": "skills/requesting-code-review/SKILL.md",
+      "source": "obra/superpowers",
+      "sourceType": "github"
+    },
     "skill-creator": {
       "commit": "877b09d748b41ba6f4d6f34927e3ddf156cb3372",
       "computedHash": "5f2e0eaf04da49c61a0eb35f3e1584a5a67555d330f6fa4bdd62bd887310068a",
