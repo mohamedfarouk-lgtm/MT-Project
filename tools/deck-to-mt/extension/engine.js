@@ -38,6 +38,9 @@
  *       the “I published …, continue” buttons; no ⏳ / ⚠ in front of lines already coloured as warnings.
  * v1.31.2: the listening tag is `audio_script:` (Mohamed, 2026-12-07): every message says so; the old spelling `audi_script:` is
  *       still read and the writer's report asks to change it.
+ * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
+ *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
+ *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -170,7 +173,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.31.2';
+  const VERSION = 'v1.31.3';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1802,7 +1805,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const REVIEW_CSS = `
 #d2m-rv{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
 #d2m-rv .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
-#d2m-rv .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:linear-gradient(135deg,#4f46e5,#7c3aed 60%,#db2777);color:#fff}
+#d2m-rv .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
 #d2m-rv .top b{flex:1;font-size:14px}
 #d2m-rv .main{display:flex;flex:1;min-height:0}
 #d2m-rv .list{width:230px;overflow:auto;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
@@ -1813,7 +1816,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 #d2m-rv .bar2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
 #d2m-rv .bar2 button{border:0;border-radius:8px;padding:6px 10px;font:inherit;font-weight:600;cursor:pointer;background:var(--soft);color:var(--text)}
 #d2m-rv .bar2 button:disabled{opacity:.4;cursor:not-allowed}
-#d2m-rv .bar2 .go{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+#d2m-rv .bar2 .go{background:var(--accent);color:#fff}
 #d2m-rv .bar2 .msg{flex:1;min-width:200px;font-size:12px;color:var(--muted)}
 #d2m-rv .stage{display:flex;gap:14px;padding:12px;flex-wrap:wrap;align-items:flex-start}
 #d2m-rv .canvas{position:relative;width:min(820px,100%);aspect-ratio:16/9;background:#fff;box-shadow:0 0 0 1px #cbd5e1;overflow:visible;flex:none;color:#111;font-family:"Comic Sans MS","Segoe Print",system-ui,sans-serif}
@@ -1871,17 +1874,26 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return out.join('\n\n');
   }
   const REVIEW = { el: null };
-  async function openReview() {
-    const sid = openSessionId();
+  // v1.31.3 (Mohamed): the session to check is the one Deck → MT is building or last built here (an unfinished run of the last
+  // 12 h, e.g. waiting for Graphic after a reload), else the one the Session tool's page last had open (builds never open it)
+  function reviewSessionId() {
+    if (/^\d{12}$/.test(String(RUN.sid || ''))) return String(RUN.sid);
+    const recent = Object.entries(runsGet()).filter(([id, r]) => /^\d{12}$/.test(id) && !r.exported && !r.cleared && Date.now() - (r.at || 0) < 12 * 3600000).sort((x, y) => y[1].at - x[1].at)[0];
+    return recent ? recent[0] : openSessionId();
+  }
+  async function openReview(want) {
+    const sid = want || reviewSessionId();
     if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
     if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS; ROOT.appendChild(st); }
     if (REVIEW.el) REVIEW.el.remove();
     const el = document.createElement('div'); el.id = 'd2m-rv'; REVIEW.el = el;
-    el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><span class="mono" id="rv-sid"></span><button class="ibtn" id="rv-close" title="Close">×</button></div>
+    el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><input class="mono" id="rv-sidin" aria-label="Session ID" maxlength="12" style="width:130px;padding:4px 8px"><button class="ibtn" id="rv-go" title="Open this session" style="width:auto;padding:0 10px;font-size:12px">Open</button><button class="ibtn" id="rv-close" title="Close">×</button></div>
       <div class="main"><div class="list" id="rv-list">Loading the session…</div><div class="ed" id="rv-ed"><div class="stage"><div class="hint">Pick a slide on the left.</div></div></div></div></div>`;
     ROOT.appendChild(el);
     const q = s => el.querySelector(s);
-    q('#rv-sid').textContent = sid;
+    q('#rv-sidin').value = sid;
+    q('#rv-go').onclick = () => { const v = q('#rv-sidin').value.replace(/\D/g, ''); if (/^\d{12}$/.test(v)) openReview(v).catch(e => log(esc(e.message), 'err')); };
+    q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
     const rm = releaseMismatch();
     if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
     q('#rv-close').onclick = () => { el.remove(); REVIEW.el = null; };
@@ -3518,15 +3530,29 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (save) { try { localStorage.setItem(k, JSON.stringify(save)); } catch (e) {} return save; }
       try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; }
     }
+    // the updates QMS doesn't show yet: its question still has the old stems (or the old section, when the update moves it)
+    async function notPublished(list) {
+      const out = [];
+      for (const q of list) {
+        const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
+        const j = pq && (isObj(pq.data) ? pq.data : pq);
+        if (!j || (q.updStems && stemsOf(j) !== q.updStems) || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
+      }
+      return out;
+    }
     async function sendUpdates(list) {
       if (!list.length) return [];
       ui.stage('qms');
-      log(`Updating ${list.length} published question(s)…`, 'h');
       const memo = updMemo();
       list.forEach(q => { const m = memo[q.id]; if (m && m.fp === fingerprint(q)) { q.updJob = m.jobId; q.updStems = m.stems; q.updSent = m.to; } });
       const earlier = list.filter(q => q.updJob);
-      if (earlier.length) log(`${earlier.length} update(s) were already sent by an earlier run with this same text, so they are not sent again: ${earlier.map(q => `${q.id} (job ${esc(q.updJob)})`).join(', ')}.`, 'ok');
+      // v1.31.3 (Mohamed): updates sent by an earlier run that QMS already shows are not published (or asked about) again
+      const earlierLeft = earlier.length ? new Set(await notPublished(earlier)) : new Set();
+      const earlierDone = earlier.filter(q => !earlierLeft.has(q.id));
+      if (earlierDone.length) log(`${earlierDone.length} update(s) were sent by an earlier run and are already published in QMS, so they are not sent or published again: ${earlierDone.map(q => q.id).join(', ')}.`, 'ok');
+      if (earlierLeft.size) log(`${earlierLeft.size} update(s) were already sent by an earlier run with this same text, so they are not sent again: ${earlier.filter(q => earlierLeft.has(q.id)).map(q => `${q.id} (job ${esc(q.updJob)})`).join(', ')}.`, 'ok');
       const toSend = list.filter(q => !q.updJob);
+      if (toSend.length) log(`Updating ${toSend.length} published question(s)…`, 'h');
       if (toSend.length) {
         const email = await attempt('Check your sign-in to the update tool', jetEmail, 'The update tool is the JSON Editor Tool on this site; sign in there with your Nagwa account, then Retry.');
         const files = {};
@@ -3575,15 +3601,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         log(`Update job ${esc(jobId)} sent to QMS (${toSend.length} question(s)).`, 'ok');
       }
       const jobs = [...new Set(list.map(q => q.updJob))];
+      const pending = list.filter(q => !earlierDone.includes(q)), pendingJobs = [...new Set(pending.map(q => q.updJob))];
       list.autoPublished = false;
+      if (!pending.length) { list.autoPublished = true; return jobs; }  // all published already: nothing to publish or ask
       if (canPublish()) {
-        const opens = jobs.map((j, k) => btn(jobs.length > 1 ? `Open update job ${k + 1} in QMS` : 'Open the update job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
-        const how = await askPublish(`update job${jobs.length > 1 ? 's' : ''} ${jobs.map(esc).join(', ')} ${jobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the update${list.length > 1 ? 's' : ''} (${list.length} question(s))`, 'The update job is in QMS, unpublished.', opens);
+        const opens = pendingJobs.map((j, k) => btn(pendingJobs.length > 1 ? `Open update job ${k + 1} in QMS` : 'Open the update job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
+        const how = await askPublish(`update job${pendingJobs.length > 1 ? 's' : ''} ${pendingJobs.map(esc).join(', ')} ${pendingJobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the update${pending.length > 1 ? 's' : ''} (${pending.length} question(s))`, 'The update job is in QMS, unpublished.', opens);
         if (!how) return null;
         if (how === 'auto') {
           list.autoPublished = true;
-          for (const j of jobs) {
-            const ids = list.filter(q => q.updJob === j).map(q => q.id);
+          for (const j of pendingJobs) {
+            const ids = pending.filter(q => q.updJob === j).map(q => q.id);
             log(`Publishing update job ${esc(j)} in QMS (${ids.length} question(s))…`);
             const r = await critical(() => qmsPublish(j, ids));
             if (r.ok) log(`Update job ${esc(j)} published in QMS.`, 'ok');
@@ -3591,21 +3619,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           }
         }
       }
-      if (!list.autoPublished) log(`Publish the update job${jobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${jobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
+      if (!list.autoPublished) log(`Publish the update job${pendingJobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${pendingJobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
       return jobs;
     }
     // before Export: every update must be published (QMS shows the new text, and the new section when it moved)
     async function updatesPublished(list, jobs) {
       const opens = () => (jobs || []).map((j, k) => btn((jobs.length > 1 ? `Open update job ${k + 1}` : 'Open the update job') + ' in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
-      const late = async () => {
-        const out = [];
-        for (const q of list) {
-          const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
-          const j = pq && (isObj(pq.data) ? pq.data : pq);
-          if (!j || (q.updStems && stemsOf(j) !== q.updStems) || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
-        }
-        return out;
-      };
+      const late = () => notPublished(list);
       let left = await late();
       for (let k = 0; k < 5 && left.length && list.autoPublished; k++) { await sleep(5000); left = await late(); }
       if (!left.length) { log(`The ${list.length} update(s) are published in QMS.`, 'ok'); return true; }
