@@ -375,10 +375,6 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : exports.length !== 1 || exports[0] < fetches[1] ? `exported ${exports.length} time(s)${exports[0] < fetches[1] ? ' before the pictures were in' : ''}`
       : JSON.stringify(previews) !== JSON.stringify([ph]) ? `recompiled ${JSON.stringify(previews)}, expected [${ph}]`
       : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
-    // v1.32: the picture waiting for Graphic is drawn as wide as a picture (60 %, as the pictures placed by ID), not 40 %
-    const phSave = saves.find(b => b.slideId === ph), phW = phSave && phSave.widgetCanvas.widgets.find(w => w.content && w.content.metadata && w.content.metadata.sourceType === 'image_placeholder');
-    const pw = !phW ? 'no placeholder saved' : phW.content.metadata.widthValue !== 60 || !/\\fbox\{\\parbox\{0\.600\\linewidth\}/.test(phSave.tex) ? `placeholder width ${phW.content.metadata.widthValue}, code ${(phSave.tex.match(/\\fbox\{\\parbox\{[^}]*\}/) || [''])[0]}` : '';
-    if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log('PASS placeholder size: as wide as a picture (60 %)');
     console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, recompiles ${ph}, exports`);
     if (g) process.exitCode = 1;
   }
@@ -418,27 +414,6 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : /\\textcolor\{[^}]*\}\{\\textcolor/.test(abs[1].tex) || (abs[1].tex.match(/\\textcolor\{Red\}\{t?e\}/g) || []).length !== 8 ? `the colour is not written once per silent e: ${(abs[1].tex.match(/.{0,20}\\textcolor.{0,30}/g) || []).join(' | ')}`
       : saves.some(b => !abs.includes(b) && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout' : '';
     console.log(g ? `FAIL listen and repeat: ${g}` : 'PASS listen and repeat: 3+2 and 4+4 pictures around the word list drawn like the deck, words whole with the sound in bold, the silent e in red');
-    if (g) process.exitCode = 1;
-  }
-  // deck-columns.pptx (v1.32): pictures beside a table (G6 S07 slide 1) drawn in the free layout and tidied like page 4 of the
-  // hand-made PDF: the 4 grid pictures one size, rows level, columns lined up, clear of the table as drawn, the pictures centred
-  // on the table's height; the smaller fifth picture keeps its size
-  if (process.env.DECK === 'deck-columns.pptx' && !dry) {
-    const abs = saves.filter(b => b.widgetCanvas.exportMode === 'absolute');
-    const ws = abs[0] ? abs[0].widgetCanvas.widgets : [], P = w => w.position, eq = (a, b) => Math.abs(a - b) < 0.05;
-    const pics = ws.filter(w => w.type === 'image').sort((a, b) => P(a).x - P(b).x || P(a).y - P(b).y), tb = ws.find(w => w.type === 'table');
-    const grid = pics.slice(0, 4), fifth = pics[4], mid = w => P(w).y + P(w).height / 2;
-    const gridMid = grid.length === 4 ? (Math.min(...grid.map(w => P(w).y)) + Math.max(...grid.map(w => P(w).y + P(w).height))) / 2 : 0;
-    const g = failed ? `stopped at ${failed}` : abs.length !== 1 ? `${abs.length} slide(s) in the free layout, expected 1`
-      : pics.length !== 5 || !tb ? `${pics.length} pictures, table ${!!tb}`
-      : !grid.every(w => eq(P(w).width, P(grid[0]).width) && eq(P(w).height, P(grid[0]).height)) ? `grid pictures not one size: ${JSON.stringify(grid.map(P))}`
-      : !eq(P(grid[0]).x, P(grid[1]).x) || !eq(P(grid[2]).x, P(grid[3]).x) || !eq(P(grid[0]).y, P(grid[2]).y) || !eq(P(grid[1]).y, P(grid[3]).y) ? `grid not lined up: ${JSON.stringify(grid.map(P))}`
-      : pics.some(w => P(w).x < P(tb).x + P(tb).width) ? `a picture overlaps the table: table ends at ${P(tb).x + P(tb).width}, pictures at ${pics.map(w => P(w).x)}`
-      : !(P(fifth).width < P(grid[0]).width) ? 'the smaller fifth picture was made the grid size'
-      : Math.abs(gridMid - mid(tb)) > 1 || Math.abs(mid(fifth) - mid(tb)) > 1 ? `not centred on the table: table ${mid(tb)}, grid ${gridMid}, fifth ${mid(fifth)}`
-      : !ws.some(w => w.type === 'text' && /Hobbies and Talents/.test(w.content.html) && P(w).y + P(w).height <= Math.min(P(tb).y, ...pics.map(x => P(x).y))) ? 'the heading is not above the table and pictures'
-      : saves.some(b => !abs.includes(b) && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout' : '';
-    console.log(g ? `FAIL pictures beside a table: ${g}` : 'PASS pictures beside a table: the 4 grid pictures one size, lined up, clear of the table, centred on it; the fifth keeps its size');
     if (g) process.exitCode = 1;
   }
   // deck-reuse.pptx (v1.29): slide_id + source_session_id → the tool's add-slide (copied, not built); a 12-digit slide_id

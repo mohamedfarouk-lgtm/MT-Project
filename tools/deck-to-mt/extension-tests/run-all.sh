@@ -21,12 +21,8 @@ DECK=deck-grid.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E --dry
 DECK=deck-listen.pptx run node $T/test-run.js $E
-<<<<<<< Updated upstream
 DECK=deck-layouts.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
-=======
-DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
->>>>>>> Stashed changes
 CLEAR=1 run node $T/test-run.js $E
 CLEAR=1 CLEAR_SID=999999999999 run node $T/test-run.js $E
 TOOL_RELEASE=999.abcdef12 run node $T/test-run.js $E --dry
@@ -39,11 +35,6 @@ run node $T/test-userscript.js $U
 run node $T/test-run.js --userscript $U
 SKIPS=none run node $T/test-run.js --userscript $U
 CLEAR=1 run node $T/test-run.js --userscript $U
-<<<<<<< Updated upstream
-=======
-DECK=deck-columns.pptx run node $T/test-run.js --userscript $U
-DECK=deck-update.pptx CONTINUE=1 run node $T/test-run.js --userscript $U --stop-when '^Slide [0-9]+ \(1/'
->>>>>>> Stashed changes
 run node $T/test-sections.js
 run node $T/test-skips.js $E
 run node $T/test-sat.js

@@ -30,7 +30,6 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 
 ## Deck formats added in v1.30
 - **Listen-and-repeat slides** (a word list with pictures on both sides: 3+2, 3+3, 4+4 or any other count) are drawn like the deck.
-- **Pictures beside a table or text box** (v1.32, e.g. a sentence table with a 2×2 grid of pictures and one more) are drawn like the deck and tidied: pictures of nearly the same size get one size, rows are level, columns lined up, kept clear of the table and centred on its height. A picture waiting for Graphic is drawn as big as the picture it stands for.
 - **Coloured letters** (for example the silent e in red) keep their colour on the slide. Black, greys and theme colours stay plain.
 
 ## Deck formats added in v1.29
