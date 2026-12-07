@@ -19,6 +19,21 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
 
+## Deck formats added in v1.33
+- **Slides built in the Session tool's own layouts, with no TeX override**, so they can be changed in the Session tool's editor (blocks moved, swapped, resized) and those changes show after compiling:
+  - **Listen and repeat** (pictures on both sides of a word list): 3 columns (left pictures / words / right pictures), words one per block, middles lined up, every picture one size.
+  - **Word cards without drawn boxes** (2–4 pictures in a row, a word above and/or a sentence below each): the Session tool's sections, one column per card; rows stay level.
+  - **A picture over each cell of a table**: the pictures go inside the cells, each sized from its cell's width.
+- Still drawn freely, with the code kept as a TeX override: **card slides with drawn boxes**, and **pictures beside a table** (the Session tool's columns pair blocks row by row, so a table and a stack of pictures can't sit side by side there). Template slides (`layout:` tags) are unchanged.
+- If the Session tool refuses to compile a structured slide, it is built the old way (drawn freely) and the log says so.
+
+## Editing window, v1.33
+- **Arrange bar** on every free slide: align left / centre / right / top / middle / bottom, same width / height / size (the first item picked is the model; pictures keep their shape), spread across / down (even gaps), and **Tidy** (nothing picked = the whole slide: pictures of nearly the same size made one size, rows levelled, columns lined up, even gaps).
+- **Pick several items**: Shift+click, or drag a box on an empty part of the slide. Dragging moves all picked items; arrows nudge them.
+- **Snap guides**: while dragging, edges and middles snap to other items and to the slide's middle; while resizing, to the size of an item of the same kind. Lines show where.
+- **Edit freely** on a slide in the Session tool's columns: turns it into a free slide (blocks start where the Session tool puts them) so it can be arranged by hand; saved with a TeX override. **Undo save** puts the columns back. Not offered for tables with pictures inside.
+- An override written by Deck → MT can be saved over again; one written by hand in the Session tool still can't.
+
 ## Deck formats added in v1.32
 - **Layout tags.** A line `layout: <name>` in a slide's `slide_id` box (under `slide_id: new`) picks the slide's layout from the **layout registry** (`layouts/LAYOUT-REGISTRY.md` in the shared Claude project). The slide's LaTeX is then written from that layout's template, which follows the finished MT slides, instead of being guessed from where things sit in the deck. Add `_subtitle` to the name when the slide's first line is a subtitle (bold, centred under the banner), e.g. `layout: table_3col_subtitle`.
 - **Layouts with a template:** `text_block`, `text_image_below`, `image_text_below`, `text_image_text`, `text_left_image_right`, `text_left_images_right` (2–4 pictures stacked on the right, v1.32.3), `text_image_bottom_right`, `writing_model_answer` (subtitle, task, model answer in a shaded box; the model answer is the last text box, or follows a `Model answer:` line; v1.32.4), `table_2col`, `table_3col`, `table_left_image_right`, `two_col_text`, `three_col_text`, `words_images_row`, `lines_images_right`, `word_image_card`. Since v1.32.1 also `recap`, `phonics_list` and `cards_grid` (untagged card and "Listen and repeat" slides are still drawn like the deck). `images_left_text_right`, `table_images`, `table_images_below` and `text_images_alternating` have no template yet.

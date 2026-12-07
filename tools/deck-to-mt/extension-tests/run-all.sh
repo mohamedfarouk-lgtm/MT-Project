@@ -21,6 +21,7 @@ DECK=deck-grid.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E --dry
 DECK=deck-listen.pptx run node $T/test-run.js $E
+DECK=deck-cells.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
@@ -47,6 +48,7 @@ run node $T/test-skips.js $E
 run node $T/test-sat.js
 run node $T/test-blocks.js $E
 run node $T/test-free-move.js $E
+run node $T/test-arrange.js $E
 run node $T/test-review-session.js $E   # v1.31.3: Check & edit slides opens the session being built
 echo "$((n-fails)) of $n checks passed"
 exit $fails

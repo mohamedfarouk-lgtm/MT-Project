@@ -197,7 +197,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.32.5';
+  const VERSION = 'v1.33';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -579,7 +579,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           const tbl = el.getElementsByTagNameNS(A, 'tbl')[0];
           const ws = [...tbl.getElementsByTagNameNS(A, 'gridCol')].map(g => +g.getAttribute('w') || 1);
           const rows = [...tbl.getElementsByTagNameNS(A, 'tr')].map(tr => [...tr.getElementsByTagNameNS(A, 'tc')].map(tc => [...tc.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text)));
-          const t = { ws, rows }; tables.push(t); blocks.push({ type: 'table', t, y: yOf(el), geo: geo(el) });
+          const hs = [...tbl.getElementsByTagNameNS(A, 'tr')].map(tr => +tr.getAttribute('h') || 0); // v1.33 row heights (pictures over cells)
+          const t = { ws, rows, hs }; tables.push(t); blocks.push({ type: 'table', t, y: yOf(el), geo: geo(el) });
         } else if (el.localName === 'grpSp') images++; // grouped drawings are not rebuilt
       }
       blocks.sort((a, b) => a.y - b.y);
@@ -860,6 +861,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   //   { kind: 'asset', src, filename, metadata }  or  { kind: 'placeholder', id, link, note, alt }
   function buildSlide(item, sectionTitle, meta, imgs = new Map()) {
     if (item.layoutTag && !item.noTemplate) { const t = buildTemplate(item, sectionTitle, meta, imgs); if (t) return t; }
+    if (!item.flowOnly && !item.noStruct && SATX()) {
+      let st = null; try { st = buildStructured(item, sectionTitle, meta, imgs); } catch (e) { console.warn('[Deck → MT] slide', item.n, 'not built in the tool\'s layouts:', e); }
+      if (st) return st;
+    }
     if (useAbsolute(item)) return buildAbsolute(item, sectionTitle, meta, imgs);
     const widgets = []; let y = 8, z = 1; const tex = [];
     let blocks = (item.blocks || item.shapes.map(ps => ({ type: 'text', ps })).concat(item.tables.map(t => ({ type: 'table', t })))).slice();
@@ -1070,6 +1075,159 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const fill = f.fill || 'FFFFFF', line = f.line || '', lw = +f.lineW || 0, arc = +f.arc || 0;
     return `<div class="rte-textbox" data-frame="tcolorbox" data-d2m-frame="1" data-d2m-fill="${fill}" data-d2m-line="${line}" data-d2m-linew="${n3(lw)}" data-d2m-arc="${n3(arc)}" data-d2m-round="${f.round === false ? 0 : 1}" style="border: ${line ? `${Math.max(1, Math.round(lw * 1.33))}px solid #${line}` : '0'}; border-radius: ${f.round === false ? 0 : 12}px; background: #${fill}; padding: 10px 12px; margin: 0;"><p><br></p></div>`;
   }
+
+  /* ---------- 3d. slides in the Session tool's own layouts (v1.33) ---------- */
+  // Mohamed (2026-12-07): the Session tool's editor keeps pictures in a row or a column the same size and lined up, and a
+  // free slide with a TeX override can't be edited there (the tool compiles the override, not the blocks). So a slide whose
+  // deck layout the tool's own layouts can tell is built in them, with no override; its code is the tool's own writer's:
+  //  - “Listen and repeat” (pictures left and right of a word list): 3 columns, one word a row between its pictures;
+  //  - word cards in rows (a word above each picture, a sentence below): one section of 2–4 columns for each row of cards;
+  //  - pictures over a table's cells: each picture inside its cell, as wide as the deck has it in that cell.
+  // Card slides (drawn boxes) and pictures stacked beside a table stay free: the tool's columns pair the blocks row by row
+  // across the columns, so a picture beside a tall table would drop below it. Layout-tagged slides (v1.32) are not changed.
+  const byY = (a, b) => geoOf(a).y - geoOf(b).y;
+  const sParas = ps => ps.filter(p => p.text.trim()).map(p => `<p${p.align && p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
+  const sFiller = () => ({ kind: 'text', html: '<p>&nbsp;</p>' }); // an empty row keeps the rows lined up (the tool's “gap” has no code yet)
+  // picture width in % of its column for a deck width (EMU) and a column (% of the text width), the same for every picture of the slide
+  const sWidth = (w, colPct) => Math.max(20, Math.min(100, Math.round(w / ABS_EMU_W * 100 / colPct * 100 / 5) * 5));
+  function sImage(im, wv) {
+    const base = { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: wv };
+    if (im.kind === 'asset') return { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...im.metadata, ...base, altText: im.metadata.altText || '' } };
+    return { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } };
+  }
+  // the deck's layout in the tool's terms: { kind, … } or null
+  function listenPlan(item) {
+    const bl = item.blocks || [], pics = bl.filter(b => b.type === 'image');
+    let best = null;
+    for (const t of bl.filter(b => b.type === 'text')) {
+      const g = t.geo, L = pics.filter(b => b.pic.x + b.pic.w <= g.x + g.w * 0.05), R = pics.filter(b => b.pic.x >= g.x + g.w * 0.95);
+      // the word list: most pictures beside it, then the tallest (a title between the top pictures has them beside it too)
+      const n = L.length + R.length;
+      if (L.length && R.length && n >= 3 && (!best || n > best.n || (n === best.n && g.h > best.t.geo.h))) best = { t, L, R, n };
+    }
+    if (!best || pics.some(b => !best.L.includes(b) && !best.R.includes(b))) return null;
+    // the title above the word list runs across the three columns, anything under it below them
+    const core = [best.t, ...best.L, ...best.R], top = best.t.geo.y, bottom = best.t.geo.y + best.t.geo.h;
+    const above = [], below = [];
+    for (const b of bl.filter(b => !core.includes(b))) { const g = geoOf(b); if (g.y + g.h <= top + g.h * 0.25) above.push(b); else if (g.y >= bottom - g.h * 0.25) below.push(b); else return null; }
+    return { kind: 'listen', t: best.t, L: best.L.sort(byY), R: best.R.sort(byY), above: above.sort(byY), below: below.sort(byY) };
+  }
+  function cardsPlan(item) {
+    const bl = item.blocks || [], pics = bl.filter(b => b.type === 'image'), mid = g => g.y + g.h / 2;
+    if (pics.length < 2 || bl.some(b => b.type === 'table')) return null;
+    const rows = [];
+    for (const p of pics.slice().sort(byY)) { const r = rows.find(r => r.some(q => Math.abs(mid(q.pic) - mid(p.pic)) < Math.max(p.pic.h, q.pic.h) * 0.35)); r ? r.push(p) : rows.push([p]); }
+    for (const r of rows) { r.sort((a, b) => a.pic.x - b.pic.x); if (r.length < 2 || r.length > 4 || r.some((b, i) => i && b.pic.x < r[i - 1].pic.x + r[i - 1].pic.w * 0.9)) return null; }
+    const cols = new Map(pics.map(p => [p, { above: [], below: [] }])), free = [];
+    for (const t of bl.filter(b => b.type === 'text')) {
+      const g = t.geo, cx = g.x + g.w / 2; let at = null, d0 = Infinity;
+      for (const p of pics) {
+        const q = p.pic; if (cx < q.x - q.w * 0.25 || cx > q.x + q.w * 1.25 || g.w > q.w * 3) continue;
+        const up = g.y + g.h <= q.y + q.h * 0.2, d = up ? q.y - (g.y + g.h) : g.y >= q.y + q.h * 0.8 ? g.y - (q.y + q.h) : Infinity;
+        if (d < q.h * 0.75 && d < d0) { d0 = d; at = { p, up }; }
+      }
+      if (at) cols.get(at.p)[at.up ? 'above' : 'below'].push(t); else free.push(t);
+    }
+    if (!rows.every(r => r.every(p => cols.get(p).above.length + cols.get(p).below.length))) return null; // word cards have their words
+    return { kind: 'cards', rows, cols, free };
+  }
+  function cellsPlan(item) {
+    const bl = item.blocks || [], tabs = bl.filter(b => b.type === 'table' && b.geo && b.t.hs && b.t.hs.length === b.t.rows.length && b.t.hs.every(h => h > 0));
+    if (!tabs.length) return null;
+    const into = new Map();
+    for (const p of bl.filter(b => b.type === 'image' && b.pic && b.pic.w > 0)) {
+      const cx = p.pic.x + p.pic.w / 2, cy = p.pic.y + p.pic.h / 2;
+      for (const tb of tabs) {
+        const g = tb.geo, W = tb.t.ws.reduce((a, c) => a + c, 0), H = tb.t.hs.reduce((a, c) => a + c, 0);
+        if (cx < g.x || cx > g.x + W || cy < g.y || cy > g.y + Math.max(H, g.h)) continue;
+        let x = g.x, c = 0; while (c < tb.t.ws.length - 1 && cx > x + tb.t.ws[c]) x += tb.t.ws[c++];
+        let y = g.y, r = 0; while (r < tb.t.hs.length - 1 && cy > y + tb.t.hs[r]) y += tb.t.hs[r++];
+        into.set(p, { tb, r, c, cw: tb.t.ws[c] }); break;
+      }
+    }
+    if (!into.size) return null;
+    const keys = [...into.values()].map(v => `${tabs.indexOf(v.tb)}:${v.r}:${v.c}`);
+    return new Set(keys).size === keys.length ? { kind: 'cells', into } : null; // one picture a cell
+  }
+  function structTex(canvas, meta, heading) {
+    const S = SATX(), r = S.slideTex(canvas, heading, 'instructional', { ...meta, newMetasessionId: String(meta.id || '') }, S.lang(meta.language || 'en'));
+    const b = /\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(r.tex || '');
+    if (!b) throw new Error('unexpected code from the writer');
+    return { tex: slideDoc(meta, heading, b[1]), assets: r.assets || [] };
+  }
+  function buildStructured(item, sectionTitle, meta, imgs) {
+    const bl = item.blocks || [];
+    if (!bl.length || cardFrames(item).length >= 2 || !bl.every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0)) return null;
+    const plan = (sidePics(item) && listenPlan(item)) || (gridCols(item) >= 2 && cardsPlan(item)) || cellsPlan(item);
+    if (!plan) return null;
+    const widgets = []; let z = 1;
+    const W = (type, content, layout) => { widgets.push({ id: uuid(), type, position: { x: 0, y: 0, width: 0, height: 0 }, angle: 0, zIndex: z++, locked: false, visible: true, style: {}, content, ...(layout ? { layout } : {}) }); };
+    // the first text, one line on top of the slide, is the subtitle, bold, as the usual build writes it (the heading bar shows the section)
+    const top = bl.slice().sort(byY)[0], isSub = b => b === top && b.type === 'text' && b.ps.length === 1 && !b.ps[0].bullet && !item.recap && bl.length > 1;
+    const pre = new RegExp('^' + String(sectionTitle || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:\\s*', 'i');
+    const T = (b, layout) => {
+      const inCol = layout && (layout.columnId != null || layout.column != null);
+      const html = isSub(b) && !inCol ? `<p><strong>${esc(b.ps[0].text.replace(pre, ''))}</strong></p>` : sParas(b.ps);
+      if (html) W('text', { kind: 'text', html }, layout);
+    };
+    const avgW = ps => ps.reduce((a, b) => a + b.pic.w, 0) / ps.length;
+    const canvas = { version: 1, canvasAspect: '16:9', exportMode: 'flow', widgets };
+    if (plan.kind === 'listen') {
+      const span = bs => Math.max(...bs.map(b => b.pic.x + b.pic.w)) - Math.min(...bs.map(b => b.pic.x));
+      const raw = [span(plan.L), plan.t.geo.w, span(plan.R)], sum = raw.reduce((a, c) => a + c, 0);
+      const pct = raw.map(v => Math.max(15, Math.round(v / sum * 92))); pct[1] = 92 - pct[0] - pct[2];
+      if (pct[1] < 15) return null;
+      const pw = avgW([...plan.L, ...plan.R]);
+      for (const b of plan.above) b.type === 'text' ? T(b) : W('table', { kind: 'table', html: tableParts(b.t).html });
+      for (const b of plan.L) { const im = imgs.get(b); if (im) W('image', sImage(im, sWidth(pw, pct[0])), { columnId: 'left' }); }
+      for (const p of plan.t.ps.filter(p => p.text.trim())) W('text', { kind: 'text', html: sParas([p]) }, { columnId: 'words' });
+      for (const b of plan.R) { const im = imgs.get(b); if (im) W('image', sImage(im, sWidth(pw, pct[2])), { columnId: 'right' }); }
+      for (const b of plan.below) b.type === 'text' ? T(b) : W('table', { kind: 'table', html: tableParts(b.t).html });
+      Object.assign(canvas, { layoutKind: 'multi-columns', layoutColumns: [{ id: 'left', widthPct: pct[0] }, { id: 'words', widthPct: pct[1] }, { id: 'right', widthPct: pct[2] }], columnVerticalAlign: 'center' });
+    } else if (plan.kind === 'cards') {
+      const sections = [], parts = [...plan.rows.map(r => ({ row: r, y: Math.min(...r.map(p => p.pic.y), ...r.flatMap(p => plan.cols.get(p).above.map(t => t.geo.y))) })), ...plan.free.map(t => ({ t, y: t.geo.y }))].sort((a, b) => a.y - b.y);
+      const pw = avgW(plan.rows.flat());
+      for (const part of parts) {
+        if (part.t) {
+          const last = sections[sections.length - 1];
+          const sec = last && last.kind === 'one-column' ? last : (sections.push({ id: `s${sections.length + 1}`, kind: 'one-column' }), sections[sections.length - 1]);
+          T(part.t, { sectionId: sec.id });
+          continue;
+        }
+        const n = part.row.length, sec = { id: `s${sections.length + 1}`, kind: ['', '', 'two-columns', 'three-columns', 'four-columns'][n] }; sections.push(sec);
+        const colPct = n === 2 ? 48 : (100 - 4 * (n - 1)) / n, up = Math.max(...part.row.map(p => plan.cols.get(p).above.length)), down = Math.max(...part.row.map(p => plan.cols.get(p).below.length));
+        part.row.forEach((p, k) => {
+          const L = n === 2 ? { sectionId: sec.id, column: k ? 'right' : 'left' } : { sectionId: sec.id, columnId: String(k) }, c = plan.cols.get(p), im = imgs.get(p);
+          const above = c.above.sort(byY), below = c.below.sort(byY);
+          for (let i = above.length; i < up; i++) W('text', sFiller(), L);
+          for (const t of above) T(t, L);
+          if (im) W('image', sImage(im, sWidth(pw, colPct)), L); else W('text', sFiller(), L);
+          for (const t of below) T(t, L);
+          for (let i = below.length; i < down; i++) W('text', sFiller(), L);
+        });
+      }
+      Object.assign(canvas, { layoutKind: 'custom', layoutSections: sections });
+    } else {
+      // pictures inside table cells: every picture of a table needs its file (a picture still with Graphic can't sit in a cell)
+      if ([...plan.into.keys()].some(p => !imgs.get(p) || imgs.get(p).kind !== 'asset')) return null;
+      for (const b of bl.filter(b => !plan.into.has(b)).sort(byY)) {
+        if (b.type === 'text') T(b);
+        else if (b.type === 'image') { const im = imgs.get(b); if (im) W('image', sImage(im, 60)); }
+        else {
+          const mine = [...plan.into].filter(([, v]) => v.tb === b);
+          const wv = mine.length ? Math.max(30, Math.min(100, Math.round(mine.reduce((a, [p, v]) => a + p.pic.w / v.cw, 0) / mine.length * 100 / 5) * 5)) : 0;
+          W('table', { kind: 'table', html: tableParts(b.t, (r, c) => {
+            const hit = mine.find(([, v]) => v.r === r && v.c === c); if (!hit) return '';
+            const im = imgs.get(hit[0]), alt = esc(im.metadata.altText || '');
+            return `<p style="text-align: center"><img class="uploaded-image" src="${esc(im.src)}" alt="${alt}" style="width: ${wv}%" data-img-width="${wv}" data-img-width-unit="%" data-img-align="center" data-img-alt="${alt}"></p>`;
+          }).html });
+        }
+      }
+      canvas.layoutKind = 'column';
+    }
+    const heading = item.recap ? 'Recap' : sectionTitle, { tex, assets } = structTex(canvas, meta, heading);
+    return { widgetCanvas: canvas, tex, assets, structured: plan.kind, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap };
+  }
   // ---- slide items → code: the one writer for card slides, used by the build and by the editing window.
   // Every widget becomes one \put at its position (the tool's own absolute layout: x and width in % of the slide
   // width, y and height in % of its height), in widget order (the order the server numbers the picture files in).
@@ -1158,11 +1316,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const rowsT = rows.map(r => [...r, ...Array(n - r.length).fill('')].map(c => c || '\\strut').join(' & ') + ' \\\\\n\\hline').join('\n');
     return `{\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{|${spec.join('|')}|}\n\\hline\n${rowsT}\n\\end{tabular}}`;
   }
-  function tableParts(t) {
+  function tableParts(t, add = () => '') { // add(row, col): extra HTML for a cell (v1.33: a picture inside it)
     const tot = t.ws.reduce((a, c) => a + c, 0); const ws = t.ws.map(w => Math.round(w / tot * 10000)); ws[ws.length - 1] = 10000 - ws.slice(0, -1).reduce((a, c) => a + c, 0);
     const cg = ws.map(w => `<col style="width: ${(w / 100).toFixed(4)}%">`).join('');
     const cell = ps => ps.map(p => p.html).join('<br>') || '<br>';
-    const rowsH = t.rows.map((r, i) => '<tr>' + r.map(c => `<td style="vertical-align: middle" data-cell-id="tc_${uuid()}">${i === 0 ? `<strong>${cell(c)}</strong>` : cell(c)}</td>`).join('') + '</tr>').join('');
+    const inCell = (c, i, j) => {
+      const ex = add(i, j), h = i === 0 ? `<strong>${cell(c)}</strong>` : cell(c);
+      return ex ? (c.length ? `<p>${h}</p>` : '') + ex : h;
+    };
+    const rowsH = t.rows.map((r, i) => '<tr>' + r.map((c, j) => `<td style="vertical-align: middle" data-cell-id="tc_${uuid()}">${inCell(c, i, j)}</td>`).join('') + '</tr>').join('');
     const n = ws.length, base = `(\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth))`;
     const spec = ws.slice(0, -1).map(w => `>{\\raggedright\\arraybackslash}m{\\dimexpr${base}*${w}/10000\\relax}`);
     spec.push(`>{\\raggedright\\arraybackslash}m{\\dimexpr\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth)${ws.slice(0, -1).map(w => `-\\dimexpr${base}*${w}/10000\\relax`).join('')}\\relax}`);
@@ -2150,7 +2312,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 #d2m-rv .err{color:#b91c1c;white-space:pre-wrap;font-size:12px}
 #d2m-rv .lowbar{margin:8px 12px 0;padding:8px 10px;border-radius:8px;background:#e0f2fe;color:#075985;font-size:12px}#d2m-rv .lowbar button{margin-left:8px;border:0;border-radius:6px;padding:4px 8px;background:#0284c7;color:#fff;font-weight:600;cursor:pointer}
 #d2m-rv .sw{display:inline-flex;gap:3px;align-items:center}#d2m-rv .bar2 .swb{width:16px;height:16px;padding:0;border-radius:50%;box-shadow:0 0 0 1px #cbd5e1}
-#d2m-rv .w.locked{cursor:not-allowed}#d2m-rv .w.locked::after{content:"🔒";position:absolute;right:2px;top:2px;font-size:11px}`;
+#d2m-rv .w.locked{cursor:not-allowed}#d2m-rv .w.locked::after{content:"🔒";position:absolute;right:2px;top:2px;font-size:11px}
+#d2m-rv .guide{position:absolute;pointer-events:none;z-index:9999}#d2m-rv .guide.x{top:0;bottom:0;width:0;border-left:1px dashed #db2777}#d2m-rv .guide.y{left:0;right:0;height:0;border-top:1px dashed #db2777}
+#d2m-rv .marq{position:absolute;border:1px solid #6366f1;background:rgba(99,102,241,.08);pointer-events:none;z-index:9998}
+#d2m-rv .arr{flex-wrap:wrap;gap:4px;align-items:center}#d2m-rv .arr .lbl{font-size:12px;color:#64748b;margin-right:2px}#d2m-rv .arr .sep{width:1px;align-self:stretch;background:#e2e8f0;margin:0 4px}`;
   const assetUrl = (p, v) => `${location.origin}${SAT}/asset?path=${encodeURIComponent(p)}&v=${encodeURIComponent(v || Date.now())}`;
   const openSessionId = () => { try { return localStorage.getItem('session-builder.last-active-session-id') || ''; } catch (e) { return ''; } };
   // the slide's stored code with a new body (the header — grade, language, session — stays as the tool wrote it)
@@ -2327,6 +2492,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   }
   const RELEASE_HINT = m => `The Session tool now runs frontend release ${esc(m.tool)}; the editing window's copy of its code is from ${esc(m.ours)}. Slides still open and save, but check each saved slide's preview, and ask for a Deck → MT update (rebuild: tools/deck-to-mt/sat/README.md, rename.mjs).`;
   const STRUCTURED = ['column', 'two-columns', 'multi-columns', 'custom'];
+  const FREE_MARK = '% Deck → MT: a free layout, written from the blocks when saved'; // v1.33 “Edit freely”, until the first save
   // the code the Session tool writes for this canvas, inside the slide's stored header
   function satSlideTex(canvas, ref, meta, sid, storedTex) {
     const S = SATX(), m = { ...(meta || {}), newMetasessionId: String(sid) };
@@ -2374,6 +2540,67 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 #d2m-rv .blk img{display:block;margin:0 auto;max-width:100%}#d2m-rv .blk .other{font-size:12px;color:#64748b}
 #d2m-rv .add{display:flex;gap:4px}#d2m-rv .add button{flex:1;border:1px dashed #cbd5e1;background:none;border-radius:6px;font-size:11px;color:#64748b;cursor:pointer;padding:2px}
 #d2m-rv .tbar{display:none;gap:4px;flex-wrap:wrap;margin:0 12px}#d2m-rv .tbar.on{display:flex}#d2m-rv .tbar button{font-size:12px}`;
+  // v1.33 “Edit freely”: a structured slide's blocks on the free canvas, roughly where the Session tool's layout puts them (its
+  // rows: a column's blocks one under another; side-by-side columns paired row by row; a picture as wide as its share of the
+  // column, as tall as its own shape makes it). Units while placing: x and widths in % of the slide's width, y and heights in
+  // the same units (the slide is 56.25 tall); turned into % of the height at the end. The whole is shrunk if it is too tall.
+  async function freeFromLayout(cv) {
+    const S = SATX(), O = S.order, vis = (cv.widgets || []).filter(w => w.visible !== false), H = ABS_H, GAP = 2;
+    const keep = w => !(w.type === 'text' && !doc(w.content && w.content.html).textContent.replace(/ /g, ' ').trim()); // empty rows (fillers) dropped
+    const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
+    // the pictures' own shapes (width / height), read from their files; 4:3 if a file doesn't answer in time
+    const shape = new Map();
+    await Promise.all(vis.filter(w => w.type === 'image' && w.content && w.content.src).map(w => new Promise(res => {
+      const im = new Image(), done = r => { shape.set(w.id, r > 0 && isFinite(r) ? r : 4 / 3); res(); };
+      const t = setTimeout(() => done(0), 1500); im.onload = () => { clearTimeout(t); done(im.naturalWidth / im.naturalHeight); }; im.onerror = () => { clearTimeout(t); done(0); };
+      im.src = assetUrl(w.content.src);
+    })));
+    const widthOf = w => { const m = (w.content && w.content.metadata) || {}; return m.widthUnit === '%' && m.widthValue > 0 ? Math.min(100, m.widthValue) : 60; };
+    const size = (w, colW) => { // [width, height] in slide units
+      if (w.type === 'image') { const wd = colW * widthOf(w) / 100; return [wd, wd / (shape.get(w.id) || 4 / 3)]; }
+      if (w.type === 'table') { const rows = ((w.content.html || '').match(/<tr/g) || []).length || 1; return [colW, rows * 5]; }
+      const b = doc(w.content.html), ps = [...b.querySelectorAll('p, li')].filter(x => x.textContent.trim()), cpl = Math.max(4, colW / 1.3);
+      const lines = (ps.length ? ps : [b]).reduce((a, x) => a + Math.max(1, Math.ceil(x.textContent.trim().length / cpl)), 0);
+      return [colW, lines * 2.9 + 1.2];
+    };
+    const out = [], center = (cv.columnVerticalAlign || 'top') === 'center';
+    let y = 1;
+    const place = (w, x, colW, top, rowH) => {
+      const [wd, ht] = size(w, colW), dx = w.type === 'image' ? (colW - wd) / 2 : 0, dy = center ? (rowH - ht) / 2 : 0;
+      out.push({ w, x: x + dx, y: top + dy, wd, ht });
+    };
+    const stack = list => { for (const w of list.filter(keep)) { const [, ht] = size(w, 100); place(w, 0, 100, y, ht); y += ht + GAP; } };
+    const rows = (cols, widths) => { // columns side by side, paired row by row, as the tool's writer pairs them
+      const n = cols.length, used = widths.reduce((a, c) => a + c, 0), gap = n > 1 ? (100 - used) / (n - 1) : 0, xs = widths.map((_, k) => widths.slice(0, k).reduce((a, c) => a + c, 0) + k * gap);
+      const lists = cols.map(c => c.filter(keep)), depth = Math.max(0, ...lists.map(l => l.length));
+      for (let r = 0; r < depth; r++) {
+        const rowH = Math.max(0, ...lists.map((l, k) => l[r] ? size(l[r], widths[k])[1] : 0));
+        lists.forEach((l, k) => { if (l[r]) place(l[r], xs[k], widths[k], y, rowH); });
+        y += rowH + GAP;
+      }
+    };
+    const even = n => { const w = (100 - 4 * (n - 1)) / n; return Array(n).fill(w); };
+    if (cv.layoutKind === 'column') stack(O.column(vis));
+    else if (cv.layoutKind === 'two-columns') { stack(O.twoFull(vis)); rows([O.twoSide(vis, 'left'), O.twoSide(vis, 'right')], [48, 48]); }
+    else if (cv.layoutKind === 'multi-columns') {
+      const cols = cv.layoutColumns || [], e = O.multiEdges(vis, cols);
+      stack(e.leading); rows(cols.map(c => O.multiColumn(vis, c.id)), cols.map(c => c.widthPct)); stack(e.trailing);
+    } else for (const sec of cv.layoutSections || []) {
+      if (sec.kind === 'one-column') stack(O.sectionOne(vis, sec.id));
+      else if (sec.kind === 'two-columns') rows([O.sectionSide(vis, sec.id, 'left'), O.sectionSide(vis, sec.id, 'right')], [48, 48]);
+      else { const n = O.sectionColumns(sec.kind); rows(Array.from({ length: n }, (_, k) => O.sectionColumn(vis, sec.id, k)), even(n)); }
+    }
+    // too tall for the slide: everything shrunk together (pictures keep their shape, on their own middles across)
+    const f = y > H - 1 ? (H - 1) / y : 1, at = new Map(out.map(o => [o.w.id, o]));
+    // the blocks keep their order in the list (the Session tool numbers picture files by it); only where they are changes
+    return (cv.widgets || []).filter(w => at.has(w.id)).map((w, k) => {
+      const { x, y: top, wd, ht } = at.get(w.id), nw = w.type === 'image' ? wd * f : wd, nx = w.type === 'image' ? x + (wd - nw) / 2 : x;
+      const c = JSON.parse(JSON.stringify(w)); delete c.layout;
+      c.position = { x: +n3(nx), y: +n3(top * f / H * 100), width: +n3(Math.max(1, nw)), height: +n3(Math.max(1, ht * f / H * 100)) };
+      c.zIndex = k + 1; c.locked = false; c.visible = true;
+      return c;
+    });
+  }
   async function editBlocks(ctx) {
     const { sid, slideId, listItem, meta, g, ed } = ctx, S = SATX();
     const low = gradeStyle(meta && meta.grade) === 'low', ref = g.slideRef || {};
@@ -2389,6 +2616,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         ${B('rv-al', '⯇', 'Align left')}${B('rv-ac', '≡', 'Align center')}${B('rv-ar', '⯈', 'Align right')}${B('rv-aj', '☰', 'Justify')}
         ${B('rv-undo', 'Undo', 'Undo (Ctrl+Z)')}${B('rv-redo', 'Redo', 'Redo (Ctrl+Shift+Z)')}
         <span class="msg" id="rv-msg">Blocks as in the Session tool (${esc(st.layoutKind)} layout): click a block to select it, type to edit, ↑ ↓ to move it, + to add one. Tables: click a cell; Shift+click to select several.</span>
+        ${B('rv-free', 'Edit freely', 'Turn this slide into a free slide to place everything yourself (with the Arrange tools). Saved with a TeX override, so the Session tool’s editor then compiles it as you placed it. Nothing changes until you save.')}
         ${B('rv-restore', 'Undo save', 'Put back the slide as it was when you opened it')}
         ${B('rv-save', 'Save &amp; compile', 'Compile with the Session tool’s own code, and save only if it compiles', 'go')}</div>
       <div class="tbar" id="rv-tbar">${B('tb-ra', '+ Row above', 'Insert a row above')}${B('tb-rb', '+ Row below', 'Insert a row below')}${B('tb-cl', '+ Column left', 'Insert a column on the left')}${B('tb-cr', '+ Column right', 'Insert a column on the right')}${B('tb-dr', '− Row', 'Delete the row')}${B('tb-dc', '− Column', 'Delete the column')}${B('tb-m', 'Merge', 'Merge the selected cells (Shift+click to select)')}${B('tb-u', 'Unmerge', 'Split a merged cell')}</div>
@@ -2397,6 +2625,18 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
     q('#rv-restore').disabled = true;
     if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
+    // v1.33 Edit freely: the same blocks on the free canvas, where the Session tool's layout puts them, to arrange by hand
+    q('#rv-free').onclick = async () => {
+      if (st.widgets.some(w => w.type === 'table' && /<img/i.test((w.content && w.content.html) || ''))) return msg('This slide has pictures inside a table: the free layout can\'t draw a table\'s pictures, so it stays in the Session tool\'s layout.', true);
+      if (st.widgets.some(w => w.type !== 'text' && w.type !== 'image' && w.type !== 'table')) return msg('This slide has blocks the free layout can\'t draw (math, a diagram…): it stays in the Session tool\'s layout.', true);
+      q('#rv-free').disabled = true; msg('Placing the blocks where the Session tool puts them…');
+      let widgets;
+      const now = JSON.parse(JSON.stringify({ layoutKind: st.layoutKind, layoutColumns: st.layoutColumns || [], layoutSections: st.layoutSections || [], columnVerticalAlign: st.columnVerticalAlign, widgets: st.widgets }));
+      try { widgets = await freeFromLayout(now); }
+      catch (e) { q('#rv-free').disabled = false; return msg(`Could not place the blocks: ${e.message}`, true); }
+      const canvas = { version: 1, canvasAspect: '16:9', exportMode: 'absolute', layoutKind: 'free', widgets, manualTexOverride: FREE_MARK };
+      editSlide(sid, slideId, listItem, meta, { g: { ...g, widgetCanvas: canvas }, backup: { widgetCanvas: g.widgetCanvas, tex: g.tex }, converted: true });
+    };
     const area = q('#rv-area');
     let sel = null;      // the selected block's id
     let typing = null;   // the block being typed in: one undo step per visit
@@ -2550,19 +2790,23 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     };
     return { st, render, save: () => q('#rv-save').onclick() };
   }
-  async function editSlide(sid, slideId, listItem, meta) {
+  // preset (v1.33): a slide already in hand, e.g. one just turned free with “Edit freely” (not saved yet): { g, backup, converted }
+  async function editSlide(sid, slideId, listItem, meta, preset) {
     const ed = REVIEW.el.querySelector('#rv-ed');
     ed.innerHTML = '<div class="stage"><div class="hint">Loading the slide…</div></div>';
     let g;
-    try { g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
-    catch (e) { ed.innerHTML = `<div class="stage"><div class="err">${esc(e.message)}</div></div>`; return; }
+    if (preset) g = preset.g;
+    else {
+      try { g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
+      catch (e) { ed.innerHTML = `<div class="stage"><div class="err">${esc(e.message)}</div></div>`; return; }
+    }
     const wc = JSON.parse(JSON.stringify(g.widgetCanvas || {})), widgets = wc.widgets || [];
     if (wc.exportMode !== 'absolute' && STRUCTURED.includes(wc.layoutKind) && !(wc.manualTexOverride || '').trim()) {
       if (SATX()) return editBlocks({ sid, slideId, listItem, meta, g, ed });
       ed.innerHTML = '<div class="stage"><div class="err">The Session tool\'s code (sat-editor.js) is not loaded: reload Deck → MT (Update), then open the slide again.</div></div>'; return;
     }
     const absolute = wc.exportMode === 'absolute', low = gradeStyle(meta && meta.grade) === 'low';
-    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex }; // the slide as it was when opened
+    const backup = preset && preset.backup ? preset.backup : { widgetCanvas: g.widgetCanvas, tex: g.tex }; // the slide as it was when opened
     let logBase = JSON.parse(JSON.stringify(widgets)); // what the edit log compares the next save with
     const logRows = changes => changes.map(c => [VERSION, String(sid), String(slideId), String((g.slideRef || {}).slideTitle || ''), String((meta && meta.grade) || ''),
       String((meta && meta.subject) || ''), absolute ? 'cards' : 'one-column', ...c].map(x => String(x).slice(0, 2000)));
@@ -2580,9 +2824,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         ${B('rv-al', '⯇', 'Align left')}${B('rv-ac', '≡', 'Align center')}${B('rv-ar', '⯈', 'Align right')}${B('rv-aj', '☰', 'Justify')}
         ${absolute ? B('rv-add', '+ Text', 'Add a text box') + B('rv-dup', 'Duplicate', 'Duplicate (Ctrl+D)') + B('rv-front', 'Front', 'Bring to front') + B('rv-back', 'Back', 'Send to back') + B('rv-lock', 'Lock', 'Lock / unlock: a locked item does not move') + B('rv-del', 'Delete', 'Delete (Delete key)') : ''}
         ${B('rv-undo', 'Undo', 'Undo (Ctrl+Z)')}${B('rv-redo', 'Redo', 'Redo (Ctrl+Shift+Z)')}
-        <span class="msg" id="rv-msg">${absolute ? 'Drag to move · corner to resize · double-click text to edit · arrows 1 % (Shift 5 %) · Ctrl+] / Ctrl+[ layers' : 'One-column slide: click a text to edit it. Tables are edited in the Session tool.'}</span>
+        <span class="msg" id="rv-msg">${absolute ? (preset && preset.converted ? 'Free layout, starting where the Session tool puts the blocks. Arrange them, then Save &amp; compile. Undo save puts the Session tool’s layout back.' : 'Drag to move · corner to resize · Shift+click or drag a box to pick several · lines show when edges or middles line up · arrows 1 % (Shift 5 %)') : 'One-column slide: click a text to edit it. Tables are edited in the Session tool.'}</span>
         ${B('rv-restore', 'Undo save', 'Put back the slide as it was when you opened it')}
         ${B('rv-save', 'Save &amp; compile', 'Compile, and save only if it compiles', 'go')}</div>
+      ${absolute ? `<div class="bar2 arr" id="rv-arr"><span class="lbl">Arrange</span>
+        ${B('ar-l', 'Left', 'Line up the left edges (one item: on the slide)')}${B('ar-c', 'Centre', 'Line up the middles, across')}${B('ar-r', 'Right', 'Line up the right edges')}
+        ${B('ar-t', 'Top', 'Line up the top edges')}${B('ar-m', 'Middle', 'Line up the middles, down')}${B('ar-b', 'Bottom', 'Line up the bottom edges')}<span class="sep"></span>
+        ${B('ar-sw', 'Same width', 'As wide as the first one picked (pictures keep their shape)')}${B('ar-sh', 'Same height', 'As tall as the first one picked (pictures keep their shape)')}${B('ar-ss', 'Same size', 'The size of the first one picked')}<span class="sep"></span>
+        ${B('ar-da', 'Spread across', 'Equal gaps between them, left to right (3 or more)')}${B('ar-dd', 'Spread down', 'Equal gaps between them, top to bottom (3 or more)')}<span class="sep"></span>
+        ${B('ar-tidy', 'Tidy', 'Pictures of about the same size made one size; rows levelled, columns lined up, gaps evened (the picked items, or the whole slide)', 'go')}</div>` : ''}
       <div class="lowbar" id="rv-low" hidden></div>
       <div class="stage"><div id="rv-area"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
     const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
@@ -2592,17 +2842,49 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     // would come out as one column (flowTex ignores widget columns), so those are not saved from the window
     // left for this view: free (absolute) slides, and flow slides with a TeX override or no block layout — those last
     // are not saved from here (their code is not written from the blocks)
-    const ownOverride = absolute && (wc.manualTexOverride || '').trim() && !widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || ''));
+    // v1.33 an override Deck → MT wrote (its code is what this window writes for these blocks: listen-and-repeat, word cards and
+    // pictures beside a table drawn by v1.29–v1.32, or a slide turned free here) is ours to rewrite; only one written by hand is kept
+    const ovBody = t => (/\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t || '') || [])[1];
+    const oursOv = () => { const o = (wc.manualTexOverride || '').trim(); return o === FREE_MARK || (absolute && ovBody(o) === absoluteTex(widgets)); };
+    const ownOverride = absolute && (wc.manualTexOverride || '').trim() && !widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || '')) && !oursOv();
     if (ownOverride) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg('This free slide has a TeX override written in the Session tool; saving here would replace it. Edit it in the Session tool.', true); }
     if (!absolute) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg((wc.manualTexOverride || '').trim() ? 'This slide uses a TeX override in the Session tool, so its code is not written from the blocks: edit it in the Session tool.' : `This slide has no block layout the window knows (“${wc.layoutKind || 'none'}”): edit it in the Session tool.`, true); }
     const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
     const past = [], future = [];
     const snap = () => { past.push(JSON.stringify(widgets)); if (past.length > 60) past.shift(); future.length = 0; };
-    const restoreFrom = (from, to) => { const h = from.pop(); if (!h) return msg('Nothing to ' + (from === past ? 'undo.' : 'redo.')); to.push(JSON.stringify(widgets)); widgets.splice(0, widgets.length, ...JSON.parse(h)); sel = null; render(); };
+    const restoreFrom = (from, to) => { const h = from.pop(); if (!h) return msg('Nothing to ' + (from === past ? 'undo.' : 'redo.')); to.push(JSON.stringify(widgets)); widgets.splice(0, widgets.length, ...JSON.parse(h)); sel = null; group = []; render(); };
     let sel = null;
     const area = q('#rv-area');
     const isFrame = w => w.type === 'text' && (() => { const f = doc(w.content.html).querySelector('[data-frame="tcolorbox"]'); return !!f && !f.textContent.trim(); })();
     const clampPos = w => { const p = w.position; for (const k of ['width', 'height']) p[k] = +n3(Math.max(5, Math.min(100, p[k]))); p.x = +n3(Math.max(0, Math.min(100 - p.width, p.x))); p.y = +n3(Math.max(0, Math.min(100 - p.height, p.y))); };
+    // v1.33 lining things up (Mohamed: pictures in a row or a column must come out the same size and level, as the Session
+    // tool's own layouts make them, not a little up or down as a free drag leaves them). Units: % of the slide's width (x)
+    // and of its height (y); the snap distances are about 6 px on an 820 px slide.
+    const SNAP_X = 0.8, SNAP_Y = 1.4;
+    const boxOf = ps => { const x = Math.min(...ps.map(p => p.x)), y = Math.min(...ps.map(p => p.y)); return { x, y, w: Math.max(...ps.map(p => p.x + p.width)) - x, h: Math.max(...ps.map(p => p.y + p.height)) - y }; };
+    function snapMove(b, others) {
+      const xs = [50, ...others.flatMap(o => { const p = o.position; return [p.x, p.x + p.width / 2, p.x + p.width]; })];
+      const ys = [50, ...others.flatMap(o => { const p = o.position; return [p.y, p.y + p.height / 2, p.y + p.height]; })];
+      const near = (vals, lines, lim) => { let r = null; for (const v of vals) for (const l of lines) { const d = l - v; if (Math.abs(d) <= lim && (!r || Math.abs(d) < Math.abs(r.d))) r = { d, l }; } return r; };
+      const sx = near([b.x, b.x + b.w / 2, b.x + b.w], xs, SNAP_X), sy = near([b.y, b.y + b.h / 2, b.y + b.h], ys, SNAP_Y);
+      return { x: b.x + (sx ? sx.d : 0), y: b.y + (sy ? sy.d : 0), lines: { x: sx ? sx.l : null, y: sy ? sy.l : null } };
+    }
+    function snapSize(w, wd, ht, k, others) { // k: the picture's shape kept (0 = free)
+      const same = others.filter(o => o.type === w.type), p = w.position;
+      const ow = same.find(o => Math.abs(o.position.width - wd) <= SNAP_X), oh = !ow && same.find(o => Math.abs(o.position.height - ht) <= SNAP_Y);
+      if (ow) { wd = ow.position.width; if (k) ht = wd / 100 / k / 0.5625 * 100; }
+      else if (oh) { ht = oh.position.height; if (k) wd = ht / 100 * 0.5625 * k * 100; }
+      return { wd, ht, lines: { x: ow ? p.x + wd : null, y: oh ? p.y + ht : null } };
+    }
+    function guides(lines) {
+      area.querySelectorAll('.guide').forEach(x => x.remove());
+      if (!lines) return;
+      for (const [k, v] of Object.entries(lines)) {
+        if (v == null) continue;
+        const gd = document.createElement('div'); gd.className = 'guide ' + k;
+        Object.assign(gd.style, k === 'x' ? { left: v + '%' } : { top: v + '%' }); area.appendChild(gd);
+      }
+    }
     // grades 1–3: offer to turn the slide's bold into Blue (the build writes bold, as the deck has it)
     function lowBar() {
       const el = q('#rv-low'); if (!low) return;
@@ -2611,7 +2893,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       el.innerHTML = `Grade ${esc(String(meta.grade))}: the slide font for grades 1–3 has no bold, so bold text is coloured the Session tool’s Blue instead. This slide has ${n} bold part${n > 1 ? 's' : ''}. <button id="rv-blue">Make them blue</button>`;
       el.querySelector('#rv-blue').onclick = () => { snap(); for (const w of widgets) if (w.type === 'text') w.content.html = boldToBlue(w.content.html).html; render(); msg('Bold changed to Blue. Save & compile to apply it.'); };
     }
-    function select(w) { sel = w; area.querySelectorAll('.w').forEach(x => x.classList.toggle('sel', !!w && x.dataset.id === w.id)); if (absolute) q('#rv-lock').textContent = w && w.locked ? 'Unlock' : 'Lock'; }
+    // v1.33 several items can be picked (Shift+click, or a box dragged on the slide); the first picked is the one “Same …” matches
+    let group = [];
+    const mark = () => area.querySelectorAll('.w').forEach(x => x.classList.toggle('sel', group.some(w => w.id === x.dataset.id)));
+    function select(w, add) {
+      if (add && w) group = group.includes(w) ? group.filter(x => x !== w) : [...group, w]; else group = w ? [w] : [];
+      sel = group[group.length - 1] || null; mark();
+      if (absolute) q('#rv-lock').textContent = sel && sel.locked ? 'Unlock' : 'Lock';
+    }
     function render() {
       area.innerHTML = ''; lowBar();
       if (!absolute) {
@@ -2627,7 +2916,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       area.className = 'canvas';
       const W = area.clientWidth || 820, fs = W * 0.024;
       for (const w of widgets) {
-        const d = document.createElement('div'); d.className = 'w' + (w === sel ? ' sel' : '') + (w.locked ? ' locked' : ''); d.dataset.id = w.id;
+        const d = document.createElement('div'); d.className = 'w' + (group.includes(w) ? ' sel' : '') + (w.locked ? ' locked' : ''); d.dataset.id = w.id;
         const p = w.position; Object.assign(d.style, { left: p.x + '%', top: p.y + '%', width: p.width + '%', height: p.height + '%', zIndex: w.zIndex || 1 });
         if (w.type === 'image') d.innerHTML = w.content.src ? `<img src="${assetUrl(w.content.src)}" alt="">` : '<div class="ph">waiting for Graphic</div>';
         else if (w.type === 'table') { d.innerHTML = w.content.html; d.style.fontSize = fs * 0.8 + 'px'; d.style.overflow = 'hidden'; }
@@ -2649,27 +2938,43 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const h = document.createElement('i'); h.className = 'h'; d.appendChild(h);
         d.addEventListener('pointerdown', e => {
           if (e.target.closest('[contenteditable=true]')) return;
-          select(w); ed.focus({ preventScroll: true });
+          ed.focus({ preventScroll: true }); e.stopPropagation();
+          if (e.shiftKey) { select(w, true); e.preventDefault(); return; } // Shift+click: add to (or take out of) the picked items
+          if (!group.includes(w)) select(w); else { sel = w; q('#rv-lock').textContent = w.locked ? 'Unlock' : 'Lock'; }
           if (w.locked) { msg('This item is locked. Press Unlock to move it.'); return; }
           const r = area.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, p0 = { ...w.position }, resize = e.target === h;
           const keepShape = w.type === 'image' && ((w.content.metadata || {}).lockAspect !== false) && p0.width > 0 && p0.height > 0;
+          // a drag moves every picked item that isn't locked, as one block; the corner resizes only the item it belongs to
+          const movers = resize ? [w] : group.filter(x => !x.locked), p0s = new Map(movers.map(x => [x, { ...x.position }]));
+          const others = widgets.filter(x => !movers.includes(x) && x.visible !== false);
           let moved = false;
           const mv = ev => {
             const dx = (ev.clientX - sx) / r.width * 100, dy = (ev.clientY - sy) / r.height * 100;
             if (!moved) { if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 3) return; snap(); moved = true; }
             if (resize) {
               let wd = Math.max(5, Math.min(100 - p0.x, p0.width + dx)), ht = Math.max(5, Math.min(100 - p0.y, p0.height + dy));
+              const k = keepShape ? (p0.width / 100) / (p0.height / 100 * 0.5625) : 0;
               if (keepShape) { // the tool's rule: the shape of the box is kept (in slide units: % of width vs % of height)
-                const k = (p0.width / 100) / (p0.height / 100 * 0.5625);
                 if (Math.abs(dx) > Math.abs(dy) * 0.5625) ht = wd / 100 / k / 0.5625 * 100; else wd = ht / 100 * 0.5625 * k * 100;
                 if (p0.x + wd > 100) { wd = 100 - p0.x; ht = wd / 100 / k / 0.5625 * 100; }
                 if (p0.y + ht > 100) { ht = 100 - p0.y; wd = ht / 100 * 0.5625 * k * 100; }
               }
+              // v1.33 the size snaps to an item of the same kind that is nearly as wide or as tall
+              const s = snapSize(w, wd, ht, k, others); wd = s.wd; ht = s.ht; guides(s.lines);
               w.position.width = wd; w.position.height = ht;
-            } else { w.position.x = Math.max(0, Math.min(100 - p0.width, p0.x + dx)); w.position.y = Math.max(0, Math.min(100 - p0.height, p0.y + dy)); }
-            Object.assign(d.style, { left: w.position.x + '%', top: w.position.y + '%', width: w.position.width + '%', height: w.position.height + '%' });
+              Object.assign(d.style, { width: wd + '%', height: ht + '%' });
+            } else {
+              // v1.33 the block's edges and middles snap to the other items' edges and middles and to the slide's middle
+              const b0 = boxOf([...p0s.values()]);
+              const s = snapMove({ x: Math.max(0, Math.min(100 - b0.w, b0.x + dx)), y: Math.max(0, Math.min(100 - b0.h, b0.y + dy)), w: b0.w, h: b0.h }, others);
+              guides(s.lines);
+              for (const [x, p] of p0s) {
+                x.position.x = p.x + s.x - b0.x; x.position.y = p.y + s.y - b0.y;
+                const el = area.querySelector(`.w[data-id="${x.id}"]`); if (el) Object.assign(el.style, { left: x.position.x + '%', top: x.position.y + '%' });
+              }
+            }
           };
-          const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); if (moved) clampPos(w); };
+          const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); guides(null); if (moved) movers.forEach(clampPos); };
           document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
         });
         area.appendChild(d);
@@ -2689,18 +2994,123 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     q('#rv-redo').onclick = () => restoreFrom(future, past);
     const picNote = 'Pictures cannot be added, deleted or duplicated here: the Session tool numbers picture files by their order, and a change can put one picture in place of another. Do that in the Session tool.';
     const actions = {
-      duplicate() { if (!sel) return msg('Select an item first.'); if (sel.type === 'image') return msg(picNote, true); snap(); const c = JSON.parse(JSON.stringify(sel)); c.id = uuid(); c.position.x = Math.min(95, c.position.x + 2); c.position.y = Math.min(95, c.position.y + 2); c.zIndex = Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1; clampPos(c); widgets.push(c); sel = c; render(); },
-      remove() { if (!sel) return msg('Select an item first.'); if (sel.type === 'image') return msg(picNote, true); snap(); widgets.splice(widgets.indexOf(sel), 1); sel = null; render(); },
+      duplicate() { if (!sel) return msg('Select an item first.'); if (sel.type === 'image') return msg(picNote, true); snap(); const c = JSON.parse(JSON.stringify(sel)); c.id = uuid(); c.position.x = Math.min(95, c.position.x + 2); c.position.y = Math.min(95, c.position.y + 2); c.zIndex = Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1; clampPos(c); widgets.push(c); group = [c]; sel = c; render(); },
+      remove() {
+        if (!group.length) return msg('Select an item first.'); if (group.some(x => x.type === 'image')) return msg(picNote, true);
+        snap(); for (const x of group) widgets.splice(widgets.indexOf(x), 1); group = []; sel = null; render();
+      },
       layer(step) { if (!sel) return; const order = [...widgets].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0)), i = order.indexOf(sel), o = order[i + step]; if (!o) return; snap(); [sel.zIndex, o.zIndex] = [o.zIndex, sel.zIndex]; render(); },
       edge(front) { if (!sel) return msg('Select an item first.'); snap(); const zs = widgets.map(x => x.zIndex || 0); sel.zIndex = front ? Math.max(...zs) + 1 : Math.min(...zs) - 1; const order = [...widgets].sort((a, b) => a.zIndex - b.zIndex); order.forEach((x, k) => { x.zIndex = k + 1; }); render(); },
-      lock() { if (!sel) return msg('Select an item first.'); snap(); sel.locked = !sel.locked; render(); select(sel); },
-      nudge(dx, dy) { if (!sel || sel.locked) return; snap(); sel.position.x += dx; sel.position.y += dy; clampPos(sel); render(); },
+      lock() { if (!sel) return msg('Select an item first.'); snap(); const to = !sel.locked; for (const x of group) x.locked = to; render(); q('#rv-lock').textContent = to ? 'Unlock' : 'Lock'; },
+      nudge(dx, dy) {
+        const ms = group.filter(x => !x.locked); if (!ms.length) return; snap();
+        const b = boxOf(ms.map(x => x.position)), ddx = Math.max(-b.x, Math.min(100 - b.x - b.w, dx)), ddy = Math.max(-b.y, Math.min(100 - b.y - b.h, dy));
+        for (const x of ms) { x.position.x += ddx; x.position.y += ddy; clampPos(x); } render();
+      },
+      // v1.33 Arrange: line up, one size, even gaps, tidy. One item picked: lined up on the slide itself.
+      align(kind) {
+        const ws = group.filter(x => !x.locked); if (!ws.length) return msg('Pick the items first: click one, Shift+click more, or drag a box around them.');
+        const one = ws.length === 1, b = one ? { x: 0, y: 0, w: 100, h: 100 } : boxOf(ws.map(x => x.position));
+        snap();
+        for (const x of ws) {
+          const p = x.position;
+          if (kind === 'l') p.x = b.x; else if (kind === 'r') p.x = b.x + b.w - p.width; else if (kind === 'c') p.x = b.x + b.w / 2 - p.width / 2;
+          else if (kind === 't') p.y = b.y; else if (kind === 'b') p.y = b.y + b.h - p.height; else if (kind === 'm') p.y = b.y + b.h / 2 - p.height / 2;
+          clampPos(x);
+        }
+        render(); msg(`${ws.length} item${ws.length > 1 ? 's' : ''} lined up${one ? ' on the slide' : ''}.`);
+      },
+      same(kind) {
+        const ws = group.filter(x => !x.locked); if (group.length < 2) return msg('Pick two or more: the first one picked gives the size.');
+        const ref = group[0].position; snap();
+        for (const x of ws) {
+          if (x === group[0]) continue;
+          const p = x.position, cx = p.x + p.width / 2, cy = p.y + p.height / 2, keep = x.type === 'image' && kind !== 'size' && p.width > 0 && p.height > 0, k = p.width / p.height;
+          if (kind === 'width') { p.width = ref.width; if (keep) p.height = p.width / k; }
+          else if (kind === 'height') { p.height = ref.height; if (keep) p.width = p.height * k; }
+          else { p.width = ref.width; p.height = ref.height; } // a picture is drawn inside its box, keeping its shape
+          p.x = cx - p.width / 2; p.y = cy - p.height / 2; clampPos(x);
+        }
+        render(); msg(`Made the ${kind === 'size' ? 'size' : kind} of the first one picked.`);
+      },
+      spread(across) {
+        const ws = group.filter(x => !x.locked); if (ws.length < 3) return msg('Pick three or more to spread them evenly.');
+        const a = across ? 'x' : 'y', s = across ? 'width' : 'height', o = ws.slice().sort((m, n) => m.position[a] - n.position[a]);
+        const first = o[0].position[a], end = o[o.length - 1].position[a] + o[o.length - 1].position[s], gap = (end - first - o.reduce((t, x) => t + x.position[s], 0)) / (o.length - 1);
+        snap(); let at = first; for (const x of o) { x.position[a] = at; at += x.position[s] + gap; clampPos(x); }
+        render(); msg(`Spread evenly ${across ? 'across' : 'down'}.`);
+      },
+      tidy() {
+        const ws = (group.length > 1 ? group : widgets).filter(x => !x.locked && x.visible !== false); if (ws.length < 2) return msg('Nothing to tidy.');
+        snap(); const n = tidyItems(ws); render(); msg(n ? `Tidied: ${n}.` : 'Already tidy.');
+      },
     };
+    // Tidy: what a careful person does by hand. Pictures within 20 % of each other's size get one size (on their centres);
+    // items side by side (middles within a third of the smaller height) get one middle; items one above another (middles
+    // within a third of the smaller width) one middle across; rows and columns of 3 or more get even gaps.
+    function tidyItems(ws) {
+      const P = x => x.position, done = [];
+      const pics = ws.filter(x => x.type === 'image'), sizes = [];
+      for (const x of pics) { const gr = sizes.find(g => g.every(o => Math.abs(P(o).width - P(x).width) <= Math.max(P(o).width, P(x).width) * 0.2 && Math.abs(P(o).height - P(x).height) <= Math.max(P(o).height, P(x).height) * 0.2)); gr ? gr.push(x) : sizes.push([x]); }
+      let resized = 0;
+      for (const gr of sizes.filter(g => g.length > 1)) {
+        const w = gr.reduce((a, x) => a + P(x).width, 0) / gr.length, h = gr.reduce((a, x) => a + P(x).height, 0) / gr.length;
+        for (const x of gr) { const p = P(x), cx = p.x + p.width / 2, cy = p.y + p.height / 2; if (Math.abs(p.width - w) > 0.01 || Math.abs(p.height - h) > 0.01) resized++; p.width = w; p.height = h; p.x = cx - w / 2; p.y = cy - h / 2; }
+      }
+      if (resized) done.push(`${resized} picture${resized > 1 ? 's' : ''} made one size`);
+      const lines = (key, size) => {
+        const mid = x => P(x)[key] + P(x)[size] / 2, out = [], left = ws.slice();
+        while (left.length) {
+          const a = left.shift(), line = [a, ...left.filter(x => Math.abs(mid(x) - mid(a)) < Math.min(P(x)[size], P(a)[size]) / 3)];
+          for (const x of line.slice(1)) left.splice(left.indexOf(x), 1);
+          if (line.length > 1) out.push(line);
+        }
+        return out;
+      };
+      let lev = 0;
+      for (const [key, size, other, osize] of [['y', 'height', 'x', 'width'], ['x', 'width', 'y', 'height']]) {
+        for (const line of lines(key, size)) {
+          const m = line.reduce((a, x) => a + P(x)[key] + P(x)[size] / 2, 0) / line.length;
+          for (const x of line) { const v = m - P(x)[size] / 2; if (Math.abs(v - P(x)[key]) > 0.01) lev++; P(x)[key] = v; }
+          if (line.length >= 3) { // even gaps along the line
+            const o = line.slice().sort((a, b) => P(a)[other] - P(b)[other]), first = P(o[0])[other], end = P(o[o.length - 1])[other] + P(o[o.length - 1])[osize];
+            const gap = (end - first - o.reduce((t, x) => t + P(x)[osize], 0)) / (o.length - 1);
+            if (gap > 0) { let at = first; for (const x of o) { if (Math.abs(P(x)[other] - at) > 0.01) lev++; P(x)[other] = at; at += P(x)[osize] + gap; } }
+          }
+        }
+      }
+      if (lev) done.push('rows and columns lined up');
+      ws.forEach(clampPos);
+      return done.join(', ');
+    }
     if (absolute) {
-      q('#rv-add').onclick = () => { snap(); const w = { id: uuid(), type: 'text', position: { x: 30, y: 45, width: 40, height: 10 }, angle: 0, zIndex: Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1, locked: false, visible: true, style: {}, content: { kind: 'text', html: '<p style="text-align: center" data-d2m-anchor="c" data-d2m-ins="0.6,0.3,0.6,0.3">New text</p>' } }; widgets.push(w); sel = w; render(); };
+      q('#rv-add').onclick = () => { snap(); const w = { id: uuid(), type: 'text', position: { x: 30, y: 45, width: 40, height: 10 }, angle: 0, zIndex: Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1, locked: false, visible: true, style: {}, content: { kind: 'text', html: '<p style="text-align: center" data-d2m-anchor="c" data-d2m-ins="0.6,0.3,0.6,0.3">New text</p>' } }; widgets.push(w); group = [w]; sel = w; render(); };
       q('#rv-dup').onclick = () => actions.duplicate();
       q('#rv-front').onclick = () => actions.edge(true); q('#rv-back').onclick = () => actions.edge(false);
       q('#rv-lock').onclick = () => actions.lock(); q('#rv-del').onclick = () => actions.remove();
+      for (const k of ['l', 'c', 'r', 't', 'm', 'b']) q('#ar-' + k).onclick = () => actions.align(k);
+      q('#ar-sw').onclick = () => actions.same('width'); q('#ar-sh').onclick = () => actions.same('height'); q('#ar-ss').onclick = () => actions.same('size');
+      q('#ar-da').onclick = () => actions.spread(true); q('#ar-dd').onclick = () => actions.spread(false); q('#ar-tidy').onclick = () => actions.tidy();
+      // a box dragged on the empty slide picks every item it touches (Shift: adds to the picked ones); a click there drops the pick
+      area.addEventListener('pointerdown', e => {
+        if (e.target !== area) return;
+        const r = area.getBoundingClientRect(), at = ev => [(ev.clientX - r.left) / r.width * 100, (ev.clientY - r.top) / r.height * 100];
+        const [x0, y0] = at(e), keep = e.shiftKey ? group.slice() : [], box = document.createElement('div'); box.className = 'marq';
+        let dragged = false;
+        const mv = ev => {
+          const [x1, y1] = at(ev), L = Math.min(x0, x1), T = Math.min(y0, y1), R = Math.max(x0, x1), Bm = Math.max(y0, y1);
+          if (!dragged) { if (Math.abs(x1 - x0) + Math.abs(y1 - y0) < 0.6) return; dragged = true; area.appendChild(box); }
+          Object.assign(box.style, { left: L + '%', top: T + '%', width: (R - L) + '%', height: (Bm - T) + '%' });
+          const hit = widgets.filter(w => w.visible !== false && w.position.x < R && w.position.x + w.position.width > L && w.position.y < Bm && w.position.y + w.position.height > T);
+          group = [...keep, ...hit.filter(w => !keep.includes(w))]; sel = group[group.length - 1] || null; mark();
+        };
+        const up = () => {
+          document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); box.remove();
+          if (!dragged) { if (!e.shiftKey) select(null); return; }
+          msg(group.length ? `${group.length} picked. Arrange them with the buttons, or drag one to move them all.` : 'Nothing picked.');
+        };
+        document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
+      });
     }
     ed.tabIndex = 0;
     ed.addEventListener('keydown', e => {
@@ -3393,12 +3803,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         ew = await apiPatient('/new-session/slide-widget/ensure-workspace', { sessionId: sid, slideId: null }, `Slide ${s.n}`);
         const prep = await prepareImages(s, sid, ew.slideId); ph = prep.placeholders;
         let p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs), c;
-        const compile = () => apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
+        const compile = () => apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: p.assets || [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
         // v1.32 a slide tagged with a layout is written from its template; if the template doesn't fit or doesn't compile, the usual way
         if (s.layoutTag && !p.template && s.layoutWhy && !s.layoutLogged) { s.layoutLogged = true; log(`Slide ${s.n}: layout ${esc(s.layoutTag)} not used (${esc(s.layoutWhy)}); built the usual way.`, 'warn'); }
         if (p.template) {
           try { c = await compile(); s.layout = 'template'; }
           catch (e) { if (BUSY(e.status)) throw e; log(`Slide ${s.n}: the ${esc(s.layoutTag)} template did not compile (${esc(e.message)}); building it the usual way instead.`, 'warn'); s.noTemplate = true; p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs); }
+        }
+        if (!c && p.structured) {
+          // v1.33 in the Session tool's own layouts (no override); if the tool will not compile that, drawn like the deck instead
+          try { c = await compile(); s.layout = 'structured'; s.structured = p.structured; }
+          catch (e) { if (BUSY(e.status)) throw e; log(`Slide ${s.n}: the Session tool's ${esc(p.structured === 'cells' ? 'table' : 'column')} layout did not compile (${esc(e.message)}); drawing it like the deck instead.`, 'warn'); s.noStruct = true; p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs); }
         }
         if (!c && p.widgetCanvas.exportMode === 'absolute') {
           // drawn like the deck (cards); if the tool will not compile that, the slide is built the usual way instead
@@ -3406,10 +3821,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           catch (e) { if (BUSY(e.status)) throw e; log(`Slide ${s.n}: the card layout did not compile (${esc(e.message)}); building it as one column instead.`, 'warn'); s.flowOnly = true; p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs); c = await compile(); }
         } else if (!c) c = await compile();
         if (c && c.previewPngPath) s.preview = c.previewPngPath;
-        await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
+        await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: p.assets || [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
       });
       placeholders += ph; if (ph) { phSlides.add(ew.slideId); phNew += ph; }
-      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓${s.layout === 'cards' ? ' as cards, like the deck' : s.layout === 'template' ? ` from the ${esc(s.layoutTag)} template` : ''} <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
+      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓${s.layout === 'structured' ? ({ listen: ' in the Session tool’s columns (pictures beside the words)', cards: ' in the Session tool’s columns (word cards)', cells: ' with the pictures inside the table' })[s.structured] : s.layout === 'cards' ? ' as cards, like the deck' : s.layout === 'template' ? ` from the ${esc(s.layoutTag)} template` : ''} <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
     }
 
     ui.progress(0, 0);

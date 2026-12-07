@@ -443,18 +443,44 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   }
   // deck-listen.pptx (v1.30): “Listen and repeat” (word list in the middle, pictures down both sides, 3+2 and 4+4) drawn like the
   // deck; the letters written as separate runs come out as whole words with the sound in bold
+  // v1.33: built in the Session tool's own 3 columns (left pictures, one word a row, right pictures), no TeX override, the code
+  // being the tool's own writer's for those blocks, so a Compile in the Session tool's editor gives the same slide
   if (process.env.DECK === 'deck-listen.pptx' && !dry) {
-    const abs = saves.filter(b => b.widgetCanvas.exportMode === 'absolute');
-    const pics = abs.map(b => b.widgetCanvas.widgets.filter(x => x.type === 'image').length);
-    const html = abs.map(b => b.widgetCanvas.widgets.filter(x => x.type === 'text').map(x => x.content.html).join(' ')).join(' ');
-    const g = failed ? `stopped at ${failed}` : abs.length !== 2 ? `${abs.length} slide(s) drawn like the deck, expected 2`
-      : JSON.stringify(pics) !== '[5,8]' ? `pictures per slide ${JSON.stringify(pics)}, expected [5,8]`
-      : !/M<strong>oo<\/strong>d/.test(html) || !/C<strong>ub<\/strong>/.test(html) ? `words or bold letters lost: ${html.replace(/<[^>]*data-d2m[^>]*>/g, '').slice(0, 300)}`
+    const st = saves.filter(b => b.widgetCanvas.layoutKind === 'multi-columns'), WS = b => b.widgetCanvas.widgets;
+    const inCol = (b, id, type) => WS(b).filter(x => x.layout && x.layout.columnId === id && (!type || x.type === type));
+    const per = st.map(b => [inCol(b, 'left', 'image').length, inCol(b, 'words', 'text').length, inCol(b, 'right', 'image').length]);
+    const html = st.map(b => WS(b).filter(x => x.type === 'text').map(x => x.content.html).join(' ')).join(' ');
+    const S = w.D2M_SAT, body = t => (/\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t || '') || [])[1];
+    const own = b => body(S.slideTex(b.widgetCanvas, 'x', 'instructional', { language: 'en', newMetasessionId: SID }, S.lang('en')).tex);
+    const g = failed ? `stopped at ${failed}` : st.length !== 2 ? `${st.length} slide(s) in the tool's columns, expected 2`
+      : JSON.stringify(per) !== '[[3,5,2],[4,8,4]]' ? `left pictures / words / right pictures per slide ${JSON.stringify(per)}, expected [[3,5,2],[4,8,4]]`
+      : st.some(b => b.widgetCanvas.manualTexOverride || b.widgetCanvas.exportMode !== 'flow') ? 'a TeX override or the free layout was kept'
+      : st.some(b => b.widgetCanvas.columnVerticalAlign !== 'center' || b.widgetCanvas.layoutColumns.map(c => c.id).join() !== 'left,words,right') ? 'columns not left / words / right, centred'
+      : st.some(b => new Set(WS(b).filter(x => x.type === 'image').map(x => x.content.metadata.widthValue)).size !== 1) ? 'the pictures of a slide are not one size'
+      : st.some(b => !WS(b).some(x => !x.layout && /Listen and repeat/.test(x.content.html || '') && x.zIndex < Math.min(...WS(b).filter(y => y.layout).map(y => y.zIndex)))) ? 'the title is not above the columns'
+      : !/M<strong>oo<\/strong>d/.test(html) || !/C<strong>ub<\/strong>/.test(html) ? `words or bold letters lost: ${html.slice(0, 300)}`
       : !/C<strong>ub<\/strong><span style="color: #E14B3B">e<\/span>/.test(html) ? `the red silent e is not kept in the slide: ${(html.match(/C<strong>ub.{0,80}/) || [''])[0]}`
-      : !/\\textcolor\{Red\}\{e\}/.test(abs[1].tex || '') ? 'the red silent e is not in the slide code'
-      : /\\textcolor\{[^}]*\}\{\\textcolor/.test(abs[1].tex) || (abs[1].tex.match(/\\textcolor\{Red\}\{t?e\}/g) || []).length !== 8 ? `the colour is not written once per silent e: ${(abs[1].tex.match(/.{0,20}\\textcolor.{0,30}/g) || []).join(' | ')}`
-      : saves.some(b => !abs.includes(b) && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout' : '';
-    console.log(g ? `FAIL listen and repeat: ${g}` : 'PASS listen and repeat: 3+2 and 4+4 pictures around the word list drawn like the deck, words whole with the sound in bold, the silent e in red');
+      : /\\textcolor\{[^}]*\}\{\\textcolor/.test(st[1].tex) || (st[1].tex.match(/\\textcolor\{Red\}\{t?e\}/g) || []).length !== 8 ? `the colour is not written once per silent e: ${(st[1].tex.match(/.{0,20}\\textcolor.{0,30}/g) || []).join(' | ')}`
+      : st.some(b => body(b.tex) !== own(b)) ? `the slide code is not the Session tool's own for these blocks: ${body(st[0].tex).slice(0, 300)}`
+      : saves.some(b => !st.includes(b) && b.widgetCanvas.layoutKind !== 'column') ? 'another slide changed layout' : '';
+    console.log(g ? `FAIL listen and repeat: ${g}` : 'PASS listen and repeat: 3+2 and 4+4 built in the Session tool’s 3 columns (one word a row, pictures one size, title above), no TeX override, the tool’s own code; bold sounds and the red silent e kept');
+    if (g) process.exitCode = 1;
+  }
+  // deck-cells.pptx (v1.33): pictures over a table's cells go inside the cells, one width for all (a share of the cell, as the
+  // deck has it), one column layout, no TeX override; the code is the Session tool's own writer's for the blocks
+  if (process.env.DECK === 'deck-cells.pptx' && !dry) {
+    const st = saves.filter(b => /uploaded-image/.test(JSON.stringify(b.widgetCanvas.widgets))), wc = st[0] && st[0].widgetCanvas;
+    const tb = wc && wc.widgets.find(x => x.type === 'table'), cells = tb ? tb.content.html.split('<td').slice(1) : [];
+    const S = w.D2M_SAT, body = t => (/\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t || '') || [])[1];
+    const own = b => body(S.slideTex(b.widgetCanvas, 'x', 'instructional', { language: 'en', newMetasessionId: SID }, S.lang('en')).tex);
+    const g = failed ? `stopped at ${failed}` : st.length !== 1 ? `${st.length} slide(s) with pictures in table cells, expected 1`
+      : wc.layoutKind !== 'column' || wc.manualTexOverride || wc.widgets.some(x => x.type === 'image') ? 'not one column without an override, or a picture left outside the table'
+      : cells.length !== 6 || !cells.slice(0, 3).every(c => /<img class="uploaded-image"[^>]*style="width: 65%"/.test(c)) || cells.slice(3).some(c => /<img/.test(c)) ? `pictures not in the first row's cells at one width: ${tb && tb.content.html.slice(0, 400)}`
+      : !/>cat</.test(cells[3]) ? 'the words row is lost'
+      : !/\\includegraphics\[width=0\.650\\linewidth\]\{563108023125\.svg\}/.test(st[0].tex) ? 'the pictures are not in the slide code'
+      : !/<p><strong>Look and say\.<\/strong><\/p>/.test(wc.widgets[0].content.html) ? 'the line above the table is not the subtitle'
+      : body(st[0].tex) !== own(st[0]) ? 'the slide code is not the Session tool\'s own for these blocks' : '';
+    console.log(g ? `FAIL pictures in cells: ${g}` : 'PASS pictures in cells: each picture inside its table cell at one width, one column, no TeX override, the tool’s own code');
     if (g) process.exitCode = 1;
   }
   // deck-columns.pptx (v1.32): pictures beside a table (G6 S07 slide 1) drawn in the free layout and tidied like page 4 of the
@@ -491,16 +517,21 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (g) process.exitCode = 1;
   }
   // deck-grid.pptx (v1.29): word cards with no boxes (word / picture / sentence in 4 columns) are drawn like the deck too
+  // v1.33: in the Session tool's own layouts: the title in a one-column section, the cards in a four-columns section, each
+  // column word / picture / sentence (so the rows line up), no TeX override
   if (process.env.DECK === 'deck-grid.pptx' && !dry) {
-    const abs = saves.filter(b => b.widgetCanvas.exportMode === 'absolute'), wc = abs[0] && abs[0].widgetCanvas;
-    const pics = wc ? wc.widgets.filter(x => x.type === 'image') : [], texts = wc ? wc.widgets.filter(x => x.type === 'text') : [];
-    const cols = pics.map(p => p.position.x).sort((a, b) => a - b);
-    const g = failed ? `stopped at ${failed}` : abs.length !== 1 ? `${abs.length} slide(s) drawn like the deck, expected 1`
-      : saves.some(b => b !== abs[0] && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout'
-      : pics.length !== 4 || texts.length !== 9 ? `${pics.length} picture(s), ${texts.length} text box(es); expected 4 and 9`
-      : cols.some((x, i) => i && x - cols[i - 1] < 10) ? `pictures not side by side: x ${cols.join(', ')}`
-      : !wc.manualTexOverride ? 'no TeX override kept' : '';
-    console.log(g ? `FAIL word cards: ${g}` : 'PASS word cards: the 4-column word card slide is drawn like the deck (4 pictures side by side, 9 texts), others one column');
+    const st = saves.filter(b => b.widgetCanvas.layoutKind === 'custom'), wc = st[0] && st[0].widgetCanvas;
+    const secs = wc ? wc.layoutSections.map(s => s.kind).join() : '', four = wc && wc.layoutSections.find(s => s.kind === 'four-columns');
+    const col = k => wc.widgets.filter(x => x.layout && x.layout.sectionId === four.id && x.layout.columnId === String(k)).sort((a, b) => a.zIndex - b.zIndex);
+    const shape = four ? [0, 1, 2, 3].map(k => col(k).map(x => x.type === 'image' ? 'P' : 'T').join('')) : [];
+    const g = failed ? `stopped at ${failed}` : st.length !== 1 ? `${st.length} slide(s) in the tool's sections, expected 1`
+      : saves.some(b => b !== st[0] && b.widgetCanvas.layoutKind !== 'column') ? 'another slide changed layout'
+      : secs !== 'one-column,four-columns' ? `sections ${secs}, expected one-column,four-columns`
+      : JSON.stringify(shape) !== '["TPT","TPT","TPT","TPT"]' ? `columns ${JSON.stringify(shape)}, expected word / picture / sentence in each`
+      : !/cube/.test(col(0)[0].content.html) || !/dice/.test(col(0)[2].content.html) ? 'the first card is not cube / its picture / its sentence'
+      : new Set(wc.widgets.filter(x => x.type === 'image').map(x => x.content.metadata.widthValue)).size !== 1 ? 'the pictures are not one size'
+      : wc.manualTexOverride || wc.exportMode !== 'flow' ? 'a TeX override or the free layout was kept' : '';
+    console.log(g ? `FAIL word cards: ${g}` : 'PASS word cards: built in the Session tool’s sections (title, then 4 columns of word / picture / sentence), pictures one size, no TeX override; other slides one column');
     if (g) process.exitCode = 1;
   }
   // deck-layouts.pptx (v1.32): slides tagged “layout: …” are written from their templates; a slide that doesn't fit its layout and an unknown name are built the usual way
