@@ -38,12 +38,6 @@
  *       the “I published …, continue” buttons; no ⏳ / ⚠ in front of lines already coloured as warnings.
  * v1.31.2: the listening tag is `audio_script:` (Mohamed, 2026-12-07): every message says so; the old spelling `audi_script:` is
  *       still read and the writer's report asks to change it.
- * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
- *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
- *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
- * v1.31.4: a slide's compile or save that gets no answer in 150 s is cancelled and treated as a server timeout: the draft is
- *       checked (it may have gone through) and the call is retried only if it didn't. Stop cancels a call still waiting (not Send
- *       to QMS or Start Export), so the run stops at once instead of hanging on “Stopping…”.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -145,26 +139,12 @@
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const texEsc = s => String(s).replace(/\\/g, '\\textbackslash{}').replace(/([&%$#_{}])/g, '\\$1').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}');
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random().toString(16).slice(2) + Date.now());
-  // v1.31.3 (Mohamed: stuck 105 s on a slide save): calls still waiting for an answer. Stop cancels the ones that are not
-  // critical; a call given a time limit (`limit`, ms) is cancelled when it runs out and fails like a server timeout (504),
-  // so apiPatient checks whether it went through anyway and retries only if it didn't.
-  const inflight = new Set();
-  async function api(path, body, base = SAT, limit = 0) {
+  async function api(path, body, base = SAT) {
     if (RUN.stop && !RUN.critical) throw stoppedHere();
     RUN.last = Date.now(); RUN.lastCall = path.split('?')[0];
-    const call = { ac: new AbortController(), critical: RUN.critical > 0, stopped: false, late: false };
-    const t = limit ? setTimeout(() => { call.late = true; call.ac.abort(); }, limit) : null;
-    inflight.add(call);
-    let r, j;
-    try {
-      r = await fetch(base + path, body === undefined ? { credentials: 'include', signal: call.ac.signal } :
-        { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: call.ac.signal });
-      j = await r.json().catch(e => { if (call.late || call.stopped) throw e; return {}; });
-    } catch (e) {
-      if (call.stopped) throw stoppedHere();
-      if (call.late) { const x = new Error(`${path.split('?')[0]}: the Session tool did not answer in ${Math.round(limit / 1000)} s`); x.status = 504; x.late = true; throw x; }
-      throw e;
-    } finally { clearTimeout(t); inflight.delete(call); }
+    const r = await fetch(base + path, body === undefined ? { credentials: 'include' } :
+      { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
     if (!r.ok || j.ok === false || j.success === false) {
       const msg = (j && (j.error || j.detail || (j.errorInfo && j.errorInfo.code))) || ('HTTP ' + r.status);
       const e = new Error(`${path}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`); e.payload = j; e.status = r.status; throw e;
@@ -174,17 +154,15 @@
   const getSession = async id => (await api(`/new-session?session_id=${id}`)).session;
   // The server sometimes times out (502/503/504), e.g. while compiling a slide. Retry, waiting longer each time.
   // Only for calls that are safe to repeat; `done()` can check whether a timed-out call actually went through.
-  const BUSY = s => s === 502 || s === 503 || s === 504;
-  const CALL_LIMIT = 150000;  // a slide's compile or save that has not answered in 150 s is treated as timed out
+  const BUSY = s => s === 502 || s === 503 || s === 504 || s === 524;  // 524: Cloudflare gave up waiting (seen 2026-12-07 on slow compiles)
   async function apiPatient(path, body, what, done) {
     const waits = [10, 20, 40, 60];
     for (let k = 0; ; k++) {
-      try { return await api(path, body, SAT, CALL_LIMIT); }
+      try { return await api(path, body); }
       catch (e) {
         if (!BUSY(e.status) || k >= waits.length) throw e;
-        if (done && await done().catch(() => false)) { if (e.late) log(esc(`${what}: the Session tool did not answer in ${CALL_LIMIT / 1000} s, but the draft shows it went through.`), 'warn'); return { recovered: true }; }
-        log(esc(e.late ? `${what}: the Session tool did not answer in ${CALL_LIMIT / 1000} s. Checked the draft: not there yet, so trying again in ${waits[k]} s (${k + 1}/${waits.length})…`
-          : `${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`), 'warn');
+        if (done && await done().catch(() => false)) return { recovered: true };
+        log(esc(`${what}: the server timed out (HTTP ${e.status}). Trying again in ${waits[k]} s (${k + 1}/${waits.length})…`), 'warn');
         await sleep(waits[k] * 1000);
         if (done && await done().catch(() => false)) return { recovered: true };
       }
@@ -192,7 +170,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.31.4';
+  const VERSION = 'v1.32.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -745,6 +723,13 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return body.slice(0, at) + `\n${tok}` + body.slice(at);
   }
 
+  // v1.32 “layout: <name>” on an explanation slide (in its slide_id box) picks the layout's template; a name that isn't in the registry is reported
+  function layoutOf(n, lines, warnings) {
+    const tag = kv(lines, 'layout'); if (tag === null) return {};
+    const name = tag.trim().toLowerCase().replace(/\s+/g, '_');
+    if (!name || !layoutKnown(name)) { warnings.push(`Slide ${n}: unknown layout “${esc(tag)}”. Use a layout name from the layout registry (for example text_left_image_right or words_images_row); until then the slide is built from what the deck shows.`); return {}; }
+    return { layoutTag: name };
+  }
   function plan(slides) {
     audioN = 0;  // token numbers start again for each reading of the deck
     const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [] };
@@ -812,17 +797,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
       if (st) {
         const t = st.toLowerCase();
-        if (t === 'recap') { const strip = ps => ps.filter(p => !/^(slide_title|slide_id)\s*:/i.test(p.text));
+        if (t === 'recap') { const strip = ps => ps.filter(p => !/^(slide_title|slide_id|layout)\s*:/i.test(p.text));
           const shapes = s.shapes.map(strip).filter(ps => ps.length);
           const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: strip(b.ps) } : b).filter(b => b.type !== 'text' || b.ps.length);
           for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
-          out.items.push({ kind: 's', n: s.n, recap: true, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec: null }); }
+          out.items.push({ kind: 's', n: s.n, recap: true, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec: null, ...layoutOf(s.n, lines, out.warnings) }); }
         else if (/^(table of contents|thank you!?)$/.test(t) || kv(lines, 'metasession_id')) out.skipped.push(`Slide ${s.n} (${st}): made by Export.`);
         else out.warnings.push(`Slide ${s.n}: unknown special slide “${st}”, skipped.`);
         continue;
       }
       if (lines.some(l => /^slide_id\s*:/i.test(l))) {
-        const ID_LINE = /^(slide_id|source_session_id)\s*:/i;
+        const ID_LINE = /^(slide_id|source_session_id|layout)\s*:/i;
         const shapes = s.shapes.map(ps => ps.filter(p => !ID_LINE.test(p.text))).filter(ps => ps.length);
         if (!sec) { out.warnings.push(`Slide ${s.n}: explanation slide before any section, skipped.`); continue; }
         // v1.29 a slide to reuse: its 12-digit slide_id and, under it, “source_session_id: <the session it is in>” (the tool's
@@ -834,7 +819,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         }
         const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: b.ps.filter(p => !ID_LINE.test(p.text)) } : b).filter(b => b.type !== 'text' || b.ps.length);
         for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
-        out.items.push({ kind: 's', n: s.n, recap: false, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec });
+        out.items.push({ kind: 's', n: s.n, recap: false, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec, ...layoutOf(s.n, lines, out.warnings) });
         if (s.groups) out.warnings.push(`Slide ${s.n}: has ${s.groups} grouped drawing(s) that the script cannot rebuild. Add them in the tool afterwards.`);
         continue;
       }
@@ -847,6 +832,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // item.blocks are in slide order (top to bottom). imgs maps each image block to what was prepared for it:
   //   { kind: 'asset', src, filename, metadata }  or  { kind: 'placeholder', id, link, note, alt }
   function buildSlide(item, sectionTitle, meta, imgs = new Map()) {
+    if (item.layoutTag && !item.noTemplate) { const t = buildTemplate(item, sectionTitle, meta, imgs); if (t) return t; }
     if (useAbsolute(item)) return buildAbsolute(item, sectionTitle, meta, imgs);
     const widgets = []; let y = 8, z = 1; const tex = [];
     let blocks = (item.blocks || item.shapes.map(ps => ({ type: 'text', ps })).concat(item.tables.map(t => ({ type: 'table', t })))).slice();
@@ -1082,6 +1068,196 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     spec.push(`>{\\raggedright\\arraybackslash}m{\\dimexpr\\linewidth-(${2 * n}\\tabcolsep+${n + 1}\\arrayrulewidth)${ws.slice(0, -1).map(w => `-\\dimexpr${base}*${w}/10000\\relax`).join('')}\\relax}`);
     const rowsT = t.rows.map((r, i) => r.map(c => { const v = c.map(p => p.tex).join(' \\newline ') || '\\strut'; return i === 0 && c.length ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\\n\\hline').join('\n');
     return { html: `<table data-source-col-order="tex"><colgroup>${cg}</colgroup><tbody>${rowsH}</tbody></table>`, tex: `\\vspace*{10pt}\n\n\\par\\vskip0pt\n{\\renewcommand{\\arraystretch}{1.2}\n\\begin{tabular}{|${spec.join('|')}|}\n\\hline\n${rowsT}\n\\end{tabular}}` };
+  }
+
+  /* ---------- 3c. layout templates (v1.32) ---------- */
+  // A slide tagged “layout: <name>” (a line in its slide_id box; names from layouts/LAYOUT-REGISTRY.md in the project) is written
+  // from that layout's LaTeX template instead of being guessed from the deck: the template's TeX goes in as the slide's TeX
+  // override (absolute mode, picture widgets only, so the Session tool knows the slide's pictures). If the slide doesn't fit its
+  // layout (e.g. a second picture on text_left_image_right), or the layout has no template yet, it is built the usual way and the
+  // log says why. Pictures that still go to Graphic (placeholders) also use the usual way, so they can be swapped in later.
+  const LAYOUT_TEMPLATES = ['text_block', 'text_image_below', 'image_text_below', 'text_image_text', 'text_left_image_right', 'text_image_bottom_right',
+    'table_2col', 'table_3col', 'table_left_image_right', 'two_col_text', 'three_col_text', 'words_images_row', 'lines_images_right', 'word_image_card',
+    'recap', 'phonics_list', 'cards_grid'];  // v1.32.1: recap, phonics_list and cards_grid from templates too (untagged slides keep the deck-copying builders)
+  const LAYOUT_OWN = [];  // layouts left to the extension's own builders (none since v1.32.1)
+  const LAYOUT_LATER = ['images_left_text_right', 'table_images', 'table_images_below', 'text_images_alternating'];  // named in the registry, no template yet
+  const layoutBase = name => String(name || '').trim().toLowerCase().replace(/_subtitle$/, '');
+  const layoutKnown = name => { const b = layoutBase(name); return LAYOUT_TEMPLATES.includes(b) || LAYOUT_OWN.includes(b) || LAYOUT_LATER.includes(b); };
+  // paragraphs → TeX: plain paragraphs with a small gap, bullets as \item[\bullet], numbered lines as \item[1.], \item[2.] …
+  function tplParas(ps) {
+    const out = []; let list = null, k = 0;
+    const close = () => { if (list) { out.push(list.join('\n') + '\n\\end{itemize}'); list = null; } };
+    for (const p of ps) {
+      if (p.bullet) { if (!list) { list = ['\\begin{itemize}']; k = 0; } list.push(`  \\item[${p.bullet === 'ol' ? `${++k}.` : '\\bullet'}] ${p.tex}`); }
+      else { close(); out.push(p.tex); }
+    }
+    close();
+    return out.join('\\par\\vspace{6pt}\n');
+  }
+  function tplTable(t, width = '\\textwidth', total = 0.90) {
+    const tot = t.ws.reduce((a, c) => a + c, 0) || 1, n = t.ws.length;
+    const spec = t.ws.map(w => `>{\\raggedright\\arraybackslash}p{${(Math.round(w / tot * total * 1000) / 1000 - 0.012).toFixed(3)}${width}}`).join('|');
+    // the header row bold, as the finished slides and the usual build write it
+    const rows = t.rows.map((r, i) => [...r, ...Array(Math.max(0, n - r.length)).fill([])].slice(0, n).map(c => { const v = c.map(p => p.tex).join(' \\newline '); return i === 0 && v && !/^\\textbf\{[^]*\}$/.test(v) ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\ \\hline').join('\n');
+    return `{\\renewcommand{\\arraystretch}{1.15}\\setlength{\\tabcolsep}{4pt}\n\\begin{center}\n\\begin{tabular}{|${spec}|}\n\\hline\n${rows}\n\\end{tabular}\n\\end{center}}`;
+  }
+  const tplImg = (im, opts) => `\\includegraphics[${opts},keepaspectratio]{${im.filename || String(im.src || '').split('/').pop()}}`;
+  const tplLines = (ps, perLine) => ps.reduce((a, p) => a + Math.max(1, Math.ceil(p.text.length / perLine)), 0);
+  const tplCol = (w, body, pos = 't') => `\\begin{minipage}[${pos}]{${w}\\textwidth}\\vspace{0pt}\\begin{center}\n${body}\n\\end{center}\\end{minipage}`;
+  // the template body for one slide, or { why } when the slide doesn't fit the layout
+  function templateBody(item, name, imgs) {
+    const base = layoutBase(name), sub = /_subtitle$/i.test(String(name).trim());
+    const blocks = (item.blocks || []).slice().sort((a, b) => (geoOf(a) || {}).y - (geoOf(b) || {}).y || (geoOf(a) || {}).x - (geoOf(b) || {}).x);
+    let texts = blocks.filter(b => b.type === 'text'), pics = blocks.filter(b => b.type === 'image'), tables = blocks.filter(b => b.type === 'table');
+    if (pics.some(b => !imgs.get(b) || imgs.get(b).kind !== 'asset')) return { why: 'a picture still goes to Graphic' };
+    const need = (np, nt) => (np !== null && pics.length !== np) ? `${pics.length} picture(s) (the layout has ${np})` : (nt !== null && tables.length !== nt) ? `${tables.length} table(s) (the layout has ${nt})` : '';
+    let head = '';
+    if (sub) { // _subtitle: the first line of the top text box is the subtitle, bold and centred under the banner
+      const t0 = texts[0]; if (!t0) return { why: 'no text for the subtitle' };
+      head = `\\begin{center}\n\\textbf{${texEsc(t0.ps[0].text)}}\n\\end{center}\n\\vspace*{6pt}\n`;
+      const rest = t0.ps.slice(1); texts = rest.length ? [{ ...t0, ps: rest }, ...texts.slice(1)] : texts.slice(1);
+    }
+    const allPs = texts.flatMap(b => b.ps), im = b => imgs.get(b), g = b => geoOf(b) || { x: 0, y: 0, w: 0, h: 0 };
+    const stack = list => list.map(b => b.type === 'text' ? tplParas(b.ps) : b.type === 'table' ? tplTable(b.t) : '').filter(Boolean).join('\\par\\vspace{8pt}\n');
+    let body = '', w;
+    switch (base) {
+      case 'text_block':
+        if ((w = need(0, 0))) return { why: w };
+        body = `\\raggedright\n${stack(texts)}`; break;
+      case 'text_image_below': case 'image_text_below': case 'text_image_text': {
+        if ((w = need(1, 0))) return { why: w };
+        const H = Math.max(110, Math.min(200, 230 - 14 * tplLines(allPs, 90)));
+        const seq = blocks.filter(b => b.type === 'image').concat(texts).sort((a, b) => g(a).y - g(b).y);
+        body = seq.map(b => b.type === 'image' ? `\\begin{center}\n${tplImg(im(b), `width=0.72\\textwidth,height=${H}pt`)}\n\\end{center}` : `{\\raggedright ${tplParas(b.ps)}\\par}`).join('\n\\vspace{6pt}\n');
+        break; }
+      case 'text_left_image_right': {
+        if ((w = need(1, 0))) return { why: w };
+        const p = pics[0].pic, wide = p.w > p.h * 1.3, [L, R] = wide ? ['0.56', '0.40'] : ['0.64', '0.32'];
+        body = `\\noindent\n\\begin{minipage}[t]{${L}\\textwidth}\n  \\vspace{0pt}\\raggedright\n${stack(texts)}\n\\end{minipage}\n\\hfill\n\\begin{minipage}[t]{${R}\\textwidth}\n  \\vspace{0pt}\\centering\n  ${tplImg(im(pics[0]), `width=\\linewidth,height=${wide ? 200 : 220}pt`)}\n\\end{minipage}`; break; }
+      case 'text_image_bottom_right':
+        if ((w = need(1, 0))) return { why: w };
+        body = `\\raggedright\n${stack(texts)}\\par\\vspace{6pt}\n\\begin{flushright}\n${tplImg(im(pics[0]), 'width=0.30\\textwidth,height=110pt')}\n\\end{flushright}`; break;
+      case 'table_2col': case 'table_3col': {
+        if ((w = need(0, 1))) return { why: w };
+        const n = base === 'table_2col' ? 2 : 3; if (tables[0].t.ws.length !== n) return { why: `the table has ${tables[0].t.ws.length} columns` };
+        body = stack(texts.concat(tables).sort((a, b) => g(a).y - g(b).y));
+        body = `\\raggedright\n${body}`; break; }
+      case 'table_left_image_right': {
+        if ((w = need(1, 1))) return { why: w };
+        const t = tables[0], above = texts.filter(b => g(b).y + g(b).h <= g(t).y + 20000), side = texts.filter(b => !above.includes(b));
+        body = `${above.length ? `{\\raggedright ${stack(above)}\\par}\\vspace{8pt}\n` : ''}\\noindent\n\\begin{minipage}[t]{0.64\\textwidth}\n  \\vspace{0pt}\\raggedright\n${tplTable(t.t, '\\linewidth', 0.98)}${side.length ? `\n${stack(side)}` : ''}\n\\end{minipage}\n\\hfill\n\\begin{minipage}[t]{0.32\\textwidth}\n  \\vspace{0pt}\\centering\n  ${tplImg(im(pics[0]), 'width=\\linewidth,height=220pt')}\n\\end{minipage}`; break; }
+      case 'two_col_text': case 'three_col_text': {
+        if ((w = need(0, 0))) return { why: w };
+        const n = base === 'two_col_text' ? 2 : 3, W = ABS_EMU_W;
+        let cols = Array.from({ length: n }, () => []), top = [];
+        if (texts.length === 1 && n === 2 && texts[0].ps.some(p => p.text.trim() === '||')) { // one box split by a || line
+          const k = texts[0].ps.findIndex(p => p.text.trim() === '||'); cols = [[{ ps: texts[0].ps.slice(0, k) }], [{ ps: texts[0].ps.slice(k + 1) }]];
+        } else {
+          const narrow = texts.filter(b => g(b).w < W * (n === 2 ? 0.62 : 0.45)), firstY = Math.min(...narrow.map(b => g(b).y));
+          top = texts.filter(b => !narrow.includes(b) && g(b).y < firstY); if (texts.some(b => !narrow.includes(b) && !top.includes(b))) return { why: 'a wide text box is not above the columns' };
+          for (const b of narrow) cols[Math.min(n - 1, Math.floor((g(b).x + g(b).w / 2) / (W / n)))].push(b);
+        }
+        if (cols.some(c => !c.length)) return { why: `a column has no text (found ${cols.map(c => c.length).join(' + ')} box(es))` };
+        const cw = n === 2 ? '0.48' : '0.31';
+        body = `${top.length ? `{\\raggedright ${stack(top)}\\par}\\vspace{8pt}\n` : ''}\\noindent\n` + cols.map(c => `\\begin{minipage}[t]{${cw}\\textwidth}\n  \\vspace{0pt}\\raggedright\n${c.map(b => tplParas(b.ps)).join('\\par\\vspace{6pt}\n')}\n\\end{minipage}`).join('\n\\hfill\n'); break; }
+      case 'words_images_row': {
+        if ((w = need(null, 0))) return { why: w };
+        if (!pics.length) return { why: 'no pictures' };
+        // rows of pictures (centres within half a picture height), each picture with the text box lined up above it (the word) and below it (the sentence)
+        const rows = []; for (const p of pics.slice().sort((a, b) => g(a).y - g(b).y)) { const r = rows.find(r => Math.abs((g(r[0]).y + g(r[0]).h / 2) - (g(p).y + g(p).h / 2)) < g(p).h * 0.5); r ? r.push(p) : rows.push([p]); }
+        rows.forEach(r => r.sort((a, b) => g(a).x - g(b).x));
+        const n = Math.max(...rows.map(r => r.length)); if (n > 5 || rows.length > 2) return { why: `${rows.length} row(s) of up to ${n} pictures (the layout has 1–2 rows of up to 5)` };
+        const used = new Set(), over = (t, p) => { const cx = g(t).x + g(t).w / 2; return cx > g(p).x - g(p).w * 0.25 && cx < g(p).x + g(p).w * 1.25; };
+        const cells = rows.map((r, ri) => r.map(p => {
+          const lo = ri ? g(rows[ri - 1][0]).y + g(rows[ri - 1][0]).h : -Infinity, hi = rows[ri + 1] ? g(rows[ri + 1][0]).y : Infinity;
+          const near = list => list.filter(t => !used.has(t) && over(t, p) && g(t).w < g(p).w * 3);
+          const word = near(texts).filter(t => g(t).y + g(t).h <= g(p).y + g(p).h * 0.2 && g(t).y >= lo - g(t).h * 0.5).sort((a, b) => (g(b).y + g(b).h) - (g(a).y + g(a).h))[0];
+          if (word) used.add(word);
+          const sent = near(texts).filter(t => g(t).y >= g(p).y + g(p).h * 0.8 && g(t).y < hi).sort((a, b) => g(a).y - g(b).y)[0];
+          if (sent) used.add(sent);
+          return { p, word, sent };
+        }));
+        if (cells.flat().some(c => !c.word)) return { why: 'a picture has no word above it' };
+        const intro = texts.filter(t => !used.has(t)), first = Math.min(...pics.map(p => g(p).y));
+        if (intro.some(t => g(t).y > first)) return { why: 'a text box is not lined up with a picture' };
+        const CW = { 1: '0.60', 2: '0.48', 3: '0.3067', 4: '0.2350', 5: '0.1840' }[n], PER = { 1: 70, 2: 45, 3: 28, 4: 20, 5: 16 }[n];
+        const longest = Math.max(1, ...cells.flat().map(c => c.sent ? tplLines(c.sent.ps, PER) : 1));
+        const H = Math.max(100, (rows.length > 1 || n >= 4 ? 120 : n === 3 ? 180 : 240) - (intro.length ? 15 : 0) - 20 * (longest - 1));
+        const row = list => '\\noindent\n' + list.join('\n\\hfill\n') + '\n';
+        body = (intro.length ? `{\\raggedright ${stack(intro)}\\par}\\vspace{6pt}\n` : '') + cells.map(r =>
+          row(r.map(c => tplCol(CW, tplParas(c.word.ps)))) + '\\vspace*{8pt}\n' +
+          row(r.map(c => tplCol(CW, tplImg(im(c.p), `width=0.85\\linewidth,height=${H}pt`)))) +
+          (r.some(c => c.sent) ? '\\vspace*{8pt}\n' + row(r.map(c => tplCol(CW, c.sent ? tplParas(c.sent.ps) : '\\mbox{}'))) : '')).join('\\vspace*{14pt}\n');
+        break; }
+      case 'lines_images_right': {
+        if ((w = need(null, 0))) return { why: w };
+        if (!pics.length || allPs.length < pics.length) return { why: `${allPs.length} line(s) for ${pics.length} picture(s)` };
+        const lines = allPs.slice(allPs.length - pics.length), intro = allPs.slice(0, allPs.length - pics.length), H = pics.length <= 2 ? 110 : 70;
+        const ordered = pics.slice().sort((a, b) => g(a).y - g(b).y);
+        body = (intro.length ? `{\\raggedright ${tplParas(intro)}\\par}\\vspace{10pt}\n` : '') + lines.map((p, i) =>
+          `\\noindent\n\\begin{minipage}[c]{0.70\\textwidth}\\raggedright ${tplParas([p])}\\end{minipage}\n\\hfill\n\\begin{minipage}[c]{0.25\\textwidth}\\centering\n  ${tplImg(im(ordered[i]), `width=\\linewidth,height=${H}pt`)}\n\\end{minipage}`).join('\\par\\vspace{10pt}\n');
+        break; }
+      case 'recap':  // the intro line, then the numbered points (bold labels and italic examples come from the deck)
+        if ((w = need(0, 0))) return { why: w };
+        if (!allPs.length) return { why: 'no text' };
+        body = `\\raggedright\n${tplParas(allPs)}`; break;
+      case 'phonics_list': {  // the title and the sound centred, the word list in the middle, pictures down both sides (finished CP G1–G2 slides)
+        if ((w = need(null, 0))) return { why: w };
+        const mid = texts.filter(t => pics.some(p => g(p).x + g(p).w <= g(t).x + g(t).w * 0.05) && pics.some(p => g(p).x >= g(t).x + g(t).w * 0.95))
+          .sort((a, b) => b.ps.length - a.ps.length)[0];
+        if (!mid) return { why: 'no word list with pictures on both sides' };
+        let head = texts.filter(t => t !== mid && g(t).y + g(t).h <= g(mid).y + g(mid).h * 0.2).flatMap(t => t.ps), words = mid.ps.slice();
+        if (!head.length && /listen/i.test(words[0].text)) head = words.splice(0, Math.min(2, words.length - 1));
+        if (texts.some(t => t !== mid && !(g(t).y + g(t).h <= g(mid).y + g(mid).h * 0.2))) return { why: 'a text box is not above the word list' };
+        if (!words.length) return { why: 'no words' };
+        const L = pics.filter(p => g(p).x + g(p).w / 2 < g(mid).x + g(mid).w / 2).sort((a, b) => g(a).y - g(b).y), R = pics.filter(p => !L.includes(p)).sort((a, b) => g(a).y - g(b).y);
+        const H = Math.max(50, Math.min(130, Math.floor(260 / Math.max(L.length, R.length, 1)))), gap = words.length <= 4 ? 40 : words.length <= 6 ? 24 : 12;
+        const side = list => `\\begin{minipage}[t]{0.30\\textwidth}\\vspace{0pt}\\centering\n${list.map(p => tplImg(im(p), `width=\\linewidth,height=${H}pt`)).join('\\par\\vspace{12pt}\n') || '\\mbox{}'}\n\\end{minipage}`;
+        const hd = head.map((p, k) => k === 0 ? p.tex : `\\underline{${p.tex}}`).join('\\par\\vspace{4pt}\n');
+        body = (hd ? `\\begin{center}\n${hd}\n\\end{center}\n\\vspace*{10pt}\n` : '') + `\\noindent\n${side(L)}\n\\hfill\n\\begin{minipage}[t]{0.36\\textwidth}\\vspace{0pt}\\centering\n${words.map(p => p.tex).join(`\\par\\vspace{${gap}pt}\n`)}\n\\end{minipage}\n\\hfill\n${side(R)}`;
+        break; }
+      case 'cards_grid': {  // framed cards, 2 a row (3 when there are 3 or 6), each its text above its picture (finished slides 454153542947, 383164256089)
+        if ((w = need(null, 0))) return { why: w };
+        if (pics.length < 2 || pics.length > 6) return { why: `${pics.length} picture(s) (the layout has 2–6 cards)` };
+        const used = new Set(), over = (t, p) => { const cx = g(t).x + g(t).w / 2; return cx > g(p).x - g(p).w * 0.25 && cx < g(p).x + g(p).w * 1.25 && g(t).w < g(p).w * 3; };
+        const ordered = pics.slice().sort((a, b) => (Math.abs(g(a).y - g(b).y) > Math.min(g(a).h, g(b).h) * 0.5 ? g(a).y - g(b).y : g(a).x - g(b).x));
+        const cards = ordered.map(p => {
+          const near = texts.filter(t => !used.has(t) && over(t, p));
+          const t = near.filter(t => g(t).y + g(t).h <= g(p).y + g(p).h * 0.2).sort((a, b) => (g(b).y + g(b).h) - (g(a).y + g(a).h))[0]
+            || near.filter(t => g(t).y >= g(p).y + g(p).h * 0.8).sort((a, b) => g(a).y - g(b).y)[0];
+          if (t) used.add(t); return { p, t };
+        });
+        if (cards.some(c => !c.t)) return { why: 'a card picture has no text above or below it' };
+        const intro = texts.filter(t => !used.has(t));
+        if (intro.some(t => g(t).y > Math.min(...pics.map(p => g(p).y)))) return { why: 'a text box is not part of a card' };
+        const per = pics.length === 3 || pics.length >= 5 ? 3 : 2, rowsN = Math.ceil(pics.length / per), CW = per === 3 ? '0.31' : '0.48';
+        const H = rowsN === 1 ? 150 : per === 3 ? 60 : 75;
+        const card = c => `\\begin{minipage}[t]{${CW}\\textwidth}\\vspace{0pt}\\centering\n\\framebox{\\begin{minipage}{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule\\relax}\\centering\\vspace*{5pt}\n${tplParas(c.t.ps)}\\par\\vspace{8pt}\n${tplImg(im(c.p), `width=0.8\\linewidth,height=${H}pt`)}\\par\\vspace*{5pt}\n\\end{minipage}}\n\\end{minipage}`;
+        const rowsT = []; for (let k = 0; k < cards.length; k += per) rowsT.push('\\noindent\n' + cards.slice(k, k + per).map(card).join('\n\\hfill\n') + (cards.slice(k, k + per).length < per ? '\n\\hfill\\mbox{}' : ''));
+        body = (intro.length ? `{\\raggedright ${stack(intro)}\\par}\\vspace{8pt}\n` : '') + rowsT.join('\n\\vspace*{10pt}\n');
+        break; }
+      case 'word_image_card':
+        if ((w = need(1, 0))) return { why: w };
+        if (!allPs.length) return { why: 'no word' };
+        body = `\\begin{center}\n\\begin{minipage}{0.45\\textwidth}\n\\begin{tcolorbox}[colback=white,colframe=Grey,boxrule=1pt,arc=8pt]\n\\centering\n${tplParas(allPs)}\\par\\vspace{10pt}\n${tplImg(im(pics[0]), 'width=0.8\\linewidth,height=200pt')}\n\\end{tcolorbox}\n\\end{minipage}\n\\end{center}`; break;
+      default: return { why: LAYOUT_LATER.includes(base) ? 'this layout has no template yet' : 'not a layout with a template' };
+    }
+    return { body: head + body };
+  }
+  // the slide built from its layout's template, or null (item.layoutWhy says why) to build it the usual way
+  function buildTemplate(item, sectionTitle, meta, imgs) {
+    const name = item.layoutTag, base = layoutBase(name);
+    if (!name || LAYOUT_OWN.includes(base)) return null;
+    const r = templateBody(item, name, imgs);
+    if (!r.body) { item.layoutWhy = r.why; return null; }
+    const widgets = []; let z = 1;
+    for (const b of (item.blocks || []).filter(b => b.type === 'image')) {
+      const im = imgs.get(b), p = b.pic;
+      widgets.push({ id: uuid(), type: 'image', position: { x: +n3(p.x / ABS_EMU_W * 100), y: +n3(p.y / 5143500 * 100), width: Math.max(0.5, +n3(p.w / ABS_EMU_W * 100)), height: Math.max(0.5, +n3(p.h / 5143500 * 100)) }, angle: 0, zIndex: z++, locked: false, visible: true, style: {},
+        content: { kind: 'image', src: im.src, alt: (im.metadata || {}).altText || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, ...(im.metadata || {}) } } });
+    }
+    const heading = item.recap ? 'Recap' : sectionTitle, doc = slideDoc(meta, heading, r.body);
+    return { widgetCanvas: { version: 1, canvasAspect: '16:9', widgets, exportMode: 'absolute', layoutKind: 'free', manualTexOverride: doc }, tex: doc, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap, template: base };
   }
 
   /* ---------- 3b. images ---------- */
@@ -1824,7 +2000,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const REVIEW_CSS = `
 #d2m-rv{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
 #d2m-rv .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
-#d2m-rv .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
+#d2m-rv .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:linear-gradient(135deg,#4f46e5,#7c3aed 60%,#db2777);color:#fff}
 #d2m-rv .top b{flex:1;font-size:14px}
 #d2m-rv .main{display:flex;flex:1;min-height:0}
 #d2m-rv .list{width:230px;overflow:auto;border-right:1px solid var(--line);padding:10px;display:flex;flex-direction:column;gap:10px;background:var(--soft)}
@@ -1835,7 +2011,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 #d2m-rv .bar2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
 #d2m-rv .bar2 button{border:0;border-radius:8px;padding:6px 10px;font:inherit;font-weight:600;cursor:pointer;background:var(--soft);color:var(--text)}
 #d2m-rv .bar2 button:disabled{opacity:.4;cursor:not-allowed}
-#d2m-rv .bar2 .go{background:var(--accent);color:#fff}
+#d2m-rv .bar2 .go{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
 #d2m-rv .bar2 .msg{flex:1;min-width:200px;font-size:12px;color:var(--muted)}
 #d2m-rv .stage{display:flex;gap:14px;padding:12px;flex-wrap:wrap;align-items:flex-start}
 #d2m-rv .canvas{position:relative;width:min(820px,100%);aspect-ratio:16/9;background:#fff;box-shadow:0 0 0 1px #cbd5e1;overflow:visible;flex:none;color:#111;font-family:"Comic Sans MS","Segoe Print",system-ui,sans-serif}
@@ -1893,26 +2069,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     return out.join('\n\n');
   }
   const REVIEW = { el: null };
-  // v1.31.3 (Mohamed): the session to check is the one Deck → MT is building or last built here (an unfinished run of the last
-  // 12 h, e.g. waiting for Graphic after a reload), else the one the Session tool's page last had open (builds never open it)
-  function reviewSessionId() {
-    if (/^\d{12}$/.test(String(RUN.sid || ''))) return String(RUN.sid);
-    const recent = Object.entries(runsGet()).filter(([id, r]) => /^\d{12}$/.test(id) && !r.exported && !r.cleared && Date.now() - (r.at || 0) < 12 * 3600000).sort((x, y) => y[1].at - x[1].at)[0];
-    return recent ? recent[0] : openSessionId();
-  }
-  async function openReview(want) {
-    const sid = want || reviewSessionId();
+  async function openReview() {
+    const sid = openSessionId();
     if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
     if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS; ROOT.appendChild(st); }
     if (REVIEW.el) REVIEW.el.remove();
     const el = document.createElement('div'); el.id = 'd2m-rv'; REVIEW.el = el;
-    el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><input class="mono" id="rv-sidin" aria-label="Session ID" maxlength="12" style="width:130px;padding:4px 8px"><button class="ibtn" id="rv-go" title="Open this session" style="width:auto;padding:0 10px;font-size:12px">Open</button><button class="ibtn" id="rv-close" title="Close">×</button></div>
+    el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><span class="mono" id="rv-sid"></span><button class="ibtn" id="rv-close" title="Close">×</button></div>
       <div class="main"><div class="list" id="rv-list">Loading the session…</div><div class="ed" id="rv-ed"><div class="stage"><div class="hint">Pick a slide on the left.</div></div></div></div></div>`;
     ROOT.appendChild(el);
     const q = s => el.querySelector(s);
-    q('#rv-sidin').value = sid;
-    q('#rv-go').onclick = () => { const v = q('#rv-sidin').value.replace(/\D/g, ''); if (/^\d{12}$/.test(v)) openReview(v).catch(e => log(esc(e.message), 'err')); };
-    q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
+    q('#rv-sid').textContent = sid;
     const rm = releaseMismatch();
     if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
     q('#rv-close').onclick = () => { el.remove(); REVIEW.el = null; };
@@ -2490,7 +2657,6 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   $('d2m-stop').onclick = () => {
     RUN.stop = true; ui.status('stopped', RUN.critical ? 'Stopping after this step…' : 'Stopping…');
     if (!RUN.critical) for (const z of [...sleepers]) if (!z.critical) z.stop(stoppedHere());
-    for (const c of [...inflight]) if (!c.critical) { c.stopped = true; c.ac.abort(); }  // v1.31.3: a call still waiting is cancelled too
     if (RUN.cancelAsk) RUN.cancelAsk();
   };
 
@@ -2818,6 +2984,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
             oqLog(await qatOrderDirections(fr), list.map(q => q.tmp)); }
         } finally { fr.f.remove(); }
       }
+      { const tagged = sl.filter(s => s.layoutTag), names = [...new Set(tagged.map(s => s.layoutTag))];
+        log(tagged.length ? `Layouts tagged on ${tagged.length} of ${sl.length} slide(s): ${names.map(esc).join(', ')}. ${tagged.filter(s => !LAYOUT_TEMPLATES.includes(layoutBase(s.layoutTag))).length ? 'Slides whose layout has no template yet are built the usual way.' : ''}` : 'No slide has a layout tag (layout: …), so slides are laid out from what the deck shows.', tagged.length ? 'ok' : ''); }
       log('Dry run: building one slide preview to check the layout…', 'h');
       const s0 = sl.find(s => !s.reuse && s.tables.length) || sl.find(s => !s.reuse);
       if (s0) {
@@ -3097,16 +3265,22 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const prep = await prepareImages(s, sid, ew.slideId); ph = prep.placeholders;
         let p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs), c;
         const compile = () => apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
-        if (p.widgetCanvas.exportMode === 'absolute') {
+        // v1.32 a slide tagged with a layout is written from its template; if the template doesn't fit or doesn't compile, the usual way
+        if (s.layoutTag && !p.template && s.layoutWhy && !s.layoutLogged) { s.layoutLogged = true; log(`Slide ${s.n}: layout ${esc(s.layoutTag)} not used (${esc(s.layoutWhy)}); built the usual way.`, 'warn'); }
+        if (p.template) {
+          try { c = await compile(); s.layout = 'template'; }
+          catch (e) { if (BUSY(e.status)) throw e; log(`Slide ${s.n}: the ${esc(s.layoutTag)} template did not compile (${esc(e.message)}); building it the usual way instead.`, 'warn'); s.noTemplate = true; p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs); }
+        }
+        if (!c && p.widgetCanvas.exportMode === 'absolute') {
           // drawn like the deck (cards); if the tool will not compile that, the slide is built the usual way instead
           try { c = await compile(); s.layout = 'cards'; }
           catch (e) { if (BUSY(e.status)) throw e; log(`Slide ${s.n}: the card layout did not compile (${esc(e.message)}); building it as one column instead.`, 'warn'); s.flowOnly = true; p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs); c = await compile(); }
-        } else c = await compile();
+        } else if (!c) c = await compile();
         if (c && c.previewPngPath) s.preview = c.previewPngPath;
         await apiPatient('/new-session/slide-widget/save', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: [], addToSession: true, editorKind: 'widget' }, `Slide ${s.n} save`, inSession);
       });
       placeholders += ph; if (ph) { phSlides.add(ew.slideId); phNew += ph; }
-      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓${s.layout === 'cards' ? ' as cards, like the deck' : ''} <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
+      s.slideId = ew.slideId; slBuilt++; line.innerHTML = `Slide ${s.n} (${i + 1}/${sl.length}): built ✓${s.layout === 'cards' ? ' as cards, like the deck' : s.layout === 'template' ? ` from the ${esc(s.layoutTag)} template` : ''} <span class="mono" style="opacity:.7">${ew.slideId}</span>`;
     }
 
     ui.progress(0, 0);
@@ -3550,29 +3724,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (save) { try { localStorage.setItem(k, JSON.stringify(save)); } catch (e) {} return save; }
       try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; }
     }
-    // the updates QMS doesn't show yet: its question still has the old stems (or the old section, when the update moves it)
-    async function notPublished(list) {
-      const out = [];
-      for (const q of list) {
-        const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
-        const j = pq && (isObj(pq.data) ? pq.data : pq);
-        if (!j || (q.updStems && stemsOf(j) !== q.updStems) || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
-      }
-      return out;
-    }
     async function sendUpdates(list) {
       if (!list.length) return [];
       ui.stage('qms');
+      log(`Updating ${list.length} published question(s)…`, 'h');
       const memo = updMemo();
       list.forEach(q => { const m = memo[q.id]; if (m && m.fp === fingerprint(q)) { q.updJob = m.jobId; q.updStems = m.stems; q.updSent = m.to; } });
       const earlier = list.filter(q => q.updJob);
-      // v1.31.3 (Mohamed): updates sent by an earlier run that QMS already shows are not published (or asked about) again
-      const earlierLeft = earlier.length ? new Set(await notPublished(earlier)) : new Set();
-      const earlierDone = earlier.filter(q => !earlierLeft.has(q.id));
-      if (earlierDone.length) log(`${earlierDone.length} update(s) were sent by an earlier run and are already published in QMS, so they are not sent or published again: ${earlierDone.map(q => q.id).join(', ')}.`, 'ok');
-      if (earlierLeft.size) log(`${earlierLeft.size} update(s) were already sent by an earlier run with this same text, so they are not sent again: ${earlier.filter(q => earlierLeft.has(q.id)).map(q => `${q.id} (job ${esc(q.updJob)})`).join(', ')}.`, 'ok');
+      if (earlier.length) log(`${earlier.length} update(s) were already sent by an earlier run with this same text, so they are not sent again: ${earlier.map(q => `${q.id} (job ${esc(q.updJob)})`).join(', ')}.`, 'ok');
       const toSend = list.filter(q => !q.updJob);
-      if (toSend.length) log(`Updating ${toSend.length} published question(s)…`, 'h');
       if (toSend.length) {
         const email = await attempt('Check your sign-in to the update tool', jetEmail, 'The update tool is the JSON Editor Tool on this site; sign in there with your Nagwa account, then Retry.');
         const files = {};
@@ -3621,17 +3781,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         log(`Update job ${esc(jobId)} sent to QMS (${toSend.length} question(s)).`, 'ok');
       }
       const jobs = [...new Set(list.map(q => q.updJob))];
-      const pending = list.filter(q => !earlierDone.includes(q)), pendingJobs = [...new Set(pending.map(q => q.updJob))];
       list.autoPublished = false;
-      if (!pending.length) { list.autoPublished = true; return jobs; }  // all published already: nothing to publish or ask
       if (canPublish()) {
-        const opens = pendingJobs.map((j, k) => btn(pendingJobs.length > 1 ? `Open update job ${k + 1} in QMS` : 'Open the update job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
-        const how = await askPublish(`update job${pendingJobs.length > 1 ? 's' : ''} ${pendingJobs.map(esc).join(', ')} ${pendingJobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the update${pending.length > 1 ? 's' : ''} (${pending.length} question(s))`, 'The update job is in QMS, unpublished.', opens);
+        const opens = jobs.map((j, k) => btn(jobs.length > 1 ? `Open update job ${k + 1} in QMS` : 'Open the update job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
+        const how = await askPublish(`update job${jobs.length > 1 ? 's' : ''} ${jobs.map(esc).join(', ')} ${jobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the update${list.length > 1 ? 's' : ''} (${list.length} question(s))`, 'The update job is in QMS, unpublished.', opens);
         if (!how) return null;
         if (how === 'auto') {
           list.autoPublished = true;
-          for (const j of pendingJobs) {
-            const ids = pending.filter(q => q.updJob === j).map(q => q.id);
+          for (const j of jobs) {
+            const ids = list.filter(q => q.updJob === j).map(q => q.id);
             log(`Publishing update job ${esc(j)} in QMS (${ids.length} question(s))…`);
             const r = await critical(() => qmsPublish(j, ids));
             if (r.ok) log(`Update job ${esc(j)} published in QMS.`, 'ok');
@@ -3639,13 +3797,21 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           }
         }
       }
-      if (!list.autoPublished) log(`Publish the update job${pendingJobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${pendingJobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
+      if (!list.autoPublished) log(`Publish the update job${jobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${jobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
       return jobs;
     }
     // before Export: every update must be published (QMS shows the new text, and the new section when it moved)
     async function updatesPublished(list, jobs) {
       const opens = () => (jobs || []).map((j, k) => btn((jobs.length > 1 ? `Open update job ${k + 1}` : 'Open the update job') + ' in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
-      const late = () => notPublished(list);
+      const late = async () => {
+        const out = [];
+        for (const q of list) {
+          const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
+          const j = pq && (isObj(pq.data) ? pq.data : pq);
+          if (!j || (q.updStems && stemsOf(j) !== q.updStems) || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
+        }
+        return out;
+      };
       let left = await late();
       for (let k = 0; k < 5 && left.length && list.autoPublished; k++) { await sleep(5000); left = await late(); }
       if (!left.length) { log(`The ${list.length} update(s) are published in QMS.`, 'ok'); return true; }

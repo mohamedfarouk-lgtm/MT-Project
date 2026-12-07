@@ -19,6 +19,12 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
 
+## Deck formats added in v1.32
+- **Layout tags.** A line `layout: <name>` in a slide's `slide_id` box (under `slide_id: new`) picks the slide's layout from the **layout registry** (`layouts/LAYOUT-REGISTRY.md` in the shared Claude project). The slide's LaTeX is then written from that layout's template, which follows the finished MT slides, instead of being guessed from where things sit in the deck. Add `_subtitle` to the name when the slide's first line is a subtitle (bold, centred under the banner), e.g. `layout: table_3col_subtitle`.
+- **Layouts with a template:** `text_block`, `text_image_below`, `image_text_below`, `text_image_text`, `text_left_image_right`, `text_image_bottom_right`, `table_2col`, `table_3col`, `table_left_image_right`, `two_col_text`, `three_col_text`, `words_images_row`, `lines_images_right`, `word_image_card`. Since v1.32.1 also `recap`, `phonics_list` and `cards_grid` (untagged card and "Listen and repeat" slides are still drawn like the deck). `images_left_text_right`, `table_images`, `table_images_below` and `text_images_alternating` have no template yet.
+- **When a tagged slide is built the usual way:** the layout has no template yet; the slide doesn't fit its layout (for example two pictures on `text_left_image_right`, or a picture with no word above it on `words_images_row`); a picture still goes to Graphic; or the template doesn't compile. The log says which and why. A name that isn't in the registry goes in the writer's report. Slides without a tag are built as before.
+- A template slide is kept as a TeX override in the Session tool: designers change it by editing its TeX there.
+
 ## Deck formats added in v1.31
 - **Listening audio where the writer puts it:** inside `@STEM` (or `@STATEMENT`), the audio goes exactly where the `audio_script:` line is, e.g. `Listen and write the missing letter.` / `audio_script: cake` / `end_audio` / `c@BLANKke`. A line `end_audio` ends the script (without it, the script runs to the next tag line). A script outside the stem still goes to the end of the stem, and the writer's report says so. The tag is `audio_script:` (v1.31.2); the old spelling `audi_script:` still works and the report asks to change it.
 

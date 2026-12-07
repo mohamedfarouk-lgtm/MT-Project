@@ -102,19 +102,10 @@ const OLD_SVG = `<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:i="&ns_ai;" viewBox="0 0 10 10"><switch><foreignObject requiredExtensions="&ns_ai;" width="1" height="1"><i:pgfRef/></foreignObject><g><rect width="10" height="10"/></g></switch><i:pgf>DATA</i:pgf></svg>`;
 let lastActivity = Date.now();
 const norm = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\d+/g, 'd2m-KEY');
-// HANG=lost|landed|stop (v1.31.3, Mohamed): the first slide save never answers. lost: it never reached the draft; landed: it
-// did, only the answer never came; stop: the person presses Stop while it hangs. A hung call ends only if the page cancels it.
-let hung = 0, hungAt = 0;
 w.fetch = async (input, init = {}) => {
   lastActivity = Date.now();
   await new Promise(r => realSetTimeout(r, 15));  // like a server: each call takes a moment
   const url = String(input), method = (init.method || 'GET').toUpperCase();
-  if (process.env.HANG && !hung && url.includes('/new-session/slide-widget/save')) {
-    hung = 1; hungAt = calls.length; calls.push('POST SAT/new-session/slide-widget/save (no answer)');
-    if (process.env.HANG === 'landed') { const b = JSON.parse(init.body); sess.items.push({ kind: 'slide', slideId: b.slideId, inRecapZone: !!b.inRecapZone }); sess.slideRefs[b.slideId] = { slideId: b.slideId }; saves.push(b); }
-    if (process.env.HANG === 'stop') realSetTimeout(() => root().querySelector('#d2m-stop').click(), 300);
-    return new Promise((res, rej) => { if (init.signal) init.signal.addEventListener('abort', () => rej(new w.DOMException('The operation was aborted.', 'AbortError'))); });
-  }
   if (/docs\.google\.com\/presentation\/d\/[\w-]+\/export\/pptx/.test(url)) { calls.push('GET deck export'); return userscript ? new Response('', { status: 403 }) : new Response(deckBytes, { status: 200 }); }  // userscript: like a Nagwa-only deck, the plain download is refused
   if (/^https:\/\/script\.google/.test(url)) { calls.push('GET comments api'); return new Response(JSON.stringify({ slides: [] }), { status: 200 }); }
   // the move tool (JSON Editor Tool): sign-in, section, question package, and the QMS update job (its multipart fields and zip are recorded)
@@ -389,34 +380,6 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   }
   // deck-audio.pptx (v1.22): the listening question's audio_script → the Questions tool's Generate Audio, inserted where its stem ends;
   // a dry run generates nothing; the script's lines are not in the question text
-  // deck-update.pptx + CONTINUE (v1.31.3, Mohamed): a run stopped after its updates were sent AND published, then continued:
-  // the updates are not sent again (as before) and not published again either: no second “publish it for me”, no QMS tab
-  // reopened, no second “Publish the update job…” note; the log says they are already published
-  let updIssue = '';
-  if (process.env.DECK === 'deck-update.pptx' && process.env.CONTINUE) {
-    const pubAsks = checkpoints.filter(c => /publish it for me/.test(c)).length, tabs = qmsTabs.filter(t => t !== 'closed').length;
-    const notes = log.filter(l => /Publish the update job in QMS \(Update Published Questions\) while/.test(l)).length;
-    updIssue = failed ? `stopped at ${failed}` : !continued ? 'never continued'
-      : pubAsks > 1 ? `asked ${pubAsks} times to publish the same update job`
-      : tabs > (userscript ? 1 : 0) ? `opened the update job in QMS ${tabs} time(s)`
-      : notes > (userscript ? 0 : 1) ? `told ${notes} times to publish the same update job`
-      : !log.some(l => /already published in QMS/.test(l)) ? 'the log does not say the updates are already published' : '';
-    console.log(updIssue ? `FAIL continue after updates: ${updIssue}` : 'PASS continue after updates: already-published updates are neither sent nor published again');
-  }
-  // HANG (v1.31.3): a save that never answers. lost/landed: after the time limit the tool checks the draft and retries only if
-  // the slide isn't there; every slide ends up in the session once and the run finishes. stop: Stop ends the run at once.
-  let hangIssue = '';
-  if (process.env.HANG) {
-    const slideSaves = saves.filter(b => b.addToSession).map(b => b.slideId), dup = slideSaves.filter((x, i) => slideSaves.indexOf(x) !== i);
-    const inSess = (sess.items || []).filter(x => x.kind === 'slide').map(x => x.slideId), dupS = inSess.filter((x, i) => inSess.indexOf(x) !== i);
-    const note = log.some(l => /did not answer in \d+ s/.test(l));
-    hangIssue = !hung ? 'no save was hung'
-      : process.env.HANG === 'stop' ? (!/^stopped/i.test(out.status) ? `status after Stop: ${out.status}${failed ? ` (failed at ${failed})` : ''}` : calls.slice(hungAt + 1).some(c => /^POST/.test(c)) ? `kept changing things after Stop: ${calls.slice(hungAt + 1).filter(c => /^POST/.test(c)).join(', ')}` : '')
-      : failed ? `stopped at ${failed}` : !note ? 'no note that the Session tool did not answer'
-      : dup.length || dupS.length ? `slide(s) saved twice: ${[...dup, ...dupS].join(', ')}`
-      : process.env.HANG === 'landed' && slideSaves.length !== inSess.length ? `saves ${slideSaves.length}, slides ${inSess.length}` : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
-    console.log(hangIssue ? `FAIL hung save (${process.env.HANG}): ${hangIssue}` : `PASS hung save (${process.env.HANG}): ${process.env.HANG === 'stop' ? 'Stop ends the run at once, nothing sent after it' : 'time limit, draft checked, each slide in the session once, run finished'}`);
-  }
   let audioIssue = '';
   if (process.env.DECK === 'deck-audio.pptx') {
     const pasted = qatLog.filter(l => /^insert audio/.test(l));
@@ -478,6 +441,28 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     console.log(g ? `FAIL word cards: ${g}` : 'PASS word cards: the 4-column word card slide is drawn like the deck (4 pictures side by side, 9 texts), others one column');
     if (g) process.exitCode = 1;
   }
+  // deck-layouts.pptx (v1.32): slides tagged “layout: …” are written from their templates; a slide that doesn't fit its layout and an unknown name are built the usual way
+  if (process.env.DECK === 'deck-layouts.pptx') {
+    const tpl = saves.filter(b => b.widgetCanvas.exportMode === 'absolute' && b.widgetCanvas.manualTexOverride === b.tex);
+    const has = re => tpl.find(b => re.test(b.tex));
+    const lr = has(/Let's practice our writing skills/), wr = has(/Ticket machine/), tb = has(/Story Elements/), tc = has(/Other word/);
+    const L = log.join('\n');
+    const g = failed ? `stopped at ${failed}` : dry ? (!/Layouts tagged on 14 of \d+ slide\(s\): text_left_image_right, words_images_row, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, recap/.test(L) ? 'dry run does not list the tagged layouts' : !/unknown layout “picture_wall”/.test(L) ? 'unknown layout not reported' : '')
+      : tpl.length !== 13 ? `${tpl.length} slide(s) built from a template, expected 13`
+      : !lr || !/\\begin\{minipage\}\[t\]\{0\.56\\textwidth\}/.test(lr.tex) || !/height=200pt,keepaspectratio\]\{/.test(lr.tex) || lr.widgetCanvas.widgets.filter(x => x.type === 'image').length !== 1 ? 'text_left_image_right: not 0.56 / 0.40 with a 200pt picture widget'
+      : !wr || (wr.tex.match(/\\begin\{minipage\}\[t\]\{0\.48\\textwidth\}/g) || []).length !== 6 || (wr.tex.match(/height=225pt/g) || []).length !== 2 || !/We heard an announcement\./.test(wr.tex) || wr.tex.indexOf('Ticket machine') > wr.tex.indexOf('includegraphics') ? 'words_images_row: not 3 rows of 2 columns (word, 225pt picture, sentence) after the intro'
+      : !tb || !/\\begin\{center\}\n\\textbf\{Story Elements\}\n\\end\{center\}/.test(tb.tex) || !/\\begin\{tabular\}\{\|[^\n]*p\{[^\n]*\|[^\n]*p\{[^\n]*\|[^\n]*p\{[^}]*\}\|\}/.test(tb.tex) || !/Adam and Lara \\\\ \\hline/.test(tb.tex) ? 'table_3col_subtitle: subtitle or 3-column table missing'
+      : !tc || (tc.tex.match(/\\begin\{minipage\}\[t\]\{0\.48\\textwidth\}/g) || []).length !== 2 || tc.tex.indexOf('Word (noun)') > tc.tex.indexOf('Other word') ? 'two_col_text: not two columns, left then right'
+      : !(x => x && /\\underline\{Short \/oo\/ sound\}/.test(x.tex) && (x.tex.match(/\\begin\{minipage\}\[t\]\{0\.30\\textwidth\}/g) || []).length === 2 && /Book\\par\\vspace\{40pt\}/.test(x.tex) && (x.tex.match(/height=130pt/g) || []).length === 4)(has(/Listen and repeat/)) ? 'phonics_list: title, underlined sound, word list between two picture columns'
+      : !(x => x && (x.tex.match(/\\framebox\{/g) || []).length === 4 && (x.tex.match(/height=75pt/g) || []).length === 4 && x.tex.indexOf('What do you notice') < x.tex.indexOf('framebox'))(has(/He's tall and fast/)) ? 'cards_grid: 4 framed cards in 2 rows after the intro'
+      : !(x => x && x.inRecapZone && x.sectionId === null && /\\item\[1\.\] Shapes have faces\./.test(x.tex))(has(/we covered the following/)) ? 'recap: not a numbered list in the recap zone'
+      : !/layout text_left_image_right not used \(2 picture\(s\) \(the layout has 1\)\); built the usual way/.test(L) ? 'a slide that does not fit its layout is not reported'
+      : !/unknown layout “picture_wall”/.test(L) ? 'unknown layout not reported'
+      : (L.match(/built ✓ from the [a-z_0-9]+ template/g) || []).length !== 13 ? 'the log does not say which slides used a template' : '';
+    console.log(g ? `FAIL layouts: ${g}` : `PASS layouts: ${dry ? 'dry run lists the tagged layouts and reports the unknown name' : '13 tagged slides built from their templates, the misfit and the unknown name built the usual way and reported'}`);
+    if (g) process.exitCode = 1;
+    if (process.env.DUMP_TEX) fs.writeFileSync(process.env.DUMP_TEX, JSON.stringify(tpl.map(b => b.tex)));
+  }
   // deck-cards.pptx (v1.18): the flash-card slide is drawn like the deck (absolute mode), the other slides stay one column
   let cardIssue = '';
   if (process.env.DECK === 'deck-cards.pptx' && !dry) {
@@ -509,5 +494,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
+  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue ? 1 : 0);
 })();

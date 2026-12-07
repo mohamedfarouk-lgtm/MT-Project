@@ -9,6 +9,7 @@
    python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
    python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --listen  → deck-listen.pptx (v1.30: two "Listen and repeat" slides, a word list in the middle with pictures down both sides: 3+2 and 4+4).
+   python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
@@ -23,6 +24,7 @@ REPORT = "--report" in sys.argv
 GRID = "--grid" in sys.argv
 REUSE = "--reuse" in sys.argv
 LISTEN = "--listen" in sys.argv
+LAYOUTS = "--layouts" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -117,7 +119,63 @@ if GRID:  # deck-grid.pptx: word cards as S21 (EG G04 T1, 2026-12-07) draws them
         pic = s.shapes.add_picture(io.BytesIO(PNG), x + 350000, 1250000, 1000000, 1000000)
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
         b = s.shapes.add_textbox(x, 2350000, 1700000, 600000).text_frame; b.text = sent; b.paragraphs[0].alignment = 2; b.paragraphs[0].runs[0].font.size = Pt(12)
-slide(["slide_title: Recap", "Shapes have faces."])
+if LAYOUTS:  # deck-layouts.pptx (v1.32): the layout tag sits in the slide_id box, as the deck builder writes it
+    from pptx.util import Pt
+    def pic(s, x, y, w, h):
+        p_ = s.shapes.add_picture(io.BytesIO(PNG), x, y, w, h); p_._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125"); return p_
+    def box(s, x, y, w, h, lines):
+        tf = s.shapes.add_textbox(x, y, w, h).text_frame; tf.text = lines[0]
+        for l in lines[1:]: tf.add_paragraph().text = l
+        return tf
+    def tagged(tag):
+        s = p.slides.add_slide(p.slide_layouts[6]); box(s, 6600000, 50000, 2400000, 400000, ["slide_id: new", "layout: " + tag]); return s
+    s = tagged("text_left_image_right")  # text left, one picture right
+    box(s, 450000, 600000, 5000000, 3000000, ["Let's practice our writing skills!", "Write in the first person.", "Use past tense verbs."])
+    pic(s, 5800000, 1700000, 3000000, 2000000)
+    s = tagged("words_images_row")  # intro line; word / picture / sentence in two columns
+    box(s, 450000, 600000, 8300000, 360000, ["Let's learn some new words!"])
+    for i, (word, sent) in enumerate([("Ticket machine (noun phrase)", "I bought a ticket from the ticket machine."), ("Announcement (noun)", "We heard an announcement.")]):
+        x = 450000 + i * 4200000
+        box(s, x, 1000000, 4000000, 400000, [word]); pic(s, x + 500000, 1450000, 3000000, 2500000); box(s, x, 4200000, 4000000, 600000, [sent])
+    s = tagged("table_3col_subtitle")  # subtitle, intro line, a 3-column table
+    box(s, 450000, 600000, 8300000, 700000, ["Story Elements", "Let's look at the setting and the characters."])
+    tbl = s.shapes.add_table(3, 3, 450000, 1500000, 8300000, 1800000).table
+    for r, row in enumerate([("Story element", "Definition", "Example"), ("Setting", "Where and when", "A small town"), ("Characters", "The people", "Adam and Lara")]):
+        for c, v in enumerate(row): tbl.cell(r, c).text = v
+    s = tagged("two_col_text")  # two text columns
+    box(s, 450000, 600000, 4000000, 2500000, ["Word (noun)", "Its meaning."]); box(s, 4700000, 600000, 4000000, 2500000, ["Other word (verb)", "Its meaning too."])
+    s = tagged("text_image_below")  # text, picture centred below
+    box(s, 450000, 600000, 8300000, 800000, ["Today, we are going to talk about the metro.", "1. Have you ever ridden on the metro?"]); pic(s, 2500000, 1600000, 4000000, 3000000)
+    s = tagged("table_left_image_right")  # a 2-column table left, a picture right
+    tbl = s.shapes.add_table(3, 2, 450000, 700000, 5200000, 1500000).table
+    for r, row in enumerate([("Word", "Meaning"), ("elevator", "a lift"), ("escalator", "moving stairs")]):
+        for c, v in enumerate(row): tbl.cell(r, c).text = v
+    pic(s, 6000000, 700000, 2700000, 2700000)
+    s = tagged("three_col_text")  # a title, then three columns
+    box(s, 450000, 600000, 8300000, 400000, ["Listening Tips"])
+    for i, (h, t) in enumerate([("Predict", "Guess what you will hear."), ("Catch Keywords", "Listen for important words."), ("Tone & Emotion", "Notice how people feel.")]):
+        box(s, 450000 + i * 2800000, 1200000, 2600000, 1500000, [h, t])
+    s = tagged("lines_images_right")  # an intro line, then three gap lines, each with its own picture
+    box(s, 450000, 600000, 5500000, 2600000, ["Let's fill in the gaps together!", "The flower ______.", "What's this? This is a ______.", "I can see a ______."])
+    for k in range(3): pic(s, 6500000, 1100000 + k * 1100000, 1000000, 900000)
+    s = tagged("word_image_card")  # one word above one picture
+    box(s, 3500000, 700000, 2000000, 400000, ["Cat"]); pic(s, 3500000, 1200000, 2000000, 2000000)
+    s = tagged("text_image_bottom_right")  # text full width, a picture in the bottom-right corner
+    box(s, 450000, 600000, 8300000, 1800000, ["The story so far: the children found a key and opened the old library."]); pic(s, 6500000, 3200000, 2200000, 1600000)
+    s = tagged("phonics_list")  # v1.32.1: title and sound above, the word list in the middle, two pictures down each side
+    box(s, 2500000, 550000, 4000000, 700000, ["Listen and repeat.", "Short /oo/ sound"])
+    box(s, 3300000, 1400000, 2500000, 3000000, ["Book", "Cook", "Good", "Wood"])
+    for k in range(2): pic(s, 700000, 1400000 + k * 1600000, 1400000, 1400000); pic(s, 7000000, 1400000 + k * 1600000, 1400000, 1400000)
+    s = tagged("cards_grid")  # v1.32.1: an intro line, then 4 cards, each a sentence above its picture
+    box(s, 450000, 550000, 8300000, 350000, ["What do you notice about the words in blue?"])
+    for k, sent in enumerate(["He's tall and fast.", "She's old and slow.", "She's short and slow.", "He's young and fast."]):
+        x, y = 600000 + (k % 2) * 4200000, 1000000 + (k // 2) * 2050000
+        box(s, x, y, 3800000, 350000, [sent]); pic(s, x + 1200000, y + 400000, 1400000, 1400000)
+    s = tagged("text_left_image_right")  # doesn't fit: two pictures, so it is built the usual way
+    box(s, 450000, 600000, 5000000, 1000000, ["Two pictures here."]); pic(s, 5800000, 700000, 1500000, 1500000); pic(s, 5800000, 2500000, 1500000, 1500000)
+    s = tagged("picture_wall")  # not a layout name: reported, built from what the deck shows
+    box(s, 450000, 600000, 5000000, 1000000, ["An unknown layout."])
+slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck.pptx"))
