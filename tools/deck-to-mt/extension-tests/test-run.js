@@ -409,6 +409,7 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : !/M<strong>oo<\/strong>d/.test(html) || !/C<strong>ub<\/strong>/.test(html) ? `words or bold letters lost: ${html.replace(/<[^>]*data-d2m[^>]*>/g, '').slice(0, 300)}`
       : !/C<strong>ub<\/strong><span style="color: #E14B3B">e<\/span>/.test(html) ? `the red silent e is not kept in the slide: ${(html.match(/C<strong>ub.{0,80}/) || [''])[0]}`
       : !/\\textcolor\{Red\}\{e\}/.test(abs[1].tex || '') ? 'the red silent e is not in the slide code'
+      : /\\textcolor\{[^}]*\}\{\\textcolor/.test(abs[1].tex) || (abs[1].tex.match(/\\textcolor\{Red\}\{t?e\}/g) || []).length !== 8 ? `the colour is not written once per silent e: ${(abs[1].tex.match(/.{0,20}\\textcolor.{0,30}/g) || []).join(' | ')}`
       : saves.some(b => !abs.includes(b) && b.widgetCanvas.exportMode !== 'flow') ? 'another slide changed layout' : '';
     console.log(g ? `FAIL listen and repeat: ${g}` : 'PASS listen and repeat: 3+2 and 4+4 pictures around the word list drawn like the deck, words whole with the sound in bold, the silent e in red');
     if (g) process.exitCode = 1;
