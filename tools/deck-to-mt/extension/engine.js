@@ -32,6 +32,10 @@
  * v1.31: listening audio goes where its `audi_script:` line is when that line is inside @STEM / @STATEMENT (e.g. between a
  *       phonics instruction and the word with the blank); a line `end_audio` ends the script. A script outside the stem goes
  *       to the end of the stem as before, and the writer's report says so (Mohamed, 2026-12-07).
+ * v1.31.1: panel cleanup (unslop-ui skill): one solid accent colour instead of gradients, no shimmer or hover lift, sentence-case
+ *       section labels, no decorative icons (⇄, ■, ⬆); the hint says picture IDs come from alt text or a comment; Drive folder on hold.
+ *       Dark mode: the Validate / Continue / Check & edit / Clear draft / Stop buttons get dark colours. Messages: no em dashes in
+ *       the “I published …, continue” buttons; no ⏳ / ⚠ in front of lines already coloured as warnings.
  * v1.9.7: server timeouts (502/503/504) while building slides are retried (10/20/40/60 s); a timed-out save is checked
  *       before re-sending so a slide is never added twice; a session part-built from this deck continues from the next slide.
  * v1.10: new look (soft colours, dark mode, collapsible). Retry button on every live step (work done so far is kept;
@@ -164,7 +168,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.31';
+  const VERSION = 'v1.31.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -173,39 +177,39 @@
   ROOT.innerHTML = `<style>
 :host{--bg:#fff;--soft:#f4f5f9;--line:#e5e7eb;--text:#1f2937;--muted:#6b7280;--accent:#4f46e5;--accent2:#7c3aed;
   --log:#0f172a;--logtext:#cbd5e1;--ok:#6ee7b7;--warn:#fcd34d;--err:#fca5a5;--cp:#1e293b;--cpline:#334155;--link:#a5b4fc}
-@media (prefers-color-scheme:dark){:host{--bg:#1e2126;--soft:#262a31;--line:#353a42;--text:#e3e5e9;--muted:#9aa1ab}}
+@media (prefers-color-scheme:dark){:host{--bg:#1e2126;--soft:#262a31;--line:#353a42;--text:#e3e5e9;--muted:#9aa1ab}
+  button.b.val{background:#2a2f4d;color:#c7d2fe}button.b.clr{background:#3a2a20;color:#fdba74}button.b.stop{background:#3d2326;color:#fca5a5}}
 *{box-sizing:border-box}
 #d2m-panel{width:500px;max-width:calc(100vw - 28px);max-height:calc(100vh - 28px);display:flex;flex-direction:column;background:var(--bg);color:var(--text);
   font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border-radius:16px;overflow:hidden;
-  box-shadow:0 18px 50px rgba(30,41,90,.28),0 0 0 1px rgba(99,102,241,.14)}
-.head{display:flex;align-items:center;gap:10px;padding:12px 14px;background:linear-gradient(135deg,#4f46e5,#7c3aed 60%,#db2777);color:#fff;cursor:move;user-select:none}
-.logo{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.2);display:grid;place-items:center;font-size:15px}
+  box-shadow:0 12px 32px rgba(0,0,0,.18),0 0 0 1px rgba(0,0,0,.08)}
+.head{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--accent);color:#fff;cursor:move;user-select:none}
 .title{flex:1;min-width:0}.title b{display:block;font-size:14px}.title span{font-size:11px;opacity:.85}
-.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(255,255,255,.2);white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(255,255,255,.2);white-space:nowrap}
 .dot{width:9px;height:9px;border-radius:50%;background:#a7f3d0}
 .pill.running .dot{background:none;border:2px solid #fff;border-top-color:transparent;animation:spin .8s linear infinite}
 .pill.waiting .dot{background:#fde68a;animation:blink 1.2s infinite}.pill.error .dot{background:#fecaca}.pill.stopped .dot{background:#fde68a}
 @keyframes spin{to{transform:rotate(360deg)}}@keyframes blink{50%{opacity:.3}}
-.upd{border:0;background:#fbbf24;color:#1f2937;font-weight:700;font-size:11.5px;padding:5px 9px;border-radius:999px;cursor:pointer;margin-right:6px;white-space:nowrap}.upd[hidden]{display:none}
+.upd{border:0;background:#fbbf24;color:#1f2937;font-weight:600;font-size:11.5px;padding:6px 10px;border-radius:999px;cursor:pointer;margin-right:6px;white-space:nowrap}.upd[hidden]{display:none}
 .ibtn{border:0;background:rgba(255,255,255,.18);color:#fff;width:28px;height:28px;border-radius:9px;cursor:pointer;font-size:15px;line-height:1}
 .ibtn:hover{background:rgba(255,255,255,.34)}
 .body{padding:14px 14px 12px;display:flex;flex-direction:column;gap:14px;overflow:auto;flex:1;min-height:0}
 #d2m-panel.min .body,#d2m-panel.min #d2m-actions{display:none}
 .sec{display:flex;flex-direction:column;gap:8px}
-.lbl{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--muted)}
-.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--soft);border-radius:10px;padding:3px;gap:3px}
-.sg{border:0;background:transparent;border-radius:8px;padding:7px;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
+.lbl{font-size:11px;font-weight:600;color:var(--muted)}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--soft);border-radius:10px;padding:2px;gap:2px}
+.sg{border:0;background:transparent;border-radius:8px;padding:6px;font:inherit;font-weight:600;color:var(--muted);cursor:pointer}
 .sg.on{background:var(--bg);color:var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.12)}.sg:disabled{cursor:not-allowed;opacity:.6}
-input{width:100%;min-width:0;padding:9px 11px;border:1.5px solid var(--line);border-radius:10px;font:inherit;outline:0;background:var(--soft);color:var(--text)}
+input{width:100%;min-width:0;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px;font:inherit;outline:0;background:var(--soft);color:var(--text)}
 input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,.15)}
 .hint{font-size:11.5px;color:var(--muted)}
 .grid{display:grid;grid-template-columns:1fr 1fr 1.4fr auto;gap:8px}
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
 .clr{background:#fff7ed;color:#c2410c}
-button.b,.d2m-btn{border:0;border-radius:10px;padding:9px 13px;font:inherit;font-weight:600;cursor:pointer;transition:transform .12s,box-shadow .12s,opacity .12s}
-button.b:hover:not(:disabled),.d2m-btn:hover{transform:translateY(-1px);box-shadow:0 6px 14px rgba(0,0,0,.15)}
-button.b:disabled{opacity:.4;cursor:not-allowed;transform:none;box-shadow:none}
-.dry{background:var(--soft);color:var(--text)}.build{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+button.b,.d2m-btn{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;transition:background-color .15s ease-out,opacity .15s ease-out}
+button.b:hover:not(:disabled),.d2m-btn:hover{opacity:.88}
+button.b:disabled{opacity:.4;cursor:not-allowed}
+.dry{background:var(--soft);color:var(--text)}.build{background:var(--accent);color:#fff}
 .val{background:#eef2ff;color:#4338ca}.stop{background:#fee2e2;color:#b91c1c}
 .steps{display:flex}
 .step{flex:1;text-align:center;font-size:10.5px;color:var(--muted);position:relative;padding-top:20px}
@@ -213,17 +217,15 @@ button.b:disabled{opacity:.4;cursor:not-allowed;transform:none;box-shadow:none}
 .step:after{content:'';position:absolute;top:7px;right:50%;width:100%;height:2px;background:var(--line)}
 .step:first-child:after{display:none}
 .step.done{color:var(--accent)}.step.done:before,.step.done:after{background:var(--accent)}
-.step.on{color:var(--text);font-weight:700}.step.on:before{background:var(--bg);border:3px solid var(--accent);animation:pulse 1.3s infinite}.step.on:after{background:var(--accent)}
+.step.on{color:var(--text);font-weight:600}.step.on:before{background:var(--bg);border:3px solid var(--accent);animation:pulse 1.3s infinite}.step.on:after{background:var(--accent)}
 @keyframes pulse{50%{box-shadow:0 0 0 5px rgba(99,102,241,.2)}}
 .bar{height:7px;border-radius:99px;background:var(--soft);overflow:hidden}
-.bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#6366f1,#ec4899);transition:width .4s}
-.bar.run i{background:linear-gradient(90deg,#6366f1,#ec4899,#6366f1);background-size:200% 100%;animation:sh 1.4s linear infinite}
-@keyframes sh{to{background-position:-200% 0}}
+.bar i{display:block;height:100%;width:0;border-radius:99px;background:var(--accent);transition:width .4s}
 .cap{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);min-height:16px}
 #d2m-log{background:var(--log);color:var(--logtext);border-radius:12px;padding:10px 12px;min-height:150px;max-height:46vh;overflow:auto;font-size:12.5px;line-height:1.6}
 .d2m-line{padding:2px 0;overflow-wrap:anywhere}
 .d2m-line.ok{color:var(--ok)}.d2m-line.warn{color:var(--warn)}.d2m-line.err{color:var(--err);font-weight:600}
-.d2m-line.h{color:#fff;font-weight:700;margin-top:8px}
+.d2m-line.h{color:#fff;font-weight:600;margin-top:8px}
 .d2m-cp{border:1px solid var(--cpline);background:var(--cp);border-radius:10px;padding:8px 10px;margin:6px 0;color:#e2e8f0}.d2m-cp b{display:block;color:#fff}
 .d2m-pill{display:inline-block;font-size:10.5px;padding:0 7px;border-radius:99px;background:#334155;color:#e2e8f0;margin-left:4px}
 #d2m-log a{color:var(--link)}#d2m-log .d2m-btn{background:#334155;color:#e2e8f0;padding:5px 10px;margin-top:4px}
@@ -231,11 +233,10 @@ code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font
 pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);border-radius:8px}
 #d2m-actions{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;background:var(--bg)}
 #d2m-actions:empty{display:none}
-#d2m-actions .d2m-btn{background:var(--soft);color:var(--text)}#d2m-actions .d2m-btn.primary{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff}
+#d2m-actions .d2m-btn{background:var(--soft);color:var(--text)}#d2m-actions .d2m-btn.primary{background:var(--accent);color:#fff}
 </style>
 <div id="d2m-panel">
   <div class="head" id="d2m-drag">
-    <div class="logo">⇄</div>
     <div class="title"><b>Deck → MT</b><span>${VERSION}</span></div>
     <button class="upd" id="d2m-upd" hidden></button>
     <span class="pill" id="d2m-pill"><i class="dot"></i><em id="d2m-ptxt" style="font-style:normal">Ready</em></span>
@@ -243,16 +244,16 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   </div>
   <div class="body">
     <div class="sec"><div class="lbl">Data source</div>
-      <div class="seg"><button class="sg on" id="d2m-src-deck">Deck link</button><button class="sg" id="d2m-src-drive" disabled title="Drive folder + Design review sheet: coming in v2.0">Drive folder · v2.0</button></div>
+      <div class="seg"><button class="sg on" id="d2m-src-deck">Deck link</button><button class="sg" id="d2m-src-drive" disabled title="Building from a Drive folder is on hold">Drive folder</button></div>
       <input id="d2m-url" placeholder="Google Slides link: https://docs.google.com/presentation/d/…">
-      <div class="hint">Shared inside Nagwa or with you is enough (your Google sign-in is used). Picture IDs come from the deck's comments.</div>
+      <div class="hint">A deck shared inside Nagwa or with you works. Picture IDs come from each picture's alt text or comment.</div>
     </div>
     <div class="sec"><div class="lbl">Run</div>
       <div class="grid">
         <button class="b dry" id="d2m-dryrun" title="Read and check everything; nothing is created, sent or changed">Dry run</button>
         <button class="b build" id="d2m-build" title="Build the MT package; stops for your OK before every step that changes something">Build</button>
         <button class="b val" id="d2m-val" title="Check an exported {id}_mt.zip with the quality team's rules">Validate MT zip…</button>
-        <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">■ Stop</button>
+        <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">Stop</button>
       </div>
       <input type="file" id="d2m-val-file" accept=".zip" hidden>
       <div class="grid3">
@@ -275,7 +276,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const showUpdate = () => {
     const v = document.documentElement.dataset.d2mUpdate, u = document.documentElement.dataset.d2mUpdateUrl;
     if (!v || !u) return;
-    const b = $('d2m-upd'); b.hidden = false; b.textContent = `⬆ Update to v${v}`;
+    const b = $('d2m-upd'); b.hidden = false; b.textContent = `Update to v${v}`;
     b.title = 'Opens the Tampermonkey update page: press “Update” there, then reload this tab.';
     b.onclick = () => { window.open(u, '_blank'); log(`Update to v${esc(v)}: press “Update” in the Tampermonkey tab that opened, then reload this tab. A run in progress is not affected until you reload.`, 'ok'); };
   };
@@ -296,7 +297,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
   const ui = {
     status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; },
-    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-clear'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; $('d2m-bar').classList.toggle('run', b); },
+    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-clear'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
     stage(k) { let hit = false; RUN.stage = k; if (k && RUN.sid && !RUN.dry) runSave(RUN.sid, { stage: k });
       ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
     progress(d, t, label) { $('d2m-fill').style.width = (t ? Math.round(d / t * 100) : 0) + '%'; $('d2m-cap1').textContent = t ? (label || '') : ''; $('d2m-cap2').textContent = t ? `${d} / ${t}` : ''; },
@@ -328,7 +329,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // "still waiting" note when nothing has happened for 90 s during a run (not while waiting for the person)
   setInterval(() => {
     if (RUN.active && !RUN.waiting && Date.now() - RUN.last > 90000) {
-      log(`⏳ Still waiting${RUN.lastCall ? ` for the tool (${esc(RUN.lastCall)})` : ''}: ${Math.round((Date.now() - RUN.last) / 1000)} s with no answer. Press ■ Stop to stop here.`, 'warn');
+      log(`Still waiting${RUN.lastCall ? ` for the tool (${esc(RUN.lastCall)})` : ''}: ${Math.round((Date.now() - RUN.last) / 1000)} s with no answer. Press Stop to stop here.`, 'warn');
       RUN.last = Date.now() - 45000;
     }
   }, 15000);
@@ -1879,7 +1880,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const q = s => el.querySelector(s);
     q('#rv-sid').textContent = sid;
     const rm = releaseMismatch();
-    if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = '⚠ ' + RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
+    if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
     q('#rv-close').onclick = () => { el.remove(); REVIEW.el = null; };
     let sess;
     try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
@@ -2543,16 +2544,16 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!ac || !/^\d{12}$/.test(String(ac.sid || '')) || Date.now() - (ac.at || 0) > 864e5) return;
     try { localStorage.removeItem('d2m-after-clear'); } catch (e) {}
     getSession(ac.sid).then(
-      () => log(`⚠ Session ${ac.sid} has a draft again after Clear draft: the Session tool page probably saved its old copy back. Press “Clear draft…” again now (this tab has been reloaded).`, 'warn'),
+      () => log(`Session ${ac.sid} has a draft again after Clear draft: the Session tool page probably saved its old copy back. Press “Clear draft…” again now (this tab has been reloaded).`, 'warn'),
       e => { if (e.status !== 404) return; if (ac.deck) $('d2m-url').value = ac.deck;
         log(`The draft of session ${ac.sid} is still cleared (checked after the reload). ${ac.deck ? 'Its deck link is filled in: press <b>Build</b> to build it again from the start.' : 'Paste its deck link and press <b>Build</b> to build it again.'}`, 'ok'); });
   })();
 
-  { const rm = releaseMismatch(); if (rm) log('⚠ ' + RELEASE_HINT(rm), 'warn'); }
+  { const rm = releaseMismatch(); if (rm) log(RELEASE_HINT(rm), 'warn'); }
 
   async function run(dry) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0; REPORT.length = 0; window.__d2mReport = null;
-    { const rm = releaseMismatch(); if (rm) log('⚠ ' + RELEASE_HINT(rm), 'warn'); }
+    { const rm = releaseMismatch(); if (rm) log(RELEASE_HINT(rm), 'warn'); }
     const url = $('d2m-url').value.trim();
     ui.stage('read');
     // both tools have their own sign-in; check before doing anything
@@ -2893,7 +2894,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           await writeIdsToDeck(url, list.map(q => [q.tmp, q.id]));
           const open = btn('Open the QMS job', () => window.open(`https://qms.nagwa.com/questions/${jobId}`, '_blank'));
           log(`Publish now: open the QMS job, ${HOW} there (it ticks every question), press Publish, then come back and press Continue.`);
-          if (!await ask('I published them — Continue', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
+          if (!await ask('I published them, continue', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
         }
       } finally { fr.f.remove(); }
       const csv = 'deck_placeholder,qms_id,slide\n' + idMap.map(r => r.join(',')).join('\n');
@@ -2939,7 +2940,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
       if (!published) {
         log(`Publish the move now: open the job in QMS (Update Published Questions; wait until it is no longer “Processing…”), press Publish on the question(s), then come back and press Continue.`);
-        if (!await ask('I published the move — Continue', opens)) { log(stopMsg, 'warn'); return; }
+        if (!await ask('I published the move, continue', opens)) { log(stopMsg, 'warn'); return; }
       }
       await attempt('Check the moved questions in QMS', async () => {
         let late = [];
@@ -3606,7 +3607,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       for (let k = 0; k < 5 && left.length && list.autoPublished; k++) { await sleep(5000); left = await late(); }
       if (!left.length) { log(`The ${list.length} update(s) are published in QMS.`, 'ok'); return true; }
       log(`Before Export: QMS doesn't show these update(s) yet: ${left.join(', ')}. Publish the update job in QMS (Update Published Questions), then Continue.`, 'warn');
-      if (!await ask('I published the updates — Continue', opens())) { log('Stopped before Export. The session is built; the update job is in QMS, unpublished.', 'warn'); RUN.outcome = 'stopped'; return false; }
+      if (!await ask('I published the updates, continue', opens())) { log('Stopped before Export. The session is built; the update job is in QMS, unpublished.', 'warn'); RUN.outcome = 'stopped'; return false; }
       await attempt('Check the updated questions in QMS', async () => {
         left = await late();
         if (left.length) throw Object.assign(new Error(`QMS doesn't show the update yet for: ${left.join(', ')}.`), jobs && jobs[0] ? { openUrl: `https://qms.nagwa.com/questions/update/questions/${jobs[0]}`, openLabel: 'Open the update job in QMS' } : {});
@@ -3624,8 +3625,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const ux = r.rd.uxSummary || {};
       log(`Ready to export: ${ux.compileSlides || 0} slide(s) to compile, ${ux.questionsReferenced || 0} question(s), ${(r.rd.blockers || []).length} blocker(s).`, 'h');
       (r.rd.validationWarnings || []).forEach(w => log('Session tool (warning, Export still allowed): ' + esc(w.message || JSON.stringify(w)), 'warn'));
-      if ((r.rd.blockers || []).length) throw new Error('Session tool blocker(s): ' + r.rd.blockers.map(blockerText).join(' · ') +
-        (r.rd.blockers.some(b => /asset is missing/i.test((b.safeDiagnostics || []).join(' '))) ? ' — usually a Graphic placeholder still waiting for the graphics team: put the picture in it (or replace it) in the Session tool.' : ''));
+      if ((r.rd.blockers || []).length) throw new Error('Session tool blocker(s): ' + r.rd.blockers.map(blockerText).join(' · ').replace(/\.$/, '') +
+        (r.rd.blockers.some(b => /asset is missing/i.test((b.safeDiagnostics || []).join(' '))) ? '. This is usually a Graphic placeholder still waiting for the graphics team: put the picture in it (or replace it) in the Session tool.' : ''));
       return r.rd;
     }, 'Fix it in the Session tool (another tab), then press Retry.');
     const pv = btn('Preview all slides', () => previewSession());

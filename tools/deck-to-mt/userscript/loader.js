@@ -248,7 +248,7 @@
       const r = await gm({ method: 'GET', url: META_URL + '?t=' + Date.now(), anonymous: true, timeout: 20000 });
       const m = /@version\s+([\d.]+)/.exec(r.responseText || '');
       if (!m || !newer(m[1], VERSION)) return;
-      up.hidden = false; up.textContent = `⬆ Update to v${m[1]}`;
+      up.hidden = false; up.textContent = `Update to v${m[1]}`;
       up.title = 'Opens the Tampermonkey update page: press “Update” there, then reload this tab.';
       root.dataset.d2mUpdate = m[1]; root.dataset.d2mUpdateUrl = USER_URL;
       document.dispatchEvent(new Event('d2m-update'));  // the open panel shows its own Update button
