@@ -41,6 +41,11 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.32.2: pictures beside a table or text box (G6 S07 slide 1: a sentence table, 2 + 2 + 1 pictures) are drawn in the
+ *       Session tool's free layout like the deck, tidied: pictures of nearly the same size get one size, rows level, columns
+ *       lined up, clear of the table as drawn, centred on its height. A picture waiting for Graphic is drawn as big as the
+ *       picture it stands for (it was smaller). The tool's column layout was tried and dropped: it puts a column's second
+ *       picture in a row below the table.
  * v1.31.4: a slide's compile or save that gets no answer in 150 s is cancelled and treated as a server timeout: the draft is
  *       checked (it may have gone through) and the call is retried only if it didn't. Stop cancels a call still waiting (not Send
  *       to QMS or Start Export), so the run stops at once instead of hanging on “Stopping…”.
@@ -192,7 +197,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.32.1';
+  const VERSION = 'v1.32.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -893,8 +898,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, widthValue: 60, altText: im.metadata.altText || '', ...im.metadata } }, 40);
           tex.push(`\\begin{center}\n  \\includegraphics[width=0.600\\linewidth]{${im.filename}}\n\\end{center}`);
         } else {
-          W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, widthValue: 40, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, 30);
-          tex.push(`\\begin{center}\n  \\fbox{\\parbox{0.400\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
+          W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, widthValue: 60, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, 40);
+          // v1.32 as wide as a picture (60 %; it was 40 %), so the slide keeps its shape until Graphic sends the picture
+          tex.push(`\\begin{center}\n  \\fbox{\\parbox{0.600\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
         }
       }
     }
@@ -944,7 +950,75 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       return L >= 1 && R >= 1 && L + R >= 3;
     });
   }
-  const useAbsolute = item => !item.flowOnly && (cardFrames(item).length >= 2 || gridCols(item) >= 2 || sidePics(item)) && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
+  const useAbsolute = item => !item.flowOnly && (cardFrames(item).length >= 2 || gridCols(item) >= 2 || sidePics(item) || !!picColumns(item)) && (item.blocks || []).every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0);
+  // v1.32 pictures beside a table or text box (G6 S07 slide 1: a sentence table, then 2 + 2 + 1 pictures): drawn in the free
+  // layout like the deck, tidied (tidyBeside). Items that overlap across the slide form a column; a box as wide as several
+  // columns goes above or below them. Returns { cols, above, below } or null when the slide is not laid out that way.
+  function picColumns(item) {
+    const bl = item.blocks || [];
+    if (bl.length < 3 || bl.some(b => !geoOf(b) || !(geoOf(b).w > 0 && geoOf(b).h > 0))) return null;
+    if (bl.filter(b => b.type === 'image').length < 2 || !bl.some(b => b.type !== 'image')) return null;
+    // a table as wide as its columns (a deck's table frame can be much wider than the table it draws: G6 S07, 3000000 vs 1562100)
+    const span = b => { const g = geoOf(b); return b.type === 'table' ? { ...g, w: Math.min(g.w, b.t.ws.reduce((a, c) => a + c, 0)) } : g; };
+    const wide = b => span(b).w > ABS_EMU_W * 0.55, cols = [];
+    for (const b of bl.filter(b => !wide(b)).sort((a, c) => span(a).x - span(c).x)) {
+      const g = span(b), c = cols.find(c => Math.min(c.x2, g.x + g.w) - Math.max(c.x1, g.x) > Math.min(c.x2 - c.x1, g.w) * 0.5);
+      if (c) { c.blocks.push(b); c.x1 = Math.min(c.x1, g.x); c.x2 = Math.max(c.x2, g.x + g.w); } else cols.push({ blocks: [b], x1: g.x, x2: g.x + g.w });
+    }
+    if (cols.length < 2 || cols.length > 4) return null;
+    if (!cols.some(c => c.blocks.every(b => b.type === 'image')) || !cols.some(c => c.blocks.some(b => b.type !== 'image'))) return null;
+    for (let k = 1; k < cols.length; k++) if (cols[k].x1 < cols[k - 1].x2 - (cols[k - 1].x2 - cols[k - 1].x1) * 0.25) return null; // overlapping columns
+    const top = Math.min(...cols.flatMap(c => c.blocks.map(b => geoOf(b).y))), bottom = Math.max(...cols.flatMap(c => c.blocks.map(b => geoOf(b).y + geoOf(b).h)));
+    const above = [], below = [];
+    for (const b of bl.filter(wide)) { const g = geoOf(b); if (g.y + g.h <= top + g.h * 0.25) above.push(b); else if (g.y >= bottom - g.h * 0.25) below.push(b); else return null; }
+    for (const c of cols) c.blocks.sort((a, b) => geoOf(a).y - geoOf(b).y);
+    return { cols, above: above.sort((a, b) => geoOf(a).y - geoOf(b).y), below: below.sort((a, b) => geoOf(a).y - geoOf(b).y) };
+  }
+  // The deck's boxes, tidied the way a person lines them up by hand in the Session tool (page 4 of the G6 S07 PDF): pictures
+  // within 10 % of each other's width and height get one size (kept on their centres); pictures side by side get one top,
+  // pictures one above the other one left; a column of pictures nearly centred on the table's (or text's) height is centred
+  // on it; pictures start a gap clear of the table or text, which counts as wide as it is drawn. The whole slide is then
+  // scaled to fit as before. Returns a Map block → box (deck units).
+  function tidyBeside(L) {
+    const G = new Map(), gap = ABS_EMU_W * 0.02;
+    for (const c of L.cols) for (const b of c.blocks) { const g = geoOf(b); G.set(b, { ...g, ...(b.type === 'table' ? { w: Math.min(g.w, b.t.ws.reduce((a, x) => a + x, 0)) } : {}) }); }
+    const pics = L.cols.flatMap(c => c.blocks).filter(b => b.type === 'image'), box = b => G.get(b);
+    const near = (a, b, f) => Math.abs(a - b) <= Math.max(a, b) * f;
+    const sizes = [];
+    for (const b of pics) { const g = box(b), grp = sizes.find(gr => gr.every(o => near(box(o).w, g.w, 0.1) && near(box(o).h, g.h, 0.1))); grp ? grp.push(b) : sizes.push([b]); }
+    for (const grp of sizes) {
+      const w = grp.reduce((a, b) => a + box(b).w, 0) / grp.length, h = grp.reduce((a, b) => a + box(b).h, 0) / grp.length;
+      for (const b of grp) { const g = box(b); g.x += (g.w - w) / 2; g.y += (g.h - h) / 2; g.w = w; g.h = h; }
+    }
+    const lineUp = (key, size) => {
+      const done = new Set();
+      for (const b of pics) {
+        if (done.has(b)) continue;
+        const mid = o => box(o)[key] + box(o)[size] / 2;
+        const line = pics.filter(o => !done.has(o) && Math.abs(mid(o) - mid(b)) < Math.min(box(o)[size], box(b)[size]) * 0.35);
+        const v = line.reduce((a, o) => a + box(o)[key], 0) / line.length;
+        for (const o of line) { box(o)[key] = v; done.add(o); }
+      }
+    };
+    lineUp('y', 'h'); lineUp('x', 'w');
+    const midY = bs => (Math.min(...bs.map(b => box(b).y)) + Math.max(...bs.map(b => box(b).y + box(b).h))) / 2;
+    const words = L.cols.filter(c => c.blocks.some(b => b.type !== 'image'));
+    if (words.length) {
+      const target = midY(words.flatMap(c => c.blocks));
+      for (const c of L.cols.filter(c => c.blocks.every(b => b.type === 'image'))) {
+        const d = target - midY(c.blocks);
+        if (Math.abs(d) <= 5143500 * 0.12) for (const b of c.blocks) box(b).y += d;
+      }
+    }
+    for (const t of words) {
+      const i = L.cols.indexOf(t), x1 = Math.min(...t.blocks.map(b => box(b).x)), x2 = Math.max(...t.blocks.map(b => box(b).x + box(b).w));
+      const right = L.cols.slice(i + 1).flatMap(c => c.blocks), left = L.cols.slice(0, i).flatMap(c => c.blocks);
+      const r = right.length ? x2 + gap - Math.min(...right.map(b => box(b).x)) : 0, l = left.length ? Math.max(...left.map(b => box(b).x + box(b).w)) + gap - x1 : 0;
+      if (r > 0) for (const b of right) box(b).x += r;
+      if (l > 0) for (const b of left) box(b).x -= l;
+    }
+    return G;
+  }
   // nagwagrade: the Session tool's own rule (grades 1-3 → low, else high); it sets the text style, and a TeX override keeps what is written here
   const gradeStyle = g => { const n = parseInt(String(g ?? '').replace(/\D+/g, ''), 10); return n > 0 && n <= 3 ? 'low' : 'high'; };
   function slideDoc(meta, heading, body, grade = gradeStyle(meta.grade)) {
@@ -955,7 +1029,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const n3 = v => (Math.round(v * 1000) / 1000).toString();
   function buildAbsolute(item, sectionTitle, meta, imgs) {
     const frames = cardFrames(item), blocks = (item.blocks || []).filter(b => b.type !== 'image' || imgs.get(b));
-    const all = [...frames, ...blocks.map(geoOf)];
+    // v1.32 pictures beside a table or text box (no cards, no word cards, no pictures on both sides): tidied first
+    const L = frames.length < 2 && gridCols(item) < 2 && !sidePics(item) ? picColumns(item) : null, T = L ? tidyBeside(L) : new Map();
+    const box = b => T.get(b) || geoOf(b);
+    const all = [...frames, ...blocks.map(box)];
     const minX = Math.min(...all.map(g => g.x)), minY = Math.min(...all.map(g => g.y));
     const bw = Math.max(...all.map(g => g.x + g.w)) - minX, bh = Math.max(...all.map(g => g.y + g.h)) - minY;
     const u = 100 / ABS_EMU_W, s = Math.min(1.6, 100 / (bw * u) * 0.96, ABS_H / (bh * u) * 0.96);
@@ -969,17 +1046,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (bl.type === 'image') {
         const im = imgs.get(bl);
         const base = { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100 };
-        if (im.kind === 'asset') W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, altText: im.metadata.altText || '', ...im.metadata } }, bl.pic);
-        else W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, bl.pic);
+        if (im.kind === 'asset') W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, altText: im.metadata.altText || '', ...im.metadata } }, box(bl));
+        else W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, box(bl));
       } else if (bl.type === 'text') {
-        const g = geoOf(bl), i = bl.ins || { l: 91440, t: 45720, r: 91440, b: 45720 };
+        const g = box(bl), i = bl.ins || { l: 91440, t: 45720, r: 91440, b: 45720 };
         // the box's inner margins, in slide units; capped so the text keeps at least half the box
         const ins = [Math.min(i.l, g.w / 4), Math.min(i.t, g.h / 4), Math.min(i.r, g.w / 4), Math.min(i.b, g.h / 4)].map(v => n3(v * u * s)).join(',');
         // a line that fits on one line in the deck stays on one line (the tool's one text size is larger than a 13 pt label)
         const oneLine = p => !p.bullet && !/\n/.test(p.text) && p.text.length * (p.sz || 14) * 0.55 * 12700 <= g.w - i.l - i.r;
         const html = bl.ps.map((p, k) => `<p${p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}${oneLine(p) ? ' data-d2m-nowrap="1"' : ''}${k === 0 ? ` data-d2m-anchor="${bl.anchor === 'ctr' ? 'c' : bl.anchor === 'b' ? 'b' : 't'}" data-d2m-ins="${ins}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
         W('text', { kind: 'text', html }, g);
-      } else if (bl.type === 'table') W('table', { kind: 'table', html: tableParts(bl.t).html }, geoOf(bl));
+      } else if (bl.type === 'table') W('table', { kind: 'table', html: tableParts(bl.t).html }, box(bl));
     }
     const heading = item.recap ? 'Recap' : sectionTitle, doc = slideDoc(meta, heading, absoluteTex(widgets));
     // the override keeps the drawn cards when someone recompiles in the editor; a slide still waiting for the graphics
@@ -1009,7 +1086,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (w.type === 'image') {
         const src = (w.content && w.content.src) || '';
         if (src) put(b, `\\centering\\includegraphics[width=\\linewidth,height=${n3(b.h)}\\unitlength,keepaspectratio]{${src.split('/').pop()}}`);
-        else put(b, `\\centering\\fbox{\\includegraphics[width=0.5\\linewidth,height=${n3(b.h * 0.7)}\\unitlength,keepaspectratio]{nagwalogo.png}}`);
+        // v1.32 a picture still with Graphic: a frame the size of the picture it stands for, the logo in its middle (it was half as wide)
+        else put(b, `{\\setlength{\\fboxsep}{0pt}\\fbox{\\parbox[c][${n3(b.h)}\\unitlength][c]{\\dimexpr\\linewidth-2\\fboxrule\\relax}{\\centering\\includegraphics[width=0.4\\linewidth,height=${n3(b.h * 0.5)}\\unitlength,keepaspectratio]{nagwalogo.png}}}}`);
         continue;
       }
       const body = doc(w.content && w.content.html);
@@ -2073,7 +2151,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (w.type === 'image') {
         const src = (w.content && w.content.src) || '', wv = ((w.content.metadata || {}).widthValue || 60) / 100;
         out.push(src ? `\\begin{center}\n  \\includegraphics[width=${wv.toFixed(3)}\\linewidth]{${src.split('/').pop()}}\n\\end{center}`
-          : `\\begin{center}\n  \\fbox{\\parbox{0.400\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
+          : `\\begin{center}\n  \\fbox{\\parbox{${wv.toFixed(3)}\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
         continue;
       }
       const body = doc(w.content && w.content.html);
