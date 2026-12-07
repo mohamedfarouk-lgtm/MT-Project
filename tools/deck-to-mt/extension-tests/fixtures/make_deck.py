@@ -9,7 +9,7 @@
    python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
    python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --listen  → deck-listen.pptx (v1.30: two "Listen and repeat" slides, a word list in the middle with pictures down both sides: 3+2 and 4+4).
-   python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, recap; one tagged slide that doesn't fit its layout; one unknown layout name).
+   python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
@@ -173,6 +173,9 @@ if LAYOUTS:  # deck-layouts.pptx (v1.32): the layout tag sits in the slide_id bo
     for k, sent in enumerate(["He's tall and fast.", "She's old and slow.", "She's short and slow.", "He's young and fast."]):
         x, y = 600000 + (k % 2) * 4200000, 1000000 + (k // 2) * 2050000
         box(s, x, y, 3800000, 350000, [sent]); pic(s, x + 1200000, y + 400000, 1400000, 1400000)
+    s = tagged("text_left_images_right_subtitle")  # v1.32.3: a subtitle, text left, two pictures stacked on the right
+    box(s, 450000, 600000, 5200000, 2500000, ["Asking and Answering Questions", "The Question: What is this?", "The Answer: This is a bag."])
+    pic(s, 6200000, 700000, 2000000, 1600000); pic(s, 6200000, 2500000, 2000000, 1600000)
     s = tagged("text_left_image_right")  # doesn't fit: two pictures, so it is built the usual way
     box(s, 450000, 600000, 5000000, 1000000, ["Two pictures here."]); pic(s, 5800000, 700000, 1500000, 1500000); pic(s, 5800000, 2500000, 1500000, 1500000)
     s = tagged("picture_wall")  # not a layout name: reported, built from what the deck shows

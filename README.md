@@ -61,7 +61,7 @@ CLEAR=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/exten
 DECK=deck-grid.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension    # word cards without boxes drawn like the deck (v1.29)
 DECK=deck-reuse.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # slide_id + source_session_id copied with add-slide (v1.29); add --dry for the writer warning
 DECK=deck-listen.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # listen and repeat: 3+2 and 4+4 pictures drawn like the deck, red silent e kept (v1.30)
-DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 13 slides from their templates, a misfit and an unknown name built the usual way (v1.32.1); add --dry for the dry-run list
+DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 14 slides from their templates, a misfit and an unknown name built the usual way (v1.32.3); add --dry for the dry-run list
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Continue after Graphic (v1.28): sent once; Continue → still pending, stops; Continue → fetched, recompiled, exported
 CONTINUE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Slide [0-9]+ \(2/' --out c.json   # Continue… (v1.25): stop mid-way, continue; compare its POSTs with a full run (nothing twice)
