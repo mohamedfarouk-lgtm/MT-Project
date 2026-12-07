@@ -9,7 +9,11 @@
    python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
    python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --listen  → deck-listen.pptx (v1.30: two "Listen and repeat" slides, a word list in the middle with pictures down both sides: 3+2 and 4+4).
+<<<<<<< Updated upstream
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, recap; one tagged slide that doesn't fit its layout; one unknown layout name).
+=======
+   python3 make_deck.py --columns → deck-columns.pptx (v1.32: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
+>>>>>>> Stashed changes
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
@@ -24,7 +28,11 @@ REPORT = "--report" in sys.argv
 GRID = "--grid" in sys.argv
 REUSE = "--reuse" in sys.argv
 LISTEN = "--listen" in sys.argv
+<<<<<<< Updated upstream
 LAYOUTS = "--layouts" in sys.argv
+=======
+COLUMNS = "--columns" in sys.argv
+>>>>>>> Stashed changes
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -119,6 +127,7 @@ if GRID:  # deck-grid.pptx: word cards as S21 (EG G04 T1, 2026-12-07) draws them
         pic = s.shapes.add_picture(io.BytesIO(PNG), x + 350000, 1250000, 1000000, 1000000)
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
         b = s.shapes.add_textbox(x, 2350000, 1700000, 600000).text_frame; b.text = sent; b.paragraphs[0].alignment = 2; b.paragraphs[0].runs[0].font.size = Pt(12)
+<<<<<<< Updated upstream
 if LAYOUTS:  # deck-layouts.pptx (v1.32): the layout tag sits in the slide_id box, as the deck builder writes it
     from pptx.util import Pt
     def pic(s, x, y, w, h):
@@ -179,3 +188,19 @@ slide(["slide_title: Recap", "layout: recap", "In today's session, we covered th
 slide(["slide_title: Thank you!"])
 args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts")]
 p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck.pptx"))
+=======
+if COLUMNS:  # deck-columns.pptx: G6 S07 slide 1 (2026-12-07), positions and sizes from the real deck (EMU of a 9144000 × 5143500 slide)
+    s = slide(["slide_id: new"])
+    t = s.shapes.add_textbox(400000, 300000, 8000000, 500000).text_frame; t.text = "Hobbies and Talents"
+    rows = ["Her favourite hobby is playing the guitar.", "She is very good at painting.", "Cycling is very popular in our city.", "She has a talent for drawing.", "They like to craft beautiful things out of paper."]
+    tb = s.shapes.add_table(5, 1, 338000, 1682000, 2999000, 2999000).table
+    tb.columns[0].width = 1562100  # the frame is wider than the table it draws, as in the real deck
+    for k, r in enumerate(rows): tb.cell(k, 0).text = r
+    for x, y, w, h in ((2021000, 1620000, 2249000, 1533000), (2021000, 3282000, 2249000, 1533000), (4554000, 1620000, 2277000, 1533000), (4554000, 3246000, 2286000, 1533000), (6913000, 2669000, 2012000, 1348000)):
+        pic = s.shapes.add_picture(io.BytesIO(PNG), x, y, w, h)
+        pic._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
+slide(["slide_title: Recap", "Shapes have faces."])
+slide(["slide_title: Thank you!"])
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--columns")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+>>>>>>> Stashed changes
