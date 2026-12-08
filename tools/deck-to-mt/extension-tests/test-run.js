@@ -51,8 +51,7 @@ function route(method, p, body) {
     // MMT_SHAPES=real: the Questions tool's real layout (sample from a Chrome run, 2026-12-03): type per part in content.parts
     if (process.env.MMT_SHAPES === 'real') return { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: QCONTENT[m[1]] || { parts: [{ n: 1, type: qtype, stem: '<p>…</p>' }] } };
     return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(QCONTENT[m[1]] ? { content: QCONTENT[m[1]] } : {}), ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
-  // SRC_STALE=missing (v1.33.5): once the session refused a question, QMS no longer lists 777788889999 in its section
-  if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) { const d = section(m[1]); if (process.env.SRC_STALE === 'missing' && srcRefused) d.question_ids = d.question_ids.filter(x => x !== '777788889999'); return { data: d }; }
+  if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
   // v1.22 the Questions tool's Generate Audio (its body as read from the tool's code: transcript, voice, instruction)
   if (P === 'QAT/generate-audio' || P === 'QAT/generate-multi-audio') { audioGen.push({ path: P.slice(4), ...body }); return { success: true, audio: 'UklGRiQAAABXQVZF', mimeType: 'audio/wav', url: `temp-audio/a${audioGen.length}.wav`, ...(body.transcript ? { transcript: body.transcript } : {}) }; }
   if (P === 'SAT/new-session') return deleted || (u.searchParams.get('session_id') && u.searchParams.get('session_id') !== SID) ? [404] : { session: JSON.parse(JSON.stringify(sess)) };
@@ -61,7 +60,7 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
   if (P === 'SAT/new-session/sections/refresh-from-qms') { refreshes.push(body.sectionId); return { ok: true }; }
   // SRC_STALE=1 (v1.33.5): the session's copy of the section is older than QMS until it is refreshed; =missing: refused every time
-  if (P === 'SAT/new-session/questions/add-batch' && process.env.SRC_STALE && (process.env.SRC_STALE === 'missing' || !srcRefused || !refreshes.length)) { if (!srcRefused) refreshes.length = 0; srcRefused++; return [400, 'This Question is not part of the source QMS Section.']; }
+  if (P === 'SAT/new-session/questions/add-batch' && process.env.SRC_STALE && (process.env.SRC_STALE === 'missing' || !srcRefused || !refreshes.length)) { if (!srcRefused) refreshes.length = 0; srcRefused++; if (process.env.SRC_STALE === 'missing') QS['777788889999'] = OTHER; /* =missing: QMS has the question in another section (v1.33.6: its own record decides) */ return [400, 'This Question is not part of the source QMS Section.']; }
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
   if (P === 'SAT/new-session/images/send-to-graphic') return { ok: true, placeholders: 1 };
   // GRAPHIC=1 (v1.28): Fetch images answers as the tool's progress stream; round 1 = Graphic not done yet, round 2 = picture filled in
@@ -326,7 +325,7 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   if (process.env.SRC_STALE) {
     const L = log0().join('\n');
     const g = process.env.SRC_STALE === 'missing'
-      ? (!failed ? 'the run did not stop' : !/777788889999 \(slide \d+\): not in section 444455556666 in QMS; QMS has it in section 444455556666/.test(L) ? 'the refused question is not named' : !refreshes.length ? 'section not refreshed first' : '')
+      ? (!failed ? 'the run did not stop' : !/because of this one: 777788889999 \(slide \d+\): QMS has it in section 555566667777, not 444455556666/.test(L) ? 'the refused question is not named' : !refreshes.length ? 'section not refreshed first' : '')
       : (failed ? `stopped at ${failed}` : !/was older than QMS; refreshed it, and the questions went in/.test(L) ? 'no refresh message' : srcRefused !== 1 ? `refused ${srcRefused} time(s)` : '');
     console.log(g ? `FAIL source section: ${g}` : `PASS source section: ${process.env.SRC_STALE === 'missing' ? 'refused again after the refresh, the question named with its slide' : 'refused once, section refreshed, questions added'}`);
     if (g) process.exitCode = 1;
