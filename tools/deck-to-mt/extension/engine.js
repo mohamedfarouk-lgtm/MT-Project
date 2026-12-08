@@ -41,6 +41,8 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.33.3: the editing window's copy of the Session tool's code rebuilt from its live release 710.1686b001 (the code it uses is
+ *   the same as 708's; the panel no longer warns about the release).
  * v1.33.2: a multi-part question (BASE.1 … BASE.n) goes into the session part by part (BASE.01 …), each part with the role and
  *   teacher notes of its own slide, as the Session tool's own deck import does (G6 S01: part 1 example, parts 2-4 interactive).
  *   A picture on a one-column slide gets the width that fits under the text (G6 S01 slide 22 ran off the bottom at 60 %).
@@ -203,7 +205,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33.2';
+  const VERSION = 'v1.33.3';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
