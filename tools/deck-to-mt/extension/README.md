@@ -18,6 +18,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - **QMS job page** → click the extension icon → it ticks every question; you press **Publish**.
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
+- **“This Question is not part of the source QMS Section”** (v1.33.5): the session keeps its own copy of each section's question list. The run refreshes that copy from QMS and tries again by itself; if the question is still refused, the log names it (QMS ID, slide, deck ID) and says why: not published yet, its move not published yet, or which section QMS has it in. After you publish new questions, the run also checks that QMS lists them in their section before building, and waits (**Check again**) if not.
 
 ## Deck formats added in v1.33
 - **Slides built in the Session tool's own layouts, with no TeX override**, so they can be changed in the Session tool's editor (blocks moved, swapped, resized) and those changes show after compiling:

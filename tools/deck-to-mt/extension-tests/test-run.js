@@ -26,6 +26,7 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 
 /* ---------- the simulated tools ---------- */
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
+let srcRefused = 0; const refreshes = [];
 let slideN = 0, metaReads = 0, deleted = false, exportBody = null; const addBatches = [];  // v1.33.2: what add-batch and export received  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
 const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
@@ -50,14 +51,17 @@ function route(method, p, body) {
     // MMT_SHAPES=real: the Questions tool's real layout (sample from a Chrome run, 2026-12-03): type per part in content.parts
     if (process.env.MMT_SHAPES === 'real') return { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: QS[m[1]], source: 'human', number_of_parts: 1, content: QCONTENT[m[1]] || { parts: [{ n: 1, type: qtype, stem: '<p>…</p>' }] } };
     return { section_id: QS[m[1]], subject_id: 7, subject: 'English', grade: 4, ...(QCONTENT[m[1]] ? { content: QCONTENT[m[1]] } : {}), ...(process.env.MMT_SHAPES ? { type: [qtype], number_of_parts: 1, language: 'en', country: 'eg' } : {}) }; }
-  if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) return { data: section(m[1]) };
+  // SRC_STALE=missing (v1.33.5): once the session refused a question, QMS no longer lists 777788889999 in its section
+  if ((m = P.match(/^QAT\/fetch-section\/(\d{12})$/))) { const d = section(m[1]); if (process.env.SRC_STALE === 'missing' && srcRefused) d.question_ids = d.question_ids.filter(x => x !== '777788889999'); return { data: d }; }
   // v1.22 the Questions tool's Generate Audio (its body as read from the tool's code: transcript, voice, instruction)
   if (P === 'QAT/generate-audio' || P === 'QAT/generate-multi-audio') { audioGen.push({ path: P.slice(4), ...body }); return { success: true, audio: 'UklGRiQAAABXQVZF', mimeType: 'audio/wav', url: `temp-audio/a${audioGen.length}.wav`, ...(body.transcript ? { transcript: body.transcript } : {}) }; }
   if (P === 'SAT/new-session') return deleted || (u.searchParams.get('session_id') && u.searchParams.get('session_id') !== SID) ? [404] : { session: JSON.parse(JSON.stringify(sess)) };
   if (P === 'SAT/new-session/open') { deleted = false; return { ok: true }; }
   if (P === 'SAT/new-session/delete') { if (body.sessionId !== SID) return [404]; Object.assign(sess, { items: [], sections: [], slideRefs: {} }); slideN = 0; deleted = true; return { ok: true }; }  // v1.25 the tool's Clear Draft
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
-  if (P === 'SAT/new-session/sections/refresh-from-qms') return { ok: true };
+  if (P === 'SAT/new-session/sections/refresh-from-qms') { refreshes.push(body.sectionId); return { ok: true }; }
+  // SRC_STALE=1 (v1.33.5): the session's copy of the section is older than QMS until it is refreshed; =missing: refused every time
+  if (P === 'SAT/new-session/questions/add-batch' && process.env.SRC_STALE && (process.env.SRC_STALE === 'missing' || !srcRefused || !refreshes.length)) { if (!srcRefused) refreshes.length = 0; srcRefused++; return [400, 'This Question is not part of the source QMS Section.']; }
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
   if (P === 'SAT/new-session/images/send-to-graphic') return { ok: true, placeholders: 1 };
   // GRAPHIC=1 (v1.28): Fetch images answers as the tool's progress stream; round 1 = Graphic not done yet, round 2 = picture filled in
@@ -317,6 +321,15 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     const n = root().querySelectorAll('#d2m-log .d2m-line').length;
     if (n !== lastLines) { lastLines = n; lastActivity = Date.now(); }
     if (Date.now() - lastActivity > 10000) break;
+  }
+  // SRC_STALE (v1.33.5): a refused add-batch refreshes the section and tries again; still refused → the questions QMS doesn't have there, by name and slide
+  if (process.env.SRC_STALE) {
+    const L = log0().join('\n');
+    const g = process.env.SRC_STALE === 'missing'
+      ? (!failed ? 'the run did not stop' : !/777788889999 \(slide \d+\): not in section 444455556666 in QMS; QMS has it in section 444455556666/.test(L) ? 'the refused question is not named' : !refreshes.length ? 'section not refreshed first' : '')
+      : (failed ? `stopped at ${failed}` : !/was older than QMS; refreshed it, and the questions went in/.test(L) ? 'no refresh message' : srcRefused !== 1 ? `refused ${srcRefused} time(s)` : '');
+    console.log(g ? `FAIL source section: ${g}` : `PASS source section: ${process.env.SRC_STALE === 'missing' ? 'refused again after the refresh, the question named with its slide' : 'refused once, section refreshed, questions added'}`);
+    if (g) process.exitCode = 1;
   }
   // CLEAR=1: after the run, Clear draft… (v1.25): the look-up, a wrong confirmation (button stays off), the right one, then checks
   let clear = null;
@@ -638,5 +651,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  process.exit(failed || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
+  process.exit((failed && process.env.SRC_STALE !== 'missing') || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
 })();

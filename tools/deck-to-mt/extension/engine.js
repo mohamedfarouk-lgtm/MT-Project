@@ -205,7 +205,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33.4';
+  const VERSION = 'v1.33.5';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -3701,6 +3701,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           const open = btn('Open the QMS job', () => window.open(`https://qms.nagwa.com/questions/${jobId}`, '_blank'));
           log(`Publish now: open the QMS job, ${HOW} there (it ticks every question), press Publish, then come back and press Continue.`);
           if (!await ask('I published them, continue', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
+          // v1.33.5 check now that QMS really has them in their section (the session refuses them later otherwise, with “not part of the source QMS Section”)
+          for (;;) {
+            const sec = await api(`/fetch-section/${secId}`, undefined, QAT).then(x => x.data || {}).catch(() => null);
+            if (!sec) break;  // QMS not readable just now: the add step checks again
+            const have = new Set((sec.question_ids || []).map(String)), missing = list.filter(q => !pendingGraphics.has(q.id) && !have.has(String(q.id)));
+            if (!missing.length) break;
+            log(`QMS doesn't list ${missing.length} of these question(s) in section ${secId} yet: ${missing.map(q => `<b class="mono">${q.id}</b> (slide ${q.n}, ${esc(q.tmp)})`).join(', ')}. Usually the job isn't published yet (or QMS is still publishing): publish it, wait a minute, then check again.`, 'warn');
+            if (!await ask('Check again', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
+          }
         }
       } finally { fr.f.remove(); }
       const csv = 'deck_placeholder,qms_id,slide\n' + idMap.map(r => r.join(',')).join('\n');
@@ -3924,6 +3933,31 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         let res;
         try { res = await api('/new-session/questions/add-batch', body(todo)); }
         catch (e) {
+          // v1.33.5 “This Question is not part of the source QMS Section”: the session keeps its own copy of each section's
+          // question list, taken when the section was added. Refresh that copy from QMS and try once more; if it still fails,
+          // say which questions QMS doesn't have in that section, and where they are
+          if (/not part of the source QMS Section/i.test(e.message || '')) {
+            const srcs = [...new Set(entries(todo).map(x => String(x.source || r.sec)))], inSessSecs = new Set(((await getSession(sid)).sections || []).map(x => String(x.sectionId)));
+            for (const sc of srcs.filter(x => inSessSecs.has(x))) { sess = await getSession(sid); await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId: sc, expectedRevision: sess.revision, apply: true }).catch(() => null); }
+            sess = await getSession(sid);
+            try { res = await api('/new-session/questions/add-batch', body(todo)); log(`The session's copy of section${srcs.length > 1 ? 's' : ''} ${srcs.join(', ')} was older than QMS; refreshed it, and the questions went in.`, 'ok'); }
+            catch (e2) {
+              if (!/not part of the source QMS Section/i.test(e2.message || '')) throw e2;
+              const why = [];
+              for (const q of todo) {
+                const src = String(q.source || r.sec);
+                const sec = await api(`/fetch-section/${src}`, undefined, QAT).then(x => x.data || {}).catch(() => ({}));
+                if ((sec.question_ids || []).map(String).includes(String(q.id))) continue;
+                const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
+                why.push(`${q.id} (slide ${q.n}${q.tmp ? `, ${q.tmp} in the deck` : ''}): not in section ${src} in QMS; ` +
+                  (!pq || !pq.section_id ? (q.tmp || q.fromMemory ? 'QMS doesn\'t show it yet: publish its job in QMS.' : 'QMS doesn\'t know this ID: check it in the deck.')
+                    : moving.has(q.id) ? `it is still in section ${pq.section_id}: publish its move job in QMS.`
+                    : `QMS has it in section ${pq.section_id}${inSessSecs.has(String(pq.section_id)) ? '' : ' (not in this session)'}.`));
+              }
+              const err = new Error(why.length ? `The session refused ${why.length} question(s) because QMS doesn't have them in the section they come from: ${why.join(' | ')}` : `The session refused these questions as “not part of the source QMS Section”, but QMS has each one in its section (${todo.map(q => q.id).join(', ')}). Open the section in the Session tool and refresh it from QMS, then Retry.`);
+              throw err;
+            }
+          } else {
           if (!todo.some(q => pendingGraphics.has(q.id))) throw e;
           todo.filter(q => pendingGraphics.has(q.id)).forEach(q => { q.later = true; });
           log(`The session wouldn't take questions that are still waiting for Graphic (${todo.filter(q => q.later).map(q => q.id).join(', ')}). Add them after Graphic finishes.`, 'warn');
@@ -3931,6 +3965,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           if (!todo.length) return;
           sess = await getSession(sid);
           res = await api('/new-session/questions/add-batch', body(todo));
+          }
         }
         const sent = entries(todo);
         if ((res.addedCount || 0) !== sent.length) throw new Error(`Only ${res.addedCount || 0} of ${sent.length} question(s) or part(s) were added (${sent.map(e => e.questionId).join(', ')}).`);

@@ -18,6 +18,8 @@ DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 PNG_UPLOAD=1 run node $T/test-run.js $E
 DECK=deck-cards.pptx CARDS_FAIL=1 run node $T/test-run.js $E
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 run node $T/test-run.js $E
 DECK=deck-graphic-layout.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 run node $T/test-run.js $E
+SRC_STALE=1 run node $T/test-run.js $E
+SRC_STALE=missing run node $T/test-run.js $E
 DECK=deck-grid.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E --dry
