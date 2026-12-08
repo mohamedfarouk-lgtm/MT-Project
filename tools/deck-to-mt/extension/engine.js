@@ -41,6 +41,9 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.33.4: pictures beside a text box wider than 55 % of the slide (EG G06 S02 slides 4, 11, 14) are kept beside it, not put
+ *   under it. And a slide's pictures are added in the order they stand on the built slide: the Session tool numbers the files
+ *   (_fig1, _fig2) in that order, so G6 S01 slide 10 (right picture a little higher, added first) came out swapped.
  * v1.33.3: the editing window's copy of the Session tool's code rebuilt from its live release 710.1686b001 (the code it uses is
  *   the same as 708's; the panel no longer warns about the release).
  * v1.33.2: a multi-part question (BASE.1 … BASE.n) goes into the session part by part (BASE.01 …), each part with the role and
@@ -205,7 +208,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33.3';
+  const VERSION = 'v1.33.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -991,7 +994,10 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (bl.filter(b => b.type === 'image').length < 2 || !bl.some(b => b.type !== 'image')) return null;
     // a table as wide as its columns (a deck's table frame can be much wider than the table it draws: G6 S07, 3000000 vs 1562100)
     const span = b => { const g = geoOf(b); return b.type === 'table' ? { ...g, w: Math.min(g.w, b.t.ws.reduce((a, c) => a + c, 0)) } : g; };
-    const wide = b => span(b).w > ABS_EMU_W * 0.55, cols = [];
+    // v1.33.4: a box is across the columns only if it also reaches over a picture (EG G06 S02 slides 4, 11, 14: a text box 56 %
+    // wide on the left, two pictures on the right, was taken as a full-width box and the slide went into one column)
+    const pics = bl.filter(b => b.type === 'image'), overX = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+    const wide = b => span(b).w > ABS_EMU_W * 0.55 && pics.some(p => p !== b && overX(span(b), span(p)) > span(p).w * 0.25), cols = [];
     for (const b of bl.filter(b => !wide(b)).sort((a, c) => span(a).x - span(c).x)) {
       const g = span(b), c = cols.find(c => Math.min(c.x2, g.x + g.w) - Math.max(c.x1, g.x) > Math.min(c.x2 - c.x1, g.w) * 0.5);
       if (c) { c.blocks.push(b); c.x1 = Math.min(c.x1, g.x); c.x2 = Math.max(c.x2, g.x + g.w); } else cols.push({ blocks: [b], x1: g.x, x2: g.x + g.w });
@@ -1660,9 +1666,23 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = assetUrl(src); });
   }
   // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
-  async function prepareImages(item, sid, slideId) {
+  // v1.33.4: the pictures are added in the order they stand on the built slide. The Session tool numbers a slide's picture
+  // files (…_fig1, _fig2) in that order, so a picture added out of it shows the other one's file (G6 S01 slide 10: the right
+  // picture sat a little higher in the deck, was added first, and the two came out swapped). The order is read from a
+  // trial build with stand-ins for the pictures.
+  function slideOrder(item, build) {
+    const pics = (item.blocks || []).filter(x => x.type === 'image');
+    if (!build || pics.length < 2) return pics;
+    try {
+      const fake = new Map(pics.map((b, i) => [b, b.source && b.source.kind === 'link' ? { kind: 'placeholder', id: `d2m-order-${i}`, link: '', note: '', alt: '' } : { kind: 'asset', src: `d2m-order-${i}.png`, filename: `d2m-order-${i}.png`, metadata: {} }]));
+      const p = build(fake), seen = [...JSON.stringify(p && p.widgetCanvas || {}).matchAll(/d2m-order-(\d+)/g)].map(m => +m[1]);
+      const order = [...new Set(seen)].map(i => pics[i]);
+      return [...order, ...pics.filter(b => !order.includes(b))];
+    } catch (e) { return pics; }
+  }
+  async function prepareImages(item, sid, slideId, build) {
     const imgs = new Map(); let placeholders = 0;
-    for (const b of (item.blocks || []).filter(x => x.type === 'image')) {
+    for (const b of slideOrder(item, build)) {
       const src = b.source;
       if (src && src.kind !== 'link') {
         const res = b.resolved || await resolveAsset(src);
@@ -3843,7 +3863,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       await attempt(`Build slide ${s.n}`, async () => {
         if (await inSession()) return;
         ew = await apiPatient('/new-session/slide-widget/ensure-workspace', { sessionId: sid, slideId: null }, `Slide ${s.n}`);
-        const prep = await prepareImages(s, sid, ew.slideId); ph = prep.placeholders;
+        const prep = await prepareImages(s, sid, ew.slideId, b => buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, b)); ph = prep.placeholders;
         let p = buildSlide(s, s.sec ? titles[s.sec.sectionId] || s.sec.title : '', meta, prep.imgs), c;
         const compile = () => apiPatient('/new-session/slide-widget/compile', { sessionId: sid, slideId: ew.slideId, sourceSlideId: null, sourceSessionId: null, ...p, assets: p.assets || [], previewOnly: false, editorKind: 'widget' }, `Slide ${s.n} compile`);
         // v1.32 a slide tagged with a layout is written from its template; if the template doesn't fit or doesn't compile, the usual way

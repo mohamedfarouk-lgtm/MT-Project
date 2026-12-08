@@ -12,7 +12,7 @@
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --cells   → deck-cells.pptx (v1.33: a table with a picture over each cell of its first row, the words below).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
-   python3 make_deck.py --parts   → deck-parts.pptx (v1.33.2: a slide of seven text lines and a 4:3 picture; an existing three-part question whose parts have different roles, part 1 example and parts 2-3 interactive_example, with teacher notes on parts 1 and 3).
+   python3 make_deck.py --parts   → deck-parts.pptx (v1.33.2: a slide of seven text lines and a 4:3 picture; v1.33.4: two word cards, the right picture higher; a 56 % text box with two pictures beside it; an existing three-part question whose parts have different roles, part 1 example and parts 2-3 interactive_example, with teacher notes on parts 1 and 3).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
@@ -70,6 +70,21 @@ if PARTS:  # deck-parts.pptx (v1.33.2, G6 S01 slides 23-26): each part keeps its
     s = slide(["slide_id: new", "Let's practice our listening skills!", "Now, we are going to practice our listening skills.", "You will hear a short story about visiting an art gallery.", "Listen carefully for details about the paintings, sculptures, and what the people are saying and feeling.", "Before we listen, think about these questions:", "What do you like to look at in an art gallery?", "How should visitors behave in an art gallery?"])
     pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(2.5), Inches(3.2), Inches(4), Inches(3))
     pic._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
+    # EG G06 S02 slide 4 (v1.33.4): a text box 56 % wide on the left, two pictures one above the other on the right
+    s = slide(["slide_id: new"])
+    t = s.shapes.add_textbox(int(9144000 * .05), int(5143500 * .12), int(9144000 * .56), int(5143500 * .82)).text_frame
+    t.text = "Let's practice our reading skills!"
+    for line in ("Do you like looking at paintings?", "Read the text and answer the questions."): t.add_paragraph().text = line
+    for y in (.13, .55):
+        pic = s.shapes.add_picture(io.BytesIO(PNG), int(9144000 * .63), int(5143500 * y), int(9144000 * .33), int(5143500 * .39))
+        pic._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
+    # G6 S01 slide 10 (v1.33.4): two word cards whose right picture sits a little higher than the left one
+    s = slide(["slide_id: new"])
+    for x, y, h, word, line, pid in ((420000, 1270661, 2702177, "Carve (verb)", "The artist will carve a bird.", "396179830628"), (4672000, 1147400, 2848699, "Sculpture (noun)", "We saw a stone sculpture.", "614135163792")):
+        t = s.shapes.add_textbox(x, 620000, 4052000, 420000).text_frame; t.text = word
+        pic = s.shapes.add_picture(io.BytesIO(PNG), x + 300000, y, 3400000, h)
+        pic._element.nvPicPr.cNvPr.set("descr", "Image ID: " + pid)
+        t = s.shapes.add_textbox(x, 4193500, 4052000, 650000).text_frame; t.text = line
     slide(["question_id: 888899990000.1", "question_role: example"], notes="Part one: read the question together.")
     slide(["question_id: 888899990000.2", "question_role: interactive_example"])
     slide(["question_id: 888899990000.3", "question_role: interactive_example"], notes="Part three: let them answer alone.")

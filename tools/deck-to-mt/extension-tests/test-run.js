@@ -26,7 +26,7 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 
 /* ---------- the simulated tools ---------- */
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
-let slideN = 0, metaReads = 0, deleted = false, exportBody = null; const addBatches = [];  // v1.33.2: what add-batch and export received  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
+let slideN = 0, metaReads = 0, deleted = false, exportBody = null; const addBatches = [], figN = {};  // v1.33.2: what add-batch and export received  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
 const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
 const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
@@ -69,6 +69,8 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/slide/compile-preview') { previews.push(body.slideId); return { ok: true }; }
   // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
+  // FIG_NAMES=1: files named as the Session tool names them, <slideId>_fig<n> in the order they are added to a slide (v1.33.4)
+  if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.FIG_NAMES) { const n = (figN[body.slideId] = (figN[body.slideId] || 0) + 1); const f = `${body.slideId}_fig${n}.jpg`; return { src: `data/new_sessions/${SID}/slides/${body.slideId}/${f}`, filename: f, metadata: { sourceId: body.sourceId, sourceType: body.sourceType } }; }
   if (P === 'SAT/new-session/slides/assets/add-from-content') return { src: 'assets/' + body.sourceId + '.svg', filename: body.sourceId + '.svg', metadata: {} };
   // PNG_UPLOAD=1: a picture uploaded to the slide (v1.17.1: a pictogram the Session tool can't decode, made into a PNG in Chrome)
   if (P === 'SAT/new-session/slide-canvas/upload-image') { const f = body.get('file'); uploads.push(`${body.get('slideId')} ${f.name} ${f.type}`); return { ok: true, src: `${body.get('slideId')}_${f.name}`, filename: f.name }; }
@@ -624,5 +626,21 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
+  // v1.33.4: two pictures beside a text box 56 % wide (EG G06 S02 slides 4, 11, 14) stay beside it, in the free layout
+  if (process.env.DECK === 'deck-parts.pptx' && !dry && !failed) {
+    const b = saves.find(b => /reading skills/.test(JSON.stringify(b.widgetCanvas))), ws = b ? b.widgetCanvas.widgets : [];
+    const tx = ws.find(w => w.type === 'text' && /reading skills/.test(w.content.html || '')), im = ws.filter(w => w.type === 'image');
+    const sideIssue = !b ? 'slide not saved' : b.widgetCanvas.exportMode !== 'absolute' ? `built as ${b.widgetCanvas.layoutKind} (the pictures go under the text)` : im.length !== 2 || im.some(w => w.position.x < tx.position.x + tx.position.width) ? 'the pictures are not to the right of the text' : '';
+    if (sideIssue) { console.log(`FAIL pictures beside a wide text box: ${sideIssue}`); process.exitCode = 1; } else console.log('PASS pictures beside a wide text box: kept beside it (free layout)');
+  }
+  // v1.33.4 (FIG_NAMES=1: files named in the order they are added, as the Session tool does): on every slide the pictures
+  // were added in the order they stand on it, so fig1, fig2 … run in widget order (G6 S01 slide 10 came out swapped)
+  if (process.env.FIG_NAMES && !dry && !failed) {
+    const figs = b => b.widgetCanvas.widgets.filter(w => w.type === 'image' && w.content && w.content.src).map(w => (w.content.src.match(/_fig(\d+)\./) || [])[1]).filter(Boolean);
+    const bad = saves.filter(b => figs(b).some((f, i) => +f !== i + 1));
+    if (bad.length) { console.log(`FAIL picture order: ${bad.length} slide(s) with pictures added out of order (${bad.map(b => figs(b).map(f => 'fig' + f).join(' ')).join('; ')})`); process.exitCode = 1; }
+    else console.log(`PASS picture order: pictures added in the order they stand on each slide (${saves.filter(b => figs(b).length > 1).length} slide(s) with two or more)`);
+  }
+  if (process.env.DUMP_SAVES) fs.writeFileSync(process.env.DUMP_SAVES, JSON.stringify(saves));
   process.exit(failed || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
 })();
