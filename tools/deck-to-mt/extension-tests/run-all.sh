@@ -17,6 +17,9 @@ DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 run node $T/test-run.js $E
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 PNG_UPLOAD=1 run node $T/test-run.js $E
 DECK=deck-cards.pptx CARDS_FAIL=1 run node $T/test-run.js $E
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 run node $T/test-run.js $E
+DECK=deck-graphic-layout.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 run node $T/test-run.js $E
+SRC_STALE=1 run node $T/test-run.js $E
+SRC_STALE=missing run node $T/test-run.js $E
 DECK=deck-grid.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E
 DECK=deck-reuse.pptx run node $T/test-run.js $E --dry
@@ -25,7 +28,7 @@ DECK=deck-cells.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
-DECK=deck-parts.pptx FIG_NAMES=1 run node $T/test-run.js $E   # v1.33.2: each part of a multi-part question with its own role and notes; v1.33.4: pictures added in slide order
+DECK=deck-parts.pptx FIG_NAMES=1 run node $T/test-run.js $E   # v1.33.2: each part of a multi-part question with its own role and notes; v1.33.7: pictures added in slide order
 CLEAR=1 run node $T/test-run.js $E
 HANG=lost run node $T/test-run.js $E     # v1.31.3: a save that never answers → time limit, draft checked, retried
 HANG=landed run node $T/test-run.js $E

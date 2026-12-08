@@ -26,6 +26,7 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 
 /* ---------- the simulated tools ---------- */
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
+let srcRefused = 0; const refreshes = [];
 let slideN = 0, metaReads = 0, deleted = false, exportBody = null; const addBatches = [], figN = {};  // v1.33.2: what add-batch and export received  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
 const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
@@ -57,19 +58,25 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/open') { deleted = false; return { ok: true }; }
   if (P === 'SAT/new-session/delete') { if (body.sessionId !== SID) return [404]; Object.assign(sess, { items: [], sections: [], slideRefs: {} }); slideN = 0; deleted = true; return { ok: true }; }  // v1.25 the tool's Clear Draft
   if (P === 'SAT/new-session/sections/add-from-qms') { sess.sections.push({ sectionId: body.sectionId, title: section(body.sectionId).section_title, sectionType: body.sectionType || 'regular' }); bump(); return { ok: true }; }
-  if (P === 'SAT/new-session/sections/refresh-from-qms') return { ok: true };
+  if (P === 'SAT/new-session/sections/refresh-from-qms') { refreshes.push(body.sectionId); return { ok: true }; }
+  // SRC_STALE=1 (v1.33.5): the session's copy of the section is older than QMS until it is refreshed; =missing: refused every time
+  if (P === 'SAT/new-session/questions/add-batch' && process.env.SRC_STALE && (process.env.SRC_STALE === 'missing' || !srcRefused || !refreshes.length)) { if (!srcRefused) refreshes.length = 0; srcRefused++; if (process.env.SRC_STALE === 'missing') QS['777788889999'] = OTHER; /* =missing: QMS has the question in another section (v1.33.6: its own record decides) */ return [400, 'This Question is not part of the source QMS Section.']; }
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
   if (P === 'SAT/new-session/images/send-to-graphic') return { ok: true, placeholders: 1 };
   // GRAPHIC=1 (v1.28): Fetch images answers as the tool's progress stream; round 1 = Graphic not done yet, round 2 = picture filled in
   if (P === 'SAT/new-session/images/fetch') { const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
     const res = graphicRound < 2 ? { applied: 0, skipped: 0, failed: 0, pending: 1, results: [{ status: 'pending', slideId: ph }] } : { applied: 1, skipped: 0, failed: 0, pending: 0, results: [{ status: 'applied', slideId: ph }] };
+    // round 2: the tool puts Graphic's picture into the placeholder widget (its src); a TeX override is left as it was
+    if (graphicRound >= 2) for (const b of saves.filter(b => b.slideId === ph)) for (const w of b.widgetCanvas.widgets || []) if (w.content && w.content.metadata && w.content.metadata.sourceType === 'image_placeholder') w.content.src = 'assets/graphic_865174687891.png';
     return { ndjson: [{ type: 'progress', phase: 'checking_queue', message: 'Checking…' }, { type: 'result', result: res }] }; }
   // v1.29 the tool's add-slide (copy a slide from another session): the copy gets a new slide ID in this session
   if (P === 'SAT/new-session/add-slide') { copies.push(body); const id = 'CPY' + String(copies.length).padStart(9, '0'); sess.items.push({ kind: 'slide', slideId: id, sourceSlideId: body.sourceSlideId }); sess.slideRefs[id] = { slideId: id }; bump(); return { ok: true, slideId: id, slideRef: { sourceSessionId: body.sourceSessionId } }; }
+  // v1.33.4 the editing window's (and Continue's) read of one slide: its latest save
+  if (P === 'SAT/new-session/slide-widget') { const b = saves.filter(b => b.slideId === u.searchParams.get('slide_id')).pop(); return b ? { widgetCanvas: JSON.parse(JSON.stringify(b.widgetCanvas)), tex: b.tex, slideRef: { slideId: b.slideId, slideTitle: b.slideTitle } } : [404]; }
   if (P === 'SAT/new-session/slide/compile-preview') { previews.push(body.slideId); return { ok: true }; }
   // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
-  // FIG_NAMES=1: files named as the Session tool names them, <slideId>_fig<n> in the order they are added to a slide (v1.33.4)
+  // FIG_NAMES=1: files named as the Session tool names them, <slideId>_fig<n> in the order they are added to a slide (v1.33.7)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.FIG_NAMES) { const n = (figN[body.slideId] = (figN[body.slideId] || 0) + 1); const f = `${body.slideId}_fig${n}.jpg`; return { src: `data/new_sessions/${SID}/slides/${body.slideId}/${f}`, filename: f, metadata: { sourceId: body.sourceId, sourceType: body.sourceType } }; }
   if (P === 'SAT/new-session/slides/assets/add-from-content') return { src: 'assets/' + body.sourceId + '.svg', filename: body.sourceId + '.svg', metadata: {} };
   // PNG_UPLOAD=1: a picture uploaded to the slide (v1.17.1: a pictogram the Session tool can't decode, made into a PNG in Chrome)
@@ -316,6 +323,15 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (n !== lastLines) { lastLines = n; lastActivity = Date.now(); }
     if (Date.now() - lastActivity > 10000) break;
   }
+  // SRC_STALE (v1.33.5): a refused add-batch refreshes the section and tries again; still refused → the questions QMS doesn't have there, by name and slide
+  if (process.env.SRC_STALE) {
+    const L = log0().join('\n');
+    const g = process.env.SRC_STALE === 'missing'
+      ? (!failed ? 'the run did not stop' : !/because of this one: 777788889999 \(slide \d+\): QMS has it in section 555566667777, not 444455556666/.test(L) ? 'the refused question is not named' : !refreshes.length ? 'section not refreshed first' : '')
+      : (failed ? `stopped at ${failed}` : !/was older than QMS; refreshed it, and the questions went in/.test(L) ? 'no refresh message' : srcRefused !== 1 ? `refused ${srcRefused} time(s)` : '');
+    console.log(g ? `FAIL source section: ${g}` : `PASS source section: ${process.env.SRC_STALE === 'missing' ? 'refused again after the refresh, the question named with its slide' : 'refused once, section refreshed, questions added'}`);
+    if (g) process.exitCode = 1;
+  }
   // CLEAR=1: after the run, Clear draft… (v1.25): the look-up, a wrong confirmation (button stays off), the right one, then checks
   let clear = null;
   if (process.env.CLEAR) {
@@ -385,11 +401,21 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     const idx = re => calls.map((c, i) => re.test(c) ? i : -1).filter(i => i >= 0);
     const sends = idx(/send-to-graphic/), fetches = idx(/images\/fetch/), exports = idx(/^POST \S*new-session\/export /);
     const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
+    // v1.33.4 deck-graphic-layout.pptx: the tagged slide keeps its template while its picture is with Graphic (a marked frame),
+    // and Continue swaps the frame for Graphic's picture in the override, then compiles and saves the slide
+    const GLAY = process.env.DECK === 'deck-graphic-layout.pptx';
+    const glay = () => { const sv = saves.filter(b => b.slideId === ph), first = sv[0] || {}, last = sv[sv.length - 1] || {}, o1 = (first.widgetCanvas || {}).manualTexOverride || '', o2 = (last.widgetCanvas || {}).manualTexOverride || '';
+      return sv.length !== 2 ? `${sv.length} save(s) of the template slide, expected 2`
+        : !/%d2m-ph:imgq_[^:]+:width=\\linewidth,height=2[02]0pt/.test(o1) || !/\\begin\{minipage\}\[t\]\{0\.(64|56)\\textwidth\}/.test(o1) ? 'first build is not the template with a marked placeholder'
+        : !/includegraphics\[width=\\linewidth,height=2[02]0pt,keepaspectratio\]\{graphic_865174687891\.png\}/.test(o2) || /d2m-ph|nagwalogo/.test(o2) ? 'the picture was not put into the template'
+        : last.tex !== o2 ? 'saved code and override differ'
+        : previews.length ? `compile-preview also called for ${previews}` : ''; };
     const cps = k => checkpoints.filter(c => c === 'Continue: ' + k).length;
     const g = failed ? `stopped at ${failed}` : sends.length !== 1 ? `sent to Graphic ${sends.length} time(s)` : fetches.length !== 2 ? `Fetch images called ${fetches.length} time(s)`
       : fetches[0] < sends[0] ? 'fetched before sending' : cps('send to Graphic') !== 1 || cps('fetch images') !== 2 ? `checkpoints: ${checkpoints.join(' / ')}`
       : !/still waiting for Graphic/.test(graphicStatus[1] || '') ? `round 1 did not stop as waiting: ${graphicStatus[1]}`
       : exports.length !== 1 || exports[0] < fetches[1] ? `exported ${exports.length} time(s)${exports[0] < fetches[1] ? ' before the pictures were in' : ''}`
+      : GLAY ? glay()
       : JSON.stringify(previews) !== JSON.stringify([ph]) ? `recompiled ${JSON.stringify(previews)}, expected [${ph}]`
       : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
     // v1.32: the picture waiting for Graphic is drawn as wide as a picture (as the pictures placed by ID), not 40 %
@@ -397,8 +423,8 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     // v1.33.2: the width that fits the slide (59 % here), the same in the widget and the code
     const pwv = phW && phW.content.metadata.widthValue;
     const pw = !phW ? 'no placeholder saved' : !(pwv >= 50 && pwv <= 60) || !phSave.tex.includes(`\\fbox{\\parbox{${(pwv / 100).toFixed(3)}\\linewidth}`) ? `placeholder width ${phW.content.metadata.widthValue}, code ${(phSave.tex.match(/\\fbox\{\\parbox\{[^}]*\}/) || [''])[0]}` : '';
-    if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log(`PASS placeholder size: as wide as a picture (${pwv} %)`);
-    console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, recompiles ${ph}, exports`);
+    if (GLAY) {} else if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log(`PASS placeholder size: as wide as a picture (${pwv} %)`);
+    console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, ${GLAY ? `puts the picture into the ${ph} template` : `recompiles ${ph}`}, exports`);
     if (g) process.exitCode = 1;
   }
   // v1.33.1: no slide may reach the Session tool with a widget of no width (the real tool refuses it; the slide then falls back)
@@ -626,14 +652,14 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  // v1.33.4: two pictures beside a text box 56 % wide (EG G06 S02 slides 4, 11, 14) stay beside it, in the free layout
+  // v1.33.7: two pictures beside a text box 56 % wide (EG G06 S02 slides 4, 11, 14) stay beside it, in the free layout
   if (process.env.DECK === 'deck-parts.pptx' && !dry && !failed) {
     const b = saves.find(b => /reading skills/.test(JSON.stringify(b.widgetCanvas))), ws = b ? b.widgetCanvas.widgets : [];
     const tx = ws.find(w => w.type === 'text' && /reading skills/.test(w.content.html || '')), im = ws.filter(w => w.type === 'image');
     const sideIssue = !b ? 'slide not saved' : b.widgetCanvas.exportMode !== 'absolute' ? `built as ${b.widgetCanvas.layoutKind} (the pictures go under the text)` : im.length !== 2 || im.some(w => w.position.x < tx.position.x + tx.position.width) ? 'the pictures are not to the right of the text' : '';
     if (sideIssue) { console.log(`FAIL pictures beside a wide text box: ${sideIssue}`); process.exitCode = 1; } else console.log('PASS pictures beside a wide text box: kept beside it (free layout)');
   }
-  // v1.33.4 (FIG_NAMES=1: files named in the order they are added, as the Session tool does): on every slide the pictures
+  // v1.33.7 (FIG_NAMES=1: files named in the order they are added, as the Session tool does): on every slide the pictures
   // were added in the order they stand on it, so fig1, fig2 … run in widget order (G6 S01 slide 10 came out swapped)
   if (process.env.FIG_NAMES && !dry && !failed) {
     const figs = b => b.widgetCanvas.widgets.filter(w => w.type === 'image' && w.content && w.content.src).map(w => (w.content.src.match(/_fig(\d+)\./) || [])[1]).filter(Boolean);
@@ -642,5 +668,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     else console.log(`PASS picture order: pictures added in the order they stand on each slide (${saves.filter(b => figs(b).length > 1).length} slide(s) with two or more)`);
   }
   if (process.env.DUMP_SAVES) fs.writeFileSync(process.env.DUMP_SAVES, JSON.stringify(saves));
-  process.exit(failed || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
+  process.exit((failed && process.env.SRC_STALE !== 'missing') || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
 })();

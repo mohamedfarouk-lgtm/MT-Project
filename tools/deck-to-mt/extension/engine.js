@@ -41,7 +41,7 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
- * v1.33.4: pictures beside a text box wider than 55 % of the slide (EG G06 S02 slides 4, 11, 14) are kept beside it, not put
+ * v1.33.7: pictures beside a text box wider than 55 % of the slide (EG G06 S02 slides 4, 11, 14) are kept beside it, not put
  *   under it. And a slide's pictures are added in the order they stand on the built slide: the Session tool numbers the files
  *   (_fig1, _fig2) in that order, so G6 S01 slide 10 (right picture a little higher, added first) came out swapped.
  * v1.33.3: the editing window's copy of the Session tool's code rebuilt from its live release 710.1686b001 (the code it uses is
@@ -208,7 +208,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33.4';
+  const VERSION = 'v1.33.7';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -994,7 +994,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (bl.filter(b => b.type === 'image').length < 2 || !bl.some(b => b.type !== 'image')) return null;
     // a table as wide as its columns (a deck's table frame can be much wider than the table it draws: G6 S07, 3000000 vs 1562100)
     const span = b => { const g = geoOf(b); return b.type === 'table' ? { ...g, w: Math.min(g.w, b.t.ws.reduce((a, c) => a + c, 0)) } : g; };
-    // v1.33.4: a box is across the columns only if it also reaches over a picture (EG G06 S02 slides 4, 11, 14: a text box 56 %
+    // v1.33.7: a box is across the columns only if it also reaches over a picture (EG G06 S02 slides 4, 11, 14: a text box 56 %
     // wide on the left, two pictures on the right, was taken as a full-width box and the slide went into one column)
     const pics = bl.filter(b => b.type === 'image'), overX = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
     const wide = b => span(b).w > ABS_EMU_W * 0.55 && pics.some(p => p !== b && overX(span(b), span(p)) > span(p).w * 0.25), cols = [];
@@ -1402,7 +1402,27 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const rows = t.rows.map((r, i) => [...r, ...Array(Math.max(0, n - r.length)).fill([])].slice(0, n).map(c => { const v = c.map(p => p.tex).join(' \\newline '); return i === 0 && v && !/^\\textbf\{[^]*\}$/.test(v) ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\ \\hline').join('\n');
     return `{\\renewcommand{\\arraystretch}{1.15}\\setlength{\\tabcolsep}{4pt}\n\\begin{center}\n\\begin{tabular}{|${spec}|}\n\\hline\n${rows}\n\\end{tabular}\n\\end{center}}`;
   }
-  const tplImg = (im, opts) => `\\includegraphics[${opts},keepaspectratio]{${im.filename || String(im.src || '').split('/').pop()}}`;
+  // v1.33.4 a picture still with Graphic: a framed placeholder the size the picture will have (the deck's shape, capped at the
+  // template's height), between markers that keep its id and the template's options; when Graphic's picture arrives,
+  // Continue swaps the marked frame for the picture (fillTemplatePictures), so the slide keeps its layout meanwhile
+  const tplImg = (im, opts, pic = im.pic) => {
+    if (im.kind === 'asset' || im.src) return `\\includegraphics[${opts},keepaspectratio]{${im.filename || String(im.src || '').split('/').pop()}}`;
+    const W = (/width=([^,]+)/.exec(opts) || [, '\\linewidth'])[1], H = (/height=([\d.]+)pt/.exec(opts) || [, '150'])[1];
+    const R = pic && pic.w ? Math.max(100, Math.min(3000, Math.round(pic.h / pic.w * 1000))) : 750;
+    // its own length register (\\dimen0 is LaTeX's scratch \\dimen@, which graphicx overwrites)
+    return `%d2m-ph:${im.id}:${opts}\n{\\ifdefined\\dtmph\\else\\newdimen\\dtmph\\fi\\setlength{\\fboxsep}{0pt}\\dtmph=\\dimexpr ${W}*${R}/1000\\relax\\ifdim\\dtmph>${H}pt\\dtmph=${H}pt\\fi` +
+      `\\fbox{\\parbox[c][\\dtmph][c]{\\dimexpr ${W}-2\\fboxrule\\relax}{\\centering\\includegraphics[width=0.4\\linewidth,height=0.5\\dtmph,keepaspectratio]{nagwalogo.png}}}}%\n%/d2m-ph\n`;
+  };
+  // the marked frames of a template slide → the pictures Graphic put in its widgets (by placeholder id); null if none changed
+  function fillTemplatePictures(tex, widgets) {
+    let n = 0;
+    const out = String(tex || '').replace(/%d2m-ph:([^:\n]+):([^\n]*)\n[^\n]*\n%\/d2m-ph\n?/g, (m, id, opts) => {
+      const w = (widgets || []).find(x => x.type === 'image' && x.content && x.content.src && ((x.content.metadata || {}).placeholderId === id || (x.content.metadata || {}).sourceId === id || x.d2mPh === id));
+      if (!w) return m;
+      n++; return `\\includegraphics[${opts},keepaspectratio]{${String(w.content.src).split('/').pop()}}`;
+    });
+    return n ? { tex: out, filled: n, left: (out.match(/%d2m-ph:/g) || []).length } : null;
+  }
   const tplLines = (ps, perLine) => ps.reduce((a, p) => a + Math.max(1, Math.ceil(p.text.length / perLine)), 0);
   const tplCol = (w, body, pos = 't') => `\\begin{minipage}[${pos}]{${w}\\textwidth}\\vspace{0pt}\\begin{center}\n${body}\n\\end{center}\\end{minipage}`;
   // the template body for one slide, or { why } when the slide doesn't fit the layout
@@ -1410,7 +1430,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const base = layoutBase(name), sub = /_subtitle$/i.test(String(name).trim()) || base === 'writing_model_answer';  // writing_model_answer always opens with its subtitle
     const blocks = (item.blocks || []).slice().sort((a, b) => (geoOf(a) || {}).y - (geoOf(b) || {}).y || (geoOf(a) || {}).x - (geoOf(b) || {}).x);
     let texts = blocks.filter(b => b.type === 'text'), pics = blocks.filter(b => b.type === 'image'), tables = blocks.filter(b => b.type === 'table');
-    if (pics.some(b => !imgs.get(b) || imgs.get(b).kind !== 'asset')) return { why: 'a picture still goes to Graphic' };
+    if (pics.some(b => !imgs.get(b))) return { why: 'a picture could not be placed' };
     const need = (np, nt) => (np !== null && pics.length !== np) ? `${pics.length} picture(s) (the layout has ${np})` : (nt !== null && tables.length !== nt) ? `${tables.length} table(s) (the layout has ${nt})` : '';
     let head = '';
     if (sub) { // _subtitle: the first line of the top text box is the subtitle, bold and centred under the banner
@@ -1418,7 +1438,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       head = `\\begin{center}\n\\textbf{${texEsc(t0.ps[0].text)}}\n\\end{center}\n\\vspace*{6pt}\n`;
       const rest = t0.ps.slice(1); texts = rest.length ? [{ ...t0, ps: rest }, ...texts.slice(1)] : texts.slice(1);
     }
-    const allPs = texts.flatMap(b => b.ps), im = b => imgs.get(b), g = b => geoOf(b) || { x: 0, y: 0, w: 0, h: 0 };
+    const allPs = texts.flatMap(b => b.ps), im = b => ({ ...imgs.get(b), pic: b.pic }), g = b => geoOf(b) || { x: 0, y: 0, w: 0, h: 0 };
     const stack = list => list.map(b => b.type === 'text' ? tplParas(b.ps) : b.type === 'table' ? tplTable(b.t) : '').filter(Boolean).join('\\par\\vspace{8pt}\n');
     let body = '', w;
     switch (base) {
@@ -1574,7 +1594,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     for (const b of (item.blocks || []).filter(b => b.type === 'image')) {
       const im = imgs.get(b), p = b.pic;
       widgets.push({ id: uuid(), type: 'image', position: { x: +n3(p.x / ABS_EMU_W * 100), y: +n3(p.y / 5143500 * 100), width: Math.max(0.5, +n3(p.w / ABS_EMU_W * 100)), height: Math.max(0.5, +n3(p.h / 5143500 * 100)) }, angle: 0, zIndex: z++, locked: false, visible: true, style: {},
-        content: { kind: 'image', src: im.src, alt: (im.metadata || {}).altText || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, ...(im.metadata || {}) } } });
+        content: im.kind === 'asset' ? { kind: 'image', src: im.src, alt: (im.metadata || {}).altText || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, ...(im.metadata || {}) } }
+          // v1.33.4 a picture for Graphic: the same placeholder widget as the usual build, so Send to Graphic finds it
+          : { kind: 'image', src: '', alt: im.alt || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } } });
     }
     const heading = item.recap ? 'Recap' : sectionTitle, doc = slideDoc(meta, heading, r.body);
     return { widgetCanvas: { version: 1, canvasAspect: '16:9', widgets, exportMode: 'absolute', layoutKind: 'free', manualTexOverride: doc }, tex: doc, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap, template: base };
@@ -1666,7 +1688,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = assetUrl(src); });
   }
   // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
-  // v1.33.4: the pictures are added in the order they stand on the built slide. The Session tool numbers a slide's picture
+  // v1.33.7: the pictures are added in the order they stand on the built slide. The Session tool numbers a slide's picture
   // files (…_fig1, _fig2) in that order, so a picture added out of it shows the other one's file (G6 S01 slide 10: the right
   // picture sat a little higher in the deck, was added first, and the two came out swapped). The order is read from a
   // trial build with stand-ins for the pictures.
@@ -1734,6 +1756,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const fingerprint = q => { let h = 5381; const t = q.updTo + '\n' + noAudioTokens(q.text) + (q.audios ? '\n' + q.audios.map(a => a.script).join('\n') : ''); for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
   // v1.33.2: a question's entries in the session: one per part (BASE.01 …, its own role and notes), or the question itself
   const normQ = id => { const m = /^(\d{12})\.(\d{1,2})$/.exec(String(id || '').trim()); return m ? `${m[1]}.${String(+m[2]).padStart(2, '0')}` : String(id || '').trim(); };
+  // v1.33.6 the section QMS has a question in, from the question's own record (as the move check reads it); '' if QMS doesn't know it
+  const qmsSectionOf = async id => { const pq = await api(`/fetch-parent-question/${id}`, undefined, QAT).catch(() => null); const q = pq && (pq.data && typeof pq.data === 'object' ? pq.data : pq); return q && q.section_id ? String(q.section_id) : ''; };
   const qEntries = q => q.partList ? q.partList.map(p => ({ questionId: normQ(`${q.id}.${p.part}`), role: p.role, notes: p.notes })) : [{ questionId: q.id, role: q.role, notes: q.notes }];
   const stemsOf = j => ((j && j.content && j.content.parts) || []).map(p => String(p.stem || '')).join('\n§\n');
   async function qatFrame() {
@@ -3699,6 +3723,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           const open = btn('Open the QMS job', () => window.open(`https://qms.nagwa.com/questions/${jobId}`, '_blank'));
           log(`Publish now: open the QMS job, ${HOW} there (it ticks every question), press Publish, then come back and press Continue.`);
           if (!await ask('I published them, continue', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
+          // v1.33.5 check now that QMS really has them in their section (the session refuses them later otherwise, with “not part of the source QMS Section”)
+          for (;;) {
+            const missing = [];
+            for (const q of list) if (!pendingGraphics.has(q.id) && await qmsSectionOf(q.id) !== String(secId)) missing.push(q);
+            if (!missing.length) break;
+            log(`QMS doesn't show ${missing.length} of these question(s) in section ${secId} yet: ${missing.map(q => `<b class="mono">${q.id}</b> (slide ${q.n}, ${esc(q.tmp)})`).join(', ')}. Usually the job isn't published yet (or QMS is still publishing): publish it, wait a minute, then check again.`, 'warn');
+            if (!await ask('Check again', [open])) { log('Stopped before building the session. The questions are in QMS, unpublished. Reading the deck again later reuses them (they are not created twice).', 'warn'); return; }
+          }
         }
       } finally { fr.f.remove(); }
       const csv = 'deck_placeholder,qms_id,slide\n' + idMap.map(r => r.join(',')).join('\n');
@@ -3922,6 +3954,31 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         let res;
         try { res = await api('/new-session/questions/add-batch', body(todo)); }
         catch (e) {
+          // v1.33.5 “This Question is not part of the source QMS Section”: the session keeps its own copy of each section's
+          // question list, taken when the section was added. Refresh that copy from QMS and try once more; if it still fails,
+          // say which questions QMS doesn't have in that section, and where they are
+          if (/not part of the source QMS Section/i.test(e.message || '')) {
+            const srcs = [...new Set(entries(todo).map(x => String(x.source || r.sec)))], inSessSecs = new Set(((await getSession(sid)).sections || []).map(x => String(x.sectionId)));
+            for (const sc of srcs.filter(x => inSessSecs.has(x))) { sess = await getSession(sid); await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId: sc, expectedRevision: sess.revision, apply: true }).catch(() => null); }
+            sess = await getSession(sid);
+            try { res = await api('/new-session/questions/add-batch', body(todo)); log(`The session's copy of section${srcs.length > 1 ? 's' : ''} ${srcs.join(', ')} was older than QMS; refreshed it, and the questions went in.`, 'ok'); }
+            catch (e2) {
+              if (!/not part of the source QMS Section/i.test(e2.message || '')) throw e2;
+              // v1.33.6 the question's own QMS record decides (the section's question list can lag behind it: Maria, G6, 7 questions
+              // all named although QMS had 6 of them in the right section)
+              const why = [], fine = [];
+              for (const q of todo) {
+                const src = String(q.source || r.sec), at = await qmsSectionOf(q.id);
+                if (at === src) { fine.push(q.id); continue; }
+                why.push(`${q.id} (slide ${q.n}${q.tmp ? `, ${q.tmp} in the deck` : ''}): ` +
+                  (!at ? (q.tmp || q.fromMemory ? 'QMS doesn\'t show it yet: publish its job in QMS.' : 'QMS doesn\'t know this ID: check it in the deck.')
+                    : moving.has(q.id) ? `still in section ${at}, not ${src}: publish its move job in QMS.`
+                    : `QMS has it in section ${at}, not ${src}${inSessSecs.has(at) ? '' : ' (that section is not in this session)'}.`));
+              }
+              throw new Error(why.length ? `The session refused this batch of ${todo.length} question(s) because of ${why.length === 1 ? 'this one' : `these ${why.length}`}: ${why.join(' | ')}${fine.length ? ` (the other ${fine.length} are fine; they go in with it on Retry).` : ''}`
+                : `The session refused these questions as “not part of the source QMS Section”, but QMS has each one in section ${[...new Set(todo.map(q => String(q.source || r.sec)))].join(', ')} (${todo.map(q => q.id).join(', ')}). The Session tool's copy of that section is out of date: open the section in the Session tool, refresh it from QMS, then Retry.`);
+            }
+          } else {
           if (!todo.some(q => pendingGraphics.has(q.id))) throw e;
           todo.filter(q => pendingGraphics.has(q.id)).forEach(q => { q.later = true; });
           log(`The session wouldn't take questions that are still waiting for Graphic (${todo.filter(q => q.later).map(q => q.id).join(', ')}). Add them after Graphic finishes.`, 'warn');
@@ -3929,6 +3986,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           if (!todo.length) return;
           sess = await getSession(sid);
           res = await api('/new-session/questions/add-batch', body(todo));
+          }
         }
         const sent = entries(todo);
         if ((res.addedCount || 0) !== sent.length) throw new Error(`Only ${res.addedCount || 0} of ${sent.length} question(s) or part(s) were added (${sent.map(e => e.questionId).join(', ')}).`);
@@ -4005,14 +4063,33 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       // recompile the slides the fetch changed (if it names none but put pictures in, the slides this run gave placeholders)
       let ids = fetchedSlides(f); if (!ids.size && num('applied')) ids = phSlides;
       const inSess = new Set(((await getSession(sid)).items || []).filter(x => x.kind === 'slide').map(x => x.slideId));
-      const toCompile = [...ids].filter(x => inSess.has(x)); let compiled = 0; const cfail = [];
+      const toCompile = [...ids].filter(x => inSess.has(x)); let compiled = 0; const cfail = [], stillLogo = [];
+      // v1.33.4 slides built from a layout template keep their layout in a TeX override, which the fetch doesn't touch:
+      // swap each marked placeholder frame for the picture Graphic put in its widget, then compile and save the slide
+      for (const slideId of [...new Set([...toCompile, ...phSlides])].filter(x => inSess.has(x))) {
+        try {
+          const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`), wc = g.widgetCanvas || {};
+          if (!/%d2m-ph:/.test(wc.manualTexOverride || '')) continue;
+          const f2 = fillTemplatePictures(wc.manualTexOverride, wc.widgets);
+          if (!f2) { stillLogo.push(slideId); const k = toCompile.indexOf(slideId); if (k >= 0) toCompile.splice(k, 1); continue; }
+          const ref = g.slideRef || {}, canvas = { ...wc, manualTexOverride: f2.tex };
+          const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex: f2.tex, assets: [],
+            slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
+          await api('/new-session/slide-widget/compile', { ...body, previewOnly: false });
+          await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+          log(`Slide ${esc(slideId)}: ${f2.filled} picture(s) from Graphic put into its layout template.` + (f2.left ? ` ${f2.left} still waiting.` : ''), 'ok');
+          if (f2.left) stillLogo.push(slideId);
+          const k = toCompile.indexOf(slideId); if (k >= 0) toCompile.splice(k, 1);
+        } catch (e) { cfail.push(`${slideId} (${esc(e.message)})`); }
+      }
+      if (stillLogo.length) log(`${stillLogo.length} template slide(s) still show a Graphic placeholder (${stillLogo.join(', ')}): their picture isn't in the slide yet.`, 'warn');
       for (const slideId of toCompile) {
         try { const c = await api('/new-session/slide/compile-preview', { sessionId: sid, slideId }); if (c && c.ok === false) throw new Error(c.error || c.compileError || 'compile failed'); compiled++; }
         catch (e) { cfail.push(`${slideId} (${esc(e.message)})`); }
       }
       if (toCompile.length) log(`Recompiled ${compiled} of ${toCompile.length} slide(s) with fetched pictures.` + (cfail.length ? ` Failed: ${cfail.join('; ')}. Open those slides in the tool and press Compile.` : ''), cfail.length ? 'warn' : 'ok');
-      if (num('pending') || num('failed') || cfail.length) {
-        log(`Stopped before Export: ${num('pending') ? `${num('pending')} picture(s) are still waiting for Graphic` : ''}${num('pending') && (num('failed') || cfail.length) ? '; ' : ''}${num('failed') ? `${num('failed')} could not be fetched (see the tool's Graphic → Fetch images for which)` : ''}${cfail.length && !num('failed') ? 'some slides did not recompile' : ''}. Press <b>Continue</b> again later.`, 'h');
+      if (num('pending') || num('failed') || cfail.length || stillLogo.length) {
+        log(`Stopped before Export: ${num('pending') ? `${num('pending')} picture(s) are still waiting for Graphic` : ''}${num('pending') && (num('failed') || cfail.length) ? '; ' : ''}${num('failed') ? `${num('failed')} could not be fetched (see the tool's Graphic → Fetch images for which)` : ''}${cfail.length && !num('failed') ? 'some slides did not recompile' : ''}${stillLogo.length && !num('pending') ? 'some template slides have no picture yet' : ''}. Press <b>Continue</b> again later.`, 'h');
         RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
       }
       runSave(sid, { graphicFetched: Date.now() });
