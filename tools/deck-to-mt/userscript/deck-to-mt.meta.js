@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Deck → MT
 // @namespace    nagwa-deck-to-mt
-// @version      1.34
+// @version      1.34.1
 // @description  Builds Nagwa MT packages from a Google Slides deck in the Session Authoring Tool, then validates the exported package. Uses your own sign-in; no API keys.
 // @match        https://content-tools.nagwa.com/session-authoring-tool*
 // @match        https://qms.nagwa.com/*
