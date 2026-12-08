@@ -12,12 +12,14 @@
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --cells   → deck-cells.pptx (v1.33: a table with a picture over each cell of its first row, the words below).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
+   python3 make_deck.py --parts   → deck-parts.pptx (v1.33.2: a slide of seven text lines and a 4:3 picture; an existing three-part question whose parts have different roles, part 1 example and parts 2-3 interactive_example, with teacher notes on parts 1 and 3).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
 import sys, io, base64
 MORE = "--more" in sys.argv
 UPD = "--update" in sys.argv
+PARTS = "--parts" in sys.argv
 NEW = "--new" in sys.argv
 UNK = "--unknown" in sys.argv
 CARDS = "--cards" in sys.argv
@@ -63,6 +65,14 @@ if MORE:  # deck-more.pptx: a picture placed from a Pictogram ID, and an existin
     pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
     slide(["question_id: 888899990000.1", "question_role: practice"])
     slide(["question_id: 888899990000.2", "question_role: practice"])
+if PARTS:  # deck-parts.pptx (v1.33.2, G6 S01 slides 23-26): each part keeps its own role and notes
+    # and G6 S01 slide 22: seven lines of text, then a 4:3 picture (v1.33.2: sized so it stays on the slide)
+    s = slide(["slide_id: new", "Let's practice our listening skills!", "Now, we are going to practice our listening skills.", "You will hear a short story about visiting an art gallery.", "Listen carefully for details about the paintings, sculptures, and what the people are saying and feeling.", "Before we listen, think about these questions:", "What do you like to look at in an art gallery?", "How should visitors behave in an art gallery?"])
+    pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(2.5), Inches(3.2), Inches(4), Inches(3))
+    pic._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
+    slide(["question_id: 888899990000.1", "question_role: example"], notes="Part one: read the question together.")
+    slide(["question_id: 888899990000.2", "question_role: interactive_example"])
+    slide(["question_id: 888899990000.3", "question_role: interactive_example"], notes="Part three: let them answer alone.")
 if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-digit IDs)
     slide(["question_id: new01", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Which shape is round?", "@CHOICES", "*A circle", "-A cube", "-A square"])
 if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it: audio_script: + what is said (v1.31.2, Mohamed: the tag is audio_script; audi_script still read, new05 keeps it)
@@ -213,5 +223,5 @@ if CELLS:  # deck-cells.pptx (v1.33): a table with a picture over each cell of i
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--parts")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

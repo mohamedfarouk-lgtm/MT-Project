@@ -25,6 +25,7 @@ DECK=deck-cells.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
+DECK=deck-parts.pptx run node $T/test-run.js $E   # v1.33.2: each part of a multi-part question with its own role and notes
 CLEAR=1 run node $T/test-run.js $E
 HANG=lost run node $T/test-run.js $E     # v1.31.3: a save that never answers → time limit, draft checked, retried
 HANG=landed run node $T/test-run.js $E
@@ -42,6 +43,7 @@ run node $T/test-run.js --userscript $U
 SKIPS=none run node $T/test-run.js --userscript $U
 CLEAR=1 run node $T/test-run.js --userscript $U
 DECK=deck-columns.pptx run node $T/test-run.js --userscript $U
+DECK=deck-parts.pptx run node $T/test-run.js --userscript $U
 DECK=deck-update.pptx CONTINUE=1 run node $T/test-run.js --userscript $U --stop-when '^Slide [0-9]+ \(1/'
 run node $T/test-sections.js
 run node $T/test-skips.js $E

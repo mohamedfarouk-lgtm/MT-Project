@@ -26,7 +26,7 @@ const QS = { '777788889999': SEC, '777788880000': SEC, '999900001111': OTHER, '8
 
 /* ---------- the simulated tools ---------- */
 const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: {}, metadata: { title: '' } };
-let slideN = 0, metaReads = 0, deleted = false;  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
+let slideN = 0, metaReads = 0, deleted = false, exportBody = null; const addBatches = [];  // v1.33.2: what add-batch and export received  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
 const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
 const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
 const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
@@ -73,15 +73,21 @@ function route(method, p, body) {
   // PNG_UPLOAD=1: a picture uploaded to the slide (v1.17.1: a pictogram the Session tool can't decode, made into a PNG in Chrome)
   if (P === 'SAT/new-session/slide-canvas/upload-image') { const f = body.get('file'); uploads.push(`${body.get('slideId')} ${f.name} ${f.type}`); return { ok: true, src: `${body.get('slideId')}_${f.name}`, filename: f.name }; }
   if (P === 'SAT/new-session/slide-widget/ensure-workspace') return { slideId: 'SLD' + String(++slideN).padStart(9, '0') };
+  // v1.33.1: the real Session tool checks every widget's size (seen live 2026-12-08: “Slide 847194238531 validation failed:
+  // Widget width must be greater than 0. at widgets[0].position.width”)
+  if (/^SAT\/new-session\/slide-widget\/(compile|save)$/.test(P) && body.widgetCanvas) {
+    const k = (body.widgetCanvas.widgets || []).findIndex(w => !(w.position && w.position.width > 0));
+    if (k >= 0) { refusedWidth.push(body.slideId); return [400, `Slide ${body.slideId} validation failed: Widget width must be greater than 0. at widgets[${k}].position.width`]; }
+  }
   if (P === 'SAT/new-session/slide-widget/compile') { compiles.push(body);
     if (process.env.CARDS_FAIL && body.widgetCanvas.exportMode === 'absolute') return [400];  // CARDS_FAIL=1: the tool refuses the card layout
     return { previewPngPath: 'p/' + body.slideId + '.png' }; }
   if (P === 'SAT/new-session/slide-widget/save' && process.env.DROP_SLIDE && body.slideId.endsWith('2')) return { ok: true };  // test: a save that silently did nothing
   if (P === 'SAT/new-session/slide-widget/save') { saves.push(body); sess.items.push({ kind: 'slide', slideId: body.slideId, inRecapZone: !!body.inRecapZone }); sess.slideRefs[body.slideId] = { slideId: body.slideId }; bump(); return { ok: true }; }
-  if (P === 'SAT/new-session/questions/add-batch') { for (const q of body.questions) { sess.items.push({ kind: 'question', questionId: q.questionId, role: q.role }); sess.slideRefs['Q' + q.questionId] = { questionId: q.questionId }; } bump(); return { addedCount: body.questions.length }; }
+  if (P === 'SAT/new-session/questions/add-batch') { addBatches.push(body); for (const q of body.questions) { sess.items.push({ kind: 'question', questionId: q.questionId, role: q.role }); sess.slideRefs['Q' + q.questionId] = { questionId: q.questionId }; } bump(); return { addedCount: body.questions.length }; }
   if (P === 'SAT/new-session/save') { Object.assign(sess, body.session); bump(); return { ok: true }; }
   if (P === 'SAT/new-session/export-readiness') return { blockers: [], validationWarnings: [], uxSummary: { compileSlides: slideN, questionsReferenced: Object.keys(QS).length } };
-  if (P === 'SAT/new-session/export') return { jobId: 'J1', operationId: 'O1' };
+  if (P === 'SAT/new-session/export') { exportBody = body; } if (P === 'SAT/new-session/export') return { jobId: 'J1', operationId: 'O1' };
   if (P === 'SAT/session/finalize-status') return { state: 'completed', phase: 'done', done: true };
   if (P === 'SAT/session/download-mt') return { bytes: mtZip };
   return [404];
@@ -93,7 +99,7 @@ const w = dom.window;
 // TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
 if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
 let graphicRound = 0; const previews = [], graphicStatus = [], copies = [];
-const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [];
+const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [], refusedWidth = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
 const OLD_SVG = `<?xml version="1.0"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
@@ -145,7 +151,7 @@ w.fetch = async (input, init = {}) => {
   const strip = b => b && typeof b === 'object' ? JSON.stringify(b, (k, v) => (k === 'session' || k === 'tex' || k === 'widgetCanvas' || k === 'metadata') ? '…' : v) : '';
   calls.push(norm(`${method} ${url.replace(/^https:\/\/(beta-)?content-tools\.nagwa\.com/, '')} ${strip(body)}`).trim());
   const r = route(method, url, body);
-  if (Array.isArray(r)) return new Response(JSON.stringify({ error: 'not found' }), { status: r[0], headers: { 'content-type': 'application/json' } });
+  if (Array.isArray(r)) return new Response(JSON.stringify({ error: r[1] || 'not found' }), { status: r[0], headers: { 'content-type': 'application/json' } });
   if (r.bytes) return new Response(r.bytes, { status: 200 });
   if (r.ndjson) return new Response(r.ndjson.map(x => JSON.stringify(x)).join('\n') + '\n', { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
   return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -384,13 +390,17 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : exports.length !== 1 || exports[0] < fetches[1] ? `exported ${exports.length} time(s)${exports[0] < fetches[1] ? ' before the pictures were in' : ''}`
       : JSON.stringify(previews) !== JSON.stringify([ph]) ? `recompiled ${JSON.stringify(previews)}, expected [${ph}]`
       : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
-    // v1.32: the picture waiting for Graphic is drawn as wide as a picture (60 %, as the pictures placed by ID), not 40 %
+    // v1.32: the picture waiting for Graphic is drawn as wide as a picture (as the pictures placed by ID), not 40 %
     const phSave = saves.find(b => b.slideId === ph), phW = phSave && phSave.widgetCanvas.widgets.find(w => w.content && w.content.metadata && w.content.metadata.sourceType === 'image_placeholder');
-    const pw = !phW ? 'no placeholder saved' : phW.content.metadata.widthValue !== 60 || !/\\fbox\{\\parbox\{0\.600\\linewidth\}/.test(phSave.tex) ? `placeholder width ${phW.content.metadata.widthValue}, code ${(phSave.tex.match(/\\fbox\{\\parbox\{[^}]*\}/) || [''])[0]}` : '';
-    if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log('PASS placeholder size: as wide as a picture (60 %)');
+    // v1.33.2: the width that fits the slide (59 % here), the same in the widget and the code
+    const pwv = phW && phW.content.metadata.widthValue;
+    const pw = !phW ? 'no placeholder saved' : !(pwv >= 50 && pwv <= 60) || !phSave.tex.includes(`\\fbox{\\parbox{${(pwv / 100).toFixed(3)}\\linewidth}`) ? `placeholder width ${phW.content.metadata.widthValue}, code ${(phSave.tex.match(/\\fbox\{\\parbox\{[^}]*\}/) || [''])[0]}` : '';
+    if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log(`PASS placeholder size: as wide as a picture (${pwv} %)`);
     console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, recompiles ${ph}, exports`);
     if (g) process.exitCode = 1;
   }
+  // v1.33.1: no slide may reach the Session tool with a widget of no width (the real tool refuses it; the slide then falls back)
+  if (refusedWidth.length) { console.log(`FAIL widget sizes: the Session tool refused slide(s) ${refusedWidth.join(', ')}: a widget with width 0`); process.exitCode = 1; }
   // deck-audio.pptx (v1.22): the listening question's audio_script → the Questions tool's Generate Audio, inserted where its stem ends;
   // a dry run generates nothing; the script's lines are not in the question text
   // deck-update.pptx + CONTINUE (v1.31.3, Mohamed): a run stopped after its updates were sent AND published, then continued:
@@ -581,6 +591,28 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : !log.some(l => /built ✓ as cards, like the deck/.test(l)) ? 'log does not say the slide was built as cards' : '';
     if (cardIssue) console.log(`FAIL cards: ${cardIssue}`); else console.log(`cards: ${process.env.CARDS_FAIL ? 'refused card layout fell back to one column' : `1 slide drawn like the deck (${boxes} cards, ${puts} placed items)`}`);
   }
+  // v1.33.2: a multi-part question goes in part by part, each part with its own role (deck-parts: 1 example, 2-3 interactive)
+  // and its own teacher notes; deck-more's two practice parts go in as parts too
+  let partsIssue = '';
+  if (['deck-parts.pptx', 'deck-more.pptx'].includes(process.env.DECK) && !dry && !failed) {
+    const sent = addBatches.flatMap(b => b.questions).filter(q => /^888899990000/.test(q.questionId)).map(q => `${q.questionId}:${q.role}`).join(' ');
+    const want = process.env.DECK === 'deck-parts.pptx' ? '888899990000.01:example 888899990000.02:interactive_example 888899990000.03:interactive_example' : '888899990000.01:practice 888899990000.02:practice';
+    const inSess = sess.items.filter(x => /^888899990000/.test(x.questionId)).map(x => x.questionId).join(' '), wantIds = want.replace(/:\w+/g, '');
+    const tn = (exportBody && exportBody.teacherNotes) || {};
+    partsIssue = sent !== want ? `added ${sent || 'nothing'}, expected ${want}`
+      : inSess !== wantIds ? `session order ${inSess}, expected ${wantIds}`
+      : process.env.DECK === 'deck-parts.pptx' && exportBody && !(/Part one/.test(tn['888899990000.01'] || '') && /Part three/.test(tn['888899990000.03'] || '') && !tn['888899990000.02'] && !tn['888899990000']) ? `teacher notes ${JSON.stringify(Object.keys(tn).filter(k => /^8888/.test(k)))}, expected on .01 and .03`
+      : !log.some(l => /Order matches the deck/.test(l)) ? 'order check did not pass' : '';
+    console.log(partsIssue ? `FAIL multi-part question: ${partsIssue}` : `multi-part question: added part by part (${want})`);
+  }
+  // v1.33.2: a one-column slide with a lot of text gives its picture the width that keeps it on the slide (G6 S01 slide 22:
+  // seven lines and a 60 % picture ran off the bottom); here the deck's 4:3 picture after seven lines must be under 60 %
+  if (process.env.DECK === 'deck-parts.pptx' && !dry && !failed) {
+    const col = saves.find(b => b.widgetCanvas.layoutKind === 'column' && b.widgetCanvas.widgets.some(w => w.type === 'image') && /listening skills/.test(JSON.stringify(b.widgetCanvas)));
+    const im = col && col.widgetCanvas.widgets.find(w => w.type === 'image'), wv = im && im.content.metadata.widthValue;
+    const fitIssue = !col ? 'no one-column slide with the picture saved' : !(wv >= 25 && wv < 60) ? `picture width ${wv} %, expected under 60 %` : !col.tex.includes(`width=${(wv / 100).toFixed(3)}\\linewidth`) ? 'the TeX width is not the widget width' : '';
+    if (fitIssue) { console.log(`FAIL picture fits the slide: ${fitIssue}`); process.exitCode = 1; } else console.log(`PASS picture fits the slide: ${wv} % wide after seven lines`);
+  }
   // v1.20: after the package validation the log says whether the approved skips were used (or why they couldn't be read)
   let skipIssue = '';
   if (log.some(l => /^Validation of /.test(l))) {
@@ -592,5 +624,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     skipIssue = !log.some(l => want.test(l)) ? `no log line ${want}` : bridged && skipsFetches !== 1 ? `sheet read ${skipsFetches} time(s), expected once (kept 10 minutes)` : '';
     console.log(skipIssue ? `FAIL approved skips: ${skipIssue}` : `approved skips: ${bridged ? 'read once, loaded, passed to the validations' : 'no bridge, said so'}`);
   }
-  process.exit(failed || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
+  process.exit(failed || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
 })();

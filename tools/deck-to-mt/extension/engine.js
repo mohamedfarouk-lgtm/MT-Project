@@ -41,6 +41,12 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.33.2: a multi-part question (BASE.1 … BASE.n) goes into the session part by part (BASE.01 …), each part with the role and
+ *   teacher notes of its own slide, as the Session tool's own deck import does (G6 S01: part 1 example, parts 2-4 interactive).
+ *   A picture on a one-column slide gets the width that fits under the text (G6 S01 slide 22 ran off the bottom at 60 %).
+ * v1.33.1: slides built in the Session tool's own layouts (listen and repeat, word cards, pictures in cells) are placed by
+ *       its own canvas store before they are sent: v1.33 sent every block at 0 × 0 and the live tool refused them (“Widget
+ *       width must be greater than 0”), so they fell back to the free drawing.
  * v1.32.2: pictures beside a table or text box (G6 S07 slide 1: a sentence table, 2 + 2 + 1 pictures) are drawn in the
  *       Session tool's free layout like the deck, tidied: pictures of nearly the same size get one size, rows level, columns
  *       lined up, clear of the table as drawn, centred on its height. A picture waiting for Graphic is drawn as big as the
@@ -197,7 +203,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33';
+  const VERSION = 'v1.33.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -787,6 +793,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (prev) { // a later part of a question already planned: add its text (or just its notes)
           if (s.notes) prev.notes = (prev.notes ? prev.notes + '\n' : '') + s.notes;
           prev.parts = (prev.parts || 1) + 1; prev.slides.push(s.n);
+          (prev.partList = prev.partList || []).push({ part, role, notes: s.notes || '' });  // v1.33.2: each part goes in the session with its own role and notes
           if (hasText && prev.text) {
             const at = typeIdx >= 0 ? typeIdx : firstTag;
             let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n');
@@ -803,7 +810,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         if (audios.length && !hasText) out.warnings.push(`Slide ${s.n}: question ${qid} has an audio_script but no question text (“type:” line …), so no audio is made: an existing question keeps the audio it has in QMS.`);
         if (!hasText && /^\d{12}$/.test(base)) {
           // existing question: the slide only has question_id and question_role (and maybe a picture); the question already lives in QMS
-          out.items.push({ kind: 'q', n: s.n, base, slides: [s.n], id: base, tmp: null, role, text: '', notes: s.notes, sec, graphicNotes: 0, idImages: 0, toGraphic: 0, images: 0 });
+          out.items.push({ kind: 'q', n: s.n, base, slides: [s.n], id: base, tmp: null, role, text: '', notes: s.notes, sec, graphicNotes: 0, idImages: 0, toGraphic: 0, images: 0, ...(part !== null ? { partList: [{ part, role, notes: s.notes || '' }] } : {}) });
           continue;
         }
         if (!hasText) { out.warnings.push(`Slide ${s.n}: new question ${qid} has no “type:” line (a new question needs its full text), skipped.`); continue; }
@@ -815,7 +822,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const withId = notes.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length;
         const isId = isUpdate || (part === null && /^\d{12}$/.test(qid));
         const q = { kind: 'q', n: s.n, base, slides: [s.n], id: isId ? base : null, tmp: isId ? null : base, role, text: body, notes: s.notes, sec,
-          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0, update: isUpdate, ...(audios.length ? { audios } : {}) };
+          graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0, update: isUpdate, ...(audios.length ? { audios } : {}), ...(part !== null ? { partList: [{ part, role, notes: s.notes || '' }] } : {}) };
         // an update keeps its picture only through its @GRAPHIC_NOTE (the update replaces the whole question)
         if (isUpdate && s.images && !notes.length) { q.images = s.images; out.warnings.push(`Slide ${s.n}: question ${base} (update) shows a picture but has no @GRAPHIC_NOTE, so the updated question would lose its image.`); }
         // a picture on a question slide is only a preview; the question's image comes from its @GRAPHIC_NOTE
@@ -879,6 +886,22 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       html += `<p><strong>${esc(text)}</strong></p>`; txt.push(`\\textbf{${texEsc(text)}}`);
       blocks = blocks.slice(1);
     }
+    // v1.33.2: pictures one under the other get the width that lets everything fit on the slide (G6 S01 slide 22: seven lines
+    // of text and a 60 % picture ran off the bottom). Measured on a compiled slide, in % of the slide's width: the body starts
+    // 10.3 down and ends 72 down, a text line is 3.3, a list item 4.2, a centred picture or table adds 3.5 around it, the
+    // text column is 93.8 wide (about one character per unit). Never wider than 60 %, never narrower than 25 %.
+    const fitW = (() => {
+      const pics = blocks.filter(b => b.type === 'image' && imgs.get(b)); if (!pics.length) return () => 60;
+      let used = 10.3 + (html ? 3.3 : 0);
+      for (const b of blocks) {
+        if (b.type === 'text') for (const p of b.ps) used += p.bullet ? 4.2 * Math.max(1, Math.ceil(String(p.text || '').length / 88)) : 3.3 * Math.max(1, Math.ceil(String(p.text || '').length / 93));
+        else if (b.type === 'table') used += 3.5 + 5 * ((b.t && b.t.rows && b.t.rows.length) || 2);
+        else if (imgs.get(b)) used += 3.5;
+      }
+      const room = Math.max(0, 72 - used) / pics.length;
+      return b => { const im = imgs.get(b), r = (im && im.shape) || (b.pic && b.pic.w > 0 && b.pic.h > 0 ? b.pic.w / b.pic.h : 4 / 3);
+        return Math.round(Math.max(25, Math.min(60, room * r / 93.8 * 100))); };
+    })();
     for (const b of blocks) {
       if (b.type === 'text') {
         let list = null, h = '', x = '';
@@ -899,13 +922,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const im = imgs.get(b);
         if (!im) continue;
         const base = { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true };
+        const wv = fitW(b), wt = (wv / 100).toFixed(3);
         if (im.kind === 'asset') {
-          W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, widthValue: 60, altText: im.metadata.altText || '', ...im.metadata } }, 40);
-          tex.push(`\\begin{center}\n  \\includegraphics[width=0.600\\linewidth]{${im.filename}}\n\\end{center}`);
+          W('image', { kind: 'image', src: im.src, alt: im.metadata.altText || '', metadata: { ...base, altText: im.metadata.altText || '', ...im.metadata, widthValue: wv } }, 40);
+          tex.push(`\\begin{center}\n  \\includegraphics[width=${wt}\\linewidth]{${im.filename}}\n\\end{center}`);
         } else {
-          W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, widthValue: 60, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, 40);
-          // v1.32 as wide as a picture (60 %; it was 40 %), so the slide keeps its shape until Graphic sends the picture
-          tex.push(`\\begin{center}\n  \\fbox{\\parbox{0.600\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
+          W('image', { kind: 'image', src: '', alt: im.alt || '', metadata: { ...base, widthValue: wv, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } }, 40);
+          // v1.32 as wide as a picture (v1.33.2: the width that fits, from the deck's shape), so the slide keeps its shape until Graphic sends the picture
+          tex.push(`\\begin{center}\n  \\fbox{\\parbox{${wt}\\linewidth}{\\centering\\includegraphics[width=0.55\\linewidth]{nagwalogo.png}}}\n\\end{center}`);
         }
       }
     }
@@ -1225,8 +1249,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       }
       canvas.layoutKind = 'column';
     }
-    const heading = item.recap ? 'Recap' : sectionTitle, { tex, assets } = structTex(canvas, meta, heading);
-    return { widgetCanvas: canvas, tex, assets, structured: plan.kind, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap };
+    // v1.33.1: the Session tool's own canvas store places the widgets (positions and sizes), as its editor does for these
+    // layouts: the server refuses a widget of no width (live 2026-12-08, slide 847194238531: “Widget width must be greater
+    // than 0”), and its editor shows the blocks where the store puts them. A widget it drops or can't size: built as before.
+    const st = SATX().newCanvas(); st.hydrateFromJson(JSON.stringify(canvas));
+    const placed = JSON.parse(st.serializeCanvas());
+    if (!placed.widgets || placed.widgets.length !== widgets.length || placed.widgets.some(w => !(w.position && w.position.width > 0 && w.position.height > 0))) return null;
+    const widgetCanvas = { ...canvas, ...placed };
+    const heading = item.recap ? 'Recap' : sectionTitle, { tex, assets } = structTex(widgetCanvas, meta, heading);
+    return { widgetCanvas, tex, assets, structured: plan.kind, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap };
   }
   // ---- slide items → code: the one writer for card slides, used by the build and by the editing window.
   // Every widget becomes one \put at its position (the tool's own absolute layout: x and width in % of the slide
@@ -1620,6 +1651,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     b.toGraphic = true;
     return { kind: 'placeholder', id: placeholderId(), link, note: `${src.kind === 'image' ? 'Image' : 'Pictogram'} ID: ${src.id} (slide ${item.n} of the deck)`, alt: '' };
   }
+  // v1.33.2: a picture's own shape (width / height) read from its file, so a one-column slide can size it to fit; 0 if unknown
+  function picShape(src) {
+    if (!src || typeof Image === 'undefined') return Promise.resolve(0);
+    return new Promise(res => { const im = new Image(), t = setTimeout(() => res(0), 2500);
+      im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = assetUrl(src); });
+  }
   // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
   async function prepareImages(item, sid, slideId) {
     const imgs = new Map(); let placeholders = 0;
@@ -1629,7 +1666,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const res = b.resolved || await resolveAsset(src);
         if (!res) { const im = await addUnresolved(item, b, sid, slideId); imgs.set(b, im); if (im.kind === 'placeholder') placeholders++; continue; }
         const add = await api('/new-session/slides/assets/add-from-content', { sessionId: sid, slideId, sourceType: res.kind, sourceId: src.id, resolvedContentHash: res.asset.contentHash, altText: '' });
-        imgs.set(b, { kind: 'asset', src: add.src, filename: add.filename, metadata: add.metadata || {} });
+        imgs.set(b, { kind: 'asset', src: add.src, filename: add.filename, metadata: add.metadata || {}, shape: await picShape(add.src) });
       } else if (src && src.kind === 'link') {
         imgs.set(b, { kind: 'placeholder', id: placeholderId(), link: src.link, note: src.note || `Image from slide ${item.n} of the deck`, alt: '' });
         placeholders++;
@@ -1673,6 +1710,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const updText = list => list.map(q => `id: ${q.id}\n${q.text}`).join('\n---\n');
   // a sent update's fingerprint (its text and section: the same text is never sent twice) and its stems (to see it published in QMS)
   const fingerprint = q => { let h = 5381; const t = q.updTo + '\n' + noAudioTokens(q.text) + (q.audios ? '\n' + q.audios.map(a => a.script).join('\n') : ''); for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+  // v1.33.2: a question's entries in the session: one per part (BASE.01 …, its own role and notes), or the question itself
+  const normQ = id => { const m = /^(\d{12})\.(\d{1,2})$/.exec(String(id || '').trim()); return m ? `${m[1]}.${String(+m[2]).padStart(2, '0')}` : String(id || '').trim(); };
+  const qEntries = q => q.partList ? q.partList.map(p => ({ questionId: normQ(`${q.id}.${p.part}`), role: p.role, notes: p.notes })) : [{ questionId: q.id, role: q.role, notes: q.notes }];
   const stemsOf = j => ((j && j.content && j.content.parts) || []).map(p => String(p.stem || '')).join('\n§\n');
   async function qatFrame() {
     const f = document.createElement('iframe'); f.src = '/questions-authoring-tool/'; f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1200px;height:900px;';
@@ -3840,7 +3880,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (it.blocked) continue;
       const anchor = prev && prev.sec === it.sec.sectionId ? (prev.kind === 'slide' ? { kind: 'after', after: { kind: 'slide', slideId: prev.slideId } } : { kind: 'after', after: { kind: 'question', questionId: prev.questionId, role: prev.role } }) : { kind: 'start' };
       if (!run || run.sec !== it.sec.sectionId) { run = { sec: it.sec.sectionId, anchor, qs: [] }; runs.push(run); }
-      run.qs.push(it); prev = { kind: 'q', questionId: it.id, role: it.role, sec: it.sec.sectionId };
+      run.qs.push(it); const last = qEntries(it).slice(-1)[0]; prev = { kind: 'q', questionId: last.questionId, role: last.role, sec: it.sec.sectionId };
     }
     ui.stage('questions');
     let qAdded = 0, runN = 0;
@@ -3850,10 +3890,12 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       ui.progress(runN++, runs.length, 'Adding questions');
       // one retryable step per run; on Retry only the questions not yet in the session are added (the exact order is set later)
       await attempt(`Add ${r.qs.length} question(s) to section ${r.sec}`, async () => {
-        const inS = await questionsInSession();
-        let todo = r.qs.filter(q => !q.later && !inS.has(q.id));
+        const inS = new Set(((await getSession(sid)).items || []).filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));  // part by part (v1.33.2)
+        let todo = r.qs.filter(q => !q.later && qEntries(q).some(e => !inS.has(e.questionId)));
         if (!todo.length) return;
-        const body = qsList => ({ sessionId: sid, expectedRevision: sess.revision, operation: 'add_ordered', questions: qsList.map((q, i) => ({ questionId: q.id, sectionId: r.sec, sourceSectionId: q.source || r.sec, role: q.role, sourceOrder: i })), insertBoundaryBySection: { [r.sec]: r.anchor } });
+        // v1.33.2: a multi-part question goes in part by part (BASE.01, BASE.02 …), each part with its own role, as the Session tool's own deck import does
+        const entries = qsList => qsList.flatMap(q => qEntries(q).filter(e => !inS.has(e.questionId)).map(e => ({ ...e, source: q.source })));
+        const body = qsList => ({ sessionId: sid, expectedRevision: sess.revision, operation: 'add_ordered', questions: entries(qsList).map((e, i) => ({ questionId: e.questionId, sectionId: r.sec, sourceSectionId: e.source || r.sec, role: e.role, sourceOrder: i })), insertBoundaryBySection: { [r.sec]: r.anchor } });
         sess = await getSession(sid);
         let res;
         try { res = await api('/new-session/questions/add-batch', body(todo)); }
@@ -3866,7 +3908,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
           sess = await getSession(sid);
           res = await api('/new-session/questions/add-batch', body(todo));
         }
-        if ((res.addedCount || 0) !== todo.length) throw new Error(`Only ${res.addedCount || 0} of ${todo.length} question(s) were added (${todo.map(q => q.id).join(', ')}).`);
+        const sent = entries(todo);
+        if ((res.addedCount || 0) !== sent.length) throw new Error(`Only ${res.addedCount || 0} of ${sent.length} question(s) or part(s) were added (${sent.map(e => e.questionId).join(', ')}).`);
         qAdded += todo.length;
       }, newQs.length ? `If the new questions are not published in QMS yet, publish them now (open the QMS job, ${HOW} there, press Publish), then press Retry.` : '');
     }
@@ -3879,8 +3922,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       `put every item in the exact deck order and save the teacher notes (${pl.items.filter(i => i.notes && !i.blocked).length} item(s) have notes).`,
       'save order & notes', 'Slides and questions are in the session, but the order may differ from the deck and teacher notes were not saved.' + RESTART)) return;
     ui.stage('order');
-    const key = x => x.kind === 'slide' ? 's:' + x.slideId : 'q:' + x.questionId;
-    const want = pl.items.filter(i => !i.blocked && !i.later).map(i => i.kind === 's' ? 's:' + i.slideId : 'q:' + i.id);
+    const key = x => x.kind === 'slide' ? 's:' + x.slideId : 'q:' + normQ(x.questionId);
+    const want = pl.items.filter(i => !i.blocked && !i.later).flatMap(i => i.kind === 's' ? ['s:' + i.slideId] : qEntries(i).map(e => 'q:' + e.questionId));
     const notes = {};
     await attempt('Save the order and teacher notes', async () => { // the same save every time: safe to repeat
       sess = await getSession(sid);
@@ -3890,7 +3933,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       sess.items = recapIdx >= 0 ? [...ordered.filter(x => !x.inRecapZone), ...rest, ...ordered.filter(x => x.inRecapZone)] : [...ordered, ...rest];
       for (const it of pl.items) if (it.notes && !it.blocked) {
         if (it.kind === 's' && sess.slideRefs[it.slideId]) { sess.slideRefs[it.slideId].teacherNote = it.notes; notes[it.slideId] = it.notes; }
-        if (it.kind === 'q') { const ref = Object.values(sess.slideRefs || {}).find(r => r.questionId === it.id || String(r.questionId || '').startsWith(it.id)); if (ref) ref.teacherNote = it.notes; notes[it.id] = it.notes; }
+        if (it.kind === 'q' && !it.partList) { const ref = Object.values(sess.slideRefs || {}).find(r => r.questionId === it.id || String(r.questionId || '').startsWith(it.id)); if (ref) ref.teacherNote = it.notes; notes[it.id] = it.notes; }
+      }
+      // v1.33.2: each part of a multi-part question keeps the notes of its own slide (the export reads them by the part's ID)
+      for (const it of pl.items) if (it.kind === 'q' && it.partList && !it.blocked) for (const e of qEntries(it)) if (e.notes) {
+        const ref = Object.values(sess.slideRefs || {}).find(r => normQ(r.questionId) === e.questionId); if (ref) ref.teacherNote = e.notes; notes[e.questionId] = e.notes;
       }
       await api('/new-session/save', { sessionId: sid, session: sess });
     });

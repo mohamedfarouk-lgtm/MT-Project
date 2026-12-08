@@ -66,6 +66,7 @@ node tools/deck-to-mt/extension-tests/test-free-move.js tools/deck-to-mt/extensi
 node tools/deck-to-mt/extension-tests/test-arrange.js tools/deck-to-mt/extension     # editing window: Arrange tools (align, same size, spread, tidy, snap, pick several) and Edit freely (v1.33)
 DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 16 slides from their templates, a misfit and an unknown name built the usual way (v1.32.4); add --dry for the dry-run list
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
+DECK=deck-parts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # each part of a multi-part question added with its own role and notes; a picture under seven lines of text fits the slide (v1.33.2)
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Continue after Graphic (v1.28): sent once; Continue → still pending, stops; Continue → fetched, recompiled, exported
 CONTINUE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Slide [0-9]+ \(2/' --out c.json   # Continue… (v1.25): stop mid-way, continue; compare its POSTs with a full run (nothing twice)
 node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
