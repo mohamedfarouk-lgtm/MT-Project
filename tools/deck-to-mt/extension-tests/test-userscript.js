@@ -85,6 +85,17 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const r = await p.ask('skips-fetch', { url: 'https://evil.example/x' }); const s = p.seen.filter(u => !/raw\.githubusercontent/.test(u));
     ok('skips: the one sheet only, tries each account, CSV text back', r.ok && /^"metasession_id"/.test(r.text) && s.length === 4 && s.every(u => u.startsWith('https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C')));
     const p2 = page(SAT, html); const r2 = await p2.ask('skips-fetch', {}); ok('skips: no account can read it → "no access"', !r2.ok && /no access/.test(r2.error)); }
+  // v1.34 Graphics status: fixed tabs, the tag only as a row filter (checked), the account that worked first
+  { const p = page(SAT, o => (/authuser=2$/.test(o.url) ? { status: 200, responseHeaders: 'content-type: text/csv; charset=utf-8\r\n', responseText: '"Question ID","Session Tagging","Graphics Status"\n' } : html()));
+    const r = await p.ask('graphics-fetch', { tag: 'EG_G06_T2_English_S02_Regular', url: 'https://evil.example/x' }); const s = p.seen.filter(u => !/raw\.githubusercontent/.test(u));
+    ok('graphics: 7 fixed tabs, only this tag\'s rows asked for, account 2 reused', r.ok && Object.keys(r.tabs).length === 7 && s.length === 4 + 6
+      && s.every(u => /^https:\/\/docs\.google\.com\/spreadsheets\/d\/(167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik|1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg)\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=select%20\*%20where%20lower\(E\)%20contains%20'eg_g06_t2_english_s02_regular'/.test(u)));
+    const r2 = await p.ask('graphics-fetch', { tag: "x' or E='" }); ok('graphics: a tag with a quote → refused', !r2.ok && /not a session tag/.test(r2.error)); }
+  { const N = 'https://script.google.com/macros/s/AKfyGFX/exec'; let body = null;
+    const p = page(SAT, o => { if (o.url === N) { body = o.data; return { status: 200, responseHeaders: 'content-type: application/json\r\n', responseText: '{"ok":true}' }; } return html(); });
+    const r = await p.ask('writer-call', { url: N, payload: { action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046', email: 'x@y.z' } });
+    const r2 = await p.ask('writer-call', { url: N, payload: { action: 'watch-graphics', tag: "x' or 1", session: '589108539046' } });
+    ok('Graphics notify: the tag and session only; a bad tag refused', r.ok && body === JSON.stringify({ action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046' }) && !r2.ok && /not allowed/.test(r2.error)); }
   { const p = page('https://qms.nagwa.com/jobs', pptx); ok('QMS: no button on other pages', p.w.document.querySelector('#d2m-launcher').style.display === 'none');
     ok('QMS: not a bridge', !p.w.document.documentElement.dataset.d2mBridge); }
   { const p = page('https://qms.nagwa.com/questions/123456', pptx); const b = p.w.document.querySelector('#d2m-launcher');

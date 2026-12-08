@@ -41,6 +41,10 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.34: Graphics status… shows a session's rows in the Graphics team's sheets (slides: Original, Edited; questions: the subject
+ *   tabs), found by the session tag (the deck's name), with "N of M done"; also shown at each stop for Graphic. And one picture
+ *   with text beside it, on either side, is built beside it without a layout tag: the Session tool's columns layout, the two
+ *   columns as wide as the deck has them (it went under the text). 2 or more pictures beside text stay free, as before.
  * v1.33.7: pictures beside a text box wider than 55 % of the slide (EG G06 S02 slides 4, 11, 14) are kept beside it, not put
  *   under it. And a slide's pictures are added in the order they stand on the built slide: the Session tool numbers the files
  *   (_fig1, _fig2) in that order, so G6 S01 slide 10 (right picture a little higher, added first) came out swapped.
@@ -208,7 +212,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33.7';
+  const VERSION = 'v1.34';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -244,7 +248,7 @@ input{width:100%;min-width:0;padding:10px 12px;border:1.5px solid var(--line);bo
 input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,.15)}
 .hint{font-size:11.5px;color:var(--muted)}
 .grid{display:grid;grid-template-columns:1fr 1fr 1.4fr auto;gap:8px}
-.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.grid3{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .clr{background:#fff7ed;color:#c2410c}
 button.b,.d2m-btn{border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;transition:background-color .15s ease-out,opacity .15s ease-out}
 button.b:hover:not(:disabled),.d2m-btn:hover{opacity:.88}
@@ -299,6 +303,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       <div class="grid3">
         <button class="b val" id="d2m-continue" title="Go on with a session you started in this browser and didn't export: it continues from where it stopped, with the deck it was built from (nothing is done twice)">Continue…</button>
         <button class="b val" id="d2m-review" title="Look at the open session's slides and fix any that don't look right (move, resize, edit text), then save and compile">Check &amp; edit slides…</button>
+        <button class="b val" id="d2m-gfx" title="What the Graphics team has done for a session: its rows in the Graphics sheets (slides and questions), found by the session tag (the deck's name)">Graphics status…</button>
         <button class="b clr" id="d2m-clear" title="Clear a session's draft in the Session tool (as its Clear Draft does), to build it again from the start. QMS questions are not touched">Clear draft…</button>
       </div>
     </div>
@@ -337,7 +342,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
   const ui = {
     status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; },
-    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-clear'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
+    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-gfx', 'd2m-clear'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
     stage(k) { let hit = false; RUN.stage = k; if (k && RUN.sid && !RUN.dry) runSave(RUN.sid, { stage: k });
       ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
     progress(d, t, label) { $('d2m-fill').style.width = (t ? Math.round(d / t * 100) : 0) + '%'; $('d2m-cap1').textContent = t ? (label || '') : ''; $('d2m-cap2').textContent = t ? `${d} / ${t}` : ''; },
@@ -1144,6 +1149,24 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     for (const b of bl.filter(b => !core.includes(b))) { const g = geoOf(b); if (g.y + g.h <= top + g.h * 0.25) above.push(b); else if (g.y >= bottom - g.h * 0.25) below.push(b); else return null; }
     return { kind: 'listen', t: best.t, L: best.L.sort(byY), R: best.R.sort(byY), above: above.sort(byY), below: below.sort(byY) };
   }
+  // v1.34 one picture with text beside it, on either side (Mohamed: “a text and a picture beside it without tags”): two columns
+  // of the tool's multi-columns layout, as wide as the deck has them; a box above or below both runs across. A box that is
+  // neither beside the picture nor clear above or below it (overlapping it) → null: built as before.
+  function besidePlan(item) {
+    const bl = item.blocks || [], pics = bl.filter(b => b.type === 'image');
+    if (pics.length !== 1 || bl.length < 2) return null;
+    const p = pics[0], P = geoOf(p), side = [], above = [], below = [];
+    for (const b of bl.filter(b => b !== p)) {
+      const g = geoOf(b), L = g.x + g.w <= P.x + P.w * 0.05, R = g.x >= P.x + P.w * 0.95;
+      const vOver = Math.min(g.y + g.h, P.y + P.h) - Math.max(g.y, P.y);
+      if ((L || R) && vOver > Math.min(g.h, P.h) * 0.3) side.push({ b, left: L });
+      else if (g.y + g.h <= P.y + g.h * 0.25) above.push(b);
+      else if (g.y >= P.y + P.h - g.h * 0.25) below.push(b);
+      else return null;
+    }
+    if (!side.length || side.some(x => x.left !== side[0].left)) return null;
+    return { kind: 'beside', p, textLeft: side[0].left, side: side.map(x => x.b).sort(byY), above: above.sort(byY), below: below.sort(byY) };
+  }
   function cardsPlan(item) {
     const bl = item.blocks || [], pics = bl.filter(b => b.type === 'image'), mid = g => g.y + g.h / 2;
     if (pics.length < 2 || bl.some(b => b.type === 'table')) return null;
@@ -1190,7 +1213,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   function buildStructured(item, sectionTitle, meta, imgs) {
     const bl = item.blocks || [];
     if (!bl.length || cardFrames(item).length >= 2 || !bl.every(b => geoOf(b) && geoOf(b).w > 0 && geoOf(b).h > 0)) return null;
-    const plan = (sidePics(item) && listenPlan(item)) || (gridCols(item) >= 2 && cardsPlan(item)) || cellsPlan(item);
+    const plan = (sidePics(item) && listenPlan(item)) || (gridCols(item) >= 2 && cardsPlan(item)) || cellsPlan(item) || besidePlan(item);
     if (!plan) return null;
     const widgets = []; let z = 1;
     const W = (type, content, layout) => { widgets.push({ id: uuid(), type, position: { x: 0, y: 0, width: 0, height: 0 }, angle: 0, zIndex: z++, locked: false, visible: true, style: {}, content, ...(layout ? { layout } : {}) }); };
@@ -1216,6 +1239,19 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       for (const b of plan.R) { const im = imgs.get(b); if (im) W('image', sImage(im, sWidth(pw, pct[2])), { columnId: 'right' }); }
       for (const b of plan.below) b.type === 'text' ? T(b) : W('table', { kind: 'table', html: tableParts(b.t).html });
       Object.assign(canvas, { layoutKind: 'multi-columns', layoutColumns: [{ id: 'left', widthPct: pct[0] }, { id: 'words', widthPct: pct[1] }, { id: 'right', widthPct: pct[2] }], columnVerticalAlign: 'center' });
+    } else if (plan.kind === 'beside') {
+      const tw = Math.max(...plan.side.map(b => geoOf(b).x + geoOf(b).w)) - Math.min(...plan.side.map(b => geoOf(b).x)), pw = geoOf(plan.p).w;
+      const tPct = Math.max(25, Math.min(67, Math.round(tw / (tw + pw) * 92))), pPct = 92 - tPct;
+      const tc = plan.textLeft ? 'left' : 'right', pc = plan.textLeft ? 'right' : 'left', im = imgs.get(plan.p);
+      const put = (b, layout) => b.type === 'text' ? T(b, layout) : b.type === 'table' ? W('table', { kind: 'table', html: tableParts(b.t).html }, layout) : null;
+      for (const b of plan.above) put(b);
+      // widgets in the order they stand on the slide, left to right (the order the Session tool numbers the picture files in)
+      if (!plan.textLeft && im) W('image', sImage(im, sWidth(pw, pPct)), { columnId: pc });
+      for (const b of plan.side) put(b, { columnId: tc });
+      if (plan.textLeft && im) W('image', sImage(im, sWidth(pw, pPct)), { columnId: pc });
+      for (const b of plan.below) put(b);
+      const cols = [{ id: 'left', widthPct: plan.textLeft ? tPct : pPct }, { id: 'right', widthPct: plan.textLeft ? pPct : tPct }];
+      Object.assign(canvas, { layoutKind: 'multi-columns', layoutColumns: cols, columnVerticalAlign: 'center' });
     } else if (plan.kind === 'cards') {
       const sections = [], parts = [...plan.rows.map(r => ({ row: r, y: Math.min(...r.map(p => p.pic.y), ...r.flatMap(p => plan.cols.get(p).above.map(t => t.geo.y))) })), ...plan.free.map(t => ({ t, y: t.geo.y }))].sort((a, b) => a.y - b.y);
       const pw = avgW(plan.rows.flat());
@@ -2185,6 +2221,63 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       else { const p = window.MTValidate ? window.MTValidate.permissionsFromSheetRows(rows) : { errors: [] }; skips = { rows, n: rows.length - 1, errors: p.errors, at: Date.now() }; }
     } else skips = { error: (r && (r.error || (r.status && `HTTP ${r.status}`))) || 'no answer', at: Date.now() };
     return skips;
+  }
+  // The Graphics team's trackers (v1.34): the slides sheet (Original / Edited) and the questions sheet's subject tabs, read with
+  // the person's Google sign-in through the extension / Tampermonkey; only the rows whose Session Tag is this deck's name.
+  const GFX_DONE = /^(done|pictogram done)$/i;
+  const GFX_KIND = { 'slides-original': 'Slide picture', 'slides-edited': 'Edited picture', 'q-languages': 'Question', 'q-mathematics': 'Question', 'q-science': 'Question', 'q-business': 'Question', 'q-social': 'Question' };
+  const tagKey = t => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  function graphicsRows(tabs, tag) {
+    const items = [];
+    for (const [k, text] of Object.entries(tabs || {})) {
+      const rows = csvRows(text || ''); if (!rows.length) continue;
+      const head = rows[0].map(h => String(h).replace(/\s+/g, ' ').trim().toLowerCase());
+      const col = n => head.findIndex(h => h.startsWith(n));
+      const cTag = col('session tag'), cSt = col('graphics status');
+      if (cTag < 0 || cSt < 0) continue;
+      const ids = k === 'slides-original' ? [['image id', 'image'], ['pictogram id', 'pictogram']] : k === 'slides-edited' ? [['figure name', 'figure']] : [['question id', '']];
+      const cLink = col(k === 'slides-original' ? 'slide' : 'output path');
+      for (const r of rows.slice(1)) {
+        if (tagKey(r[cTag]) !== tagKey(tag)) continue;
+        const id = ids.map(([h, w]) => { const v = String(r[col(h)] ?? '').trim(); return v ? (w ? `${w} ${v}` : v) : ''; }).filter(Boolean).join(', ');
+        const link = String(r[cLink] ?? '').trim();
+        items.push({ kind: GFX_KIND[k], id: id || '(no ID in the row)', status: String(r[cSt] ?? '').trim(), link: /^https:\/\/(drive|docs)\.google\.com\//.test(link) ? link : '' });
+      }
+    }
+    return items;
+  }
+  async function loadGraphics(tag) {
+    if (!document.documentElement.dataset.d2mBridge) return { error: 'the extension / Tampermonkey bridge is not on this page' };
+    let r;
+    try { r = await bridgeCall('graphics-fetch', { tag }, 240000); } catch (e) { r = { ok: false, error: /timed out/.test(e.message) ? 'no answer (update the extension / Tampermonkey script)' : e.message }; }
+    if (!r || !r.ok) return { error: (r && (r.error || (r.status && `HTTP ${r.status}`))) || 'no answer' };
+    return { items: graphicsRows(r.tabs, tag), errors: r.errors || {} };
+  }
+  // v1.34 Graphics notify (graphics-notify/Code.gs): each Build registers its session, so the team's Chat space is told, with
+  // this person's name, when the Graphics team finishes its items. Quiet when not set up; never stops a run.
+  const GFX_NOTIFY_URL = 'https://script.google.com/macros/s/AKfycby7gJneOUozTQN4x6RDdfwT3lecSVpZzhanHDUyRmvX7kqa93GX2v88_-4uexnGd-zt/exec';  // the team's Graphics notify /exec URL, once deployed; or set per browser (localStorage d2m-gfx-notify-url)
+  const gfxNotifyUrl = () => { try { return localStorage.getItem('d2m-gfx-notify-url') || GFX_NOTIFY_URL; } catch (e) { return GFX_NOTIFY_URL; } };
+  async function watchGraphics(tag, session) {
+    const url = gfxNotifyUrl();
+    if (!url || !tag || !document.documentElement.dataset.d2mBridge) return;
+    let r;
+    try { r = await bridgeCall('writer-call', { url, payload: { action: 'watch-graphics', tag, session } }, 120000); } catch (e) { r = { ok: false, error: e.message }; }
+    if (r.ok && r.data && r.data.ok) { log(`Graphics notify: the team's Chat space will be told when the Graphics team finishes items of “${esc(tag)}”.`); return; }
+    if (r.needsAuth) { log(`Graphics notify needs your permission once: <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>, allow, then Build or Continue again.`, 'warn'); return; }
+    log(`Graphics notify: this session was not registered (${esc((r.data && r.data.error) || r.error || ('HTTP ' + r.status))}). No Chat message will come for it.`, 'warn');
+  }
+  async function graphicsNote(tag) {
+    if (!tag) return;
+    const g = await loadGraphics(tag);
+    if (g.error) { log(`Graphics status: the Graphics sheets could not be read (${esc(g.error)}).`, 'warn'); return g; }
+    const bad = Object.keys(g.errors);
+    if (bad.length) log(`Graphics status: not read: ${bad.map(esc).join(', ')} (${esc(g.errors[bad[0]])}).`, 'warn');
+    if (!g.items.length) { log(`Graphics status: no rows for “${esc(tag)}” in the Graphics sheets (slides: Original, Edited; questions: the subject tabs). If something was sent, check the Session Tag written there.`, 'warn'); return g; }
+    const done = g.items.filter(x => GFX_DONE.test(x.status)).length;
+    log(`Graphics status for “${esc(tag)}”: <b>${done} of ${g.items.length} done</b> (Done / Pictogram Done count as done).`, done === g.items.length ? 'ok' : 'h');
+    for (const x of [...g.items].sort((a, b) => GFX_DONE.test(a.status) - GFX_DONE.test(b.status)))
+      log(`• ${x.kind} ${esc(x.id)}: <b>${esc(x.status || 'not started')}</b>${x.link ? ` · <a href="${esc(x.link)}" target="_blank" rel="noopener">${x.kind === 'Slide picture' ? 'slide' : 'output'}</a>` : ''}`, GFX_DONE.test(x.status) ? 'ok' : undefined);
+    return g;
   }
   function skipsNote(info) {
     if (!skips || skips.error) { log(`The approved skips (skipping_validations sheet) could not be read (${esc((skips && skips.error) || 'not tried')}): an issue listed here may be one the quality team has approved.`, 'warn'); return; }
@@ -3305,6 +3398,18 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     a.appendChild(btn('Cancel', () => { a.innerHTML = ''; }));
   };
 
+  // Graphics status (v1.34): the session's rows in the Graphics sheets, by its tag (filled in from the last Build with this deck)
+  $('d2m-gfx').onclick = () => {
+    if (RUN.active) return;
+    const a = $('d2m-actions'); a.innerHTML = '';
+    const url = $('d2m-url').value.trim(), recent = Object.values(runsGet()).filter(r => r.deckName).sort((x, y) => y.at - x.at);
+    const inp = document.createElement('input'); inp.placeholder = 'Session tag (the deck name, e.g. EG_G06_T2_English_S02_Regular)'; inp.id = 'd2m-gfx-tag';
+    inp.value = ((url && recent.find(r => r.deck && deckKey(r.deck) === deckKey(url))) || recent[0] || {}).deckName || ''; inp.style.cssText = 'flex:1;min-width:220px';
+    log('<b>Graphics status</b>: which session? (filled in from your last Build with this deck, if any)', 'h');
+    const go = btn('Show', async () => { const t = inp.value.trim(); if (!t) return; go.disabled = true; try { await graphicsNote(t); } catch (e) { log(esc(e.message), 'err'); } finally { go.disabled = false; } });
+    a.appendChild(inp); a.appendChild(btn('Cancel', () => { a.innerHTML = ''; })); a.appendChild(go);
+  };
+
   // Clear draft: the Session tool's own Clear Draft (POST /new-session/delete, as its "Clear current draft?" does) for one
   // session, after a look-up and the last 4 digits typed. Never part of a run (a Dry run can't reach it). QMS questions,
   // exported packages and the remembered question IDs are not touched, so a rebuild reuses the same questions.
@@ -3411,7 +3516,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     if (!/^\d{12}$/.test(sid || '')) throw new Error('No 12-digit metasession_id found on the title slide.');
     const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
-    if (!dry) { RUN.sid = sid; runSave(sid, { deck: url, title: String(admin.metasession_title || '').trim() || pl.title || '', outcome: 'running', cleared: false }); }
+    if (!dry) { RUN.sid = sid; runSave(sid, { deck: url, title: String(admin.metasession_title || '').trim() || pl.title || '', deckName: slides.title || '', outcome: 'running', cleared: false }); watchGraphics(slides.title || '', sid).catch(() => {}); }  // alongside the run, never holding it up
     // the deck against the MMT tool's rules, before anything changes
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
@@ -4051,7 +4156,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
         log('Stopped before Export because some images are waiting for Graphic.', 'h');
         log(`When Graphic is done: ${pendingGraphics.size ? `publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then ' : ''}press <b>Continue</b> in Deck → MT and pick this session: it fetches the pictures from Graphic, recompiles their slides and goes on to Export (with a checkpoint before each).`, 'ok');
-        RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
+        RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; await graphicsNote(slides.title); return;
       }
       log(`This session was sent to Graphic ${ago(sent)}.`);
       if (!await checkpoint('the session is built: order and teacher notes saved.',
@@ -4090,14 +4195,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       if (toCompile.length) log(`Recompiled ${compiled} of ${toCompile.length} slide(s) with fetched pictures.` + (cfail.length ? ` Failed: ${cfail.join('; ')}. Open those slides in the tool and press Compile.` : ''), cfail.length ? 'warn' : 'ok');
       if (num('pending') || num('failed') || cfail.length || stillLogo.length) {
         log(`Stopped before Export: ${num('pending') ? `${num('pending')} picture(s) are still waiting for Graphic` : ''}${num('pending') && (num('failed') || cfail.length) ? '; ' : ''}${num('failed') ? `${num('failed')} could not be fetched (see the tool's Graphic → Fetch images for which)` : ''}${cfail.length && !num('failed') ? 'some slides did not recompile' : ''}${stillLogo.length && !num('pending') ? 'some template slides have no picture yet' : ''}. Press <b>Continue</b> again later.`, 'h');
-        RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
+        RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; await graphicsNote(slides.title); return;
       }
       runSave(sid, { graphicFetched: Date.now() });
     }
     if (pendingGraphics.size || later) { // never Export without questions the session didn't take yet
       log('Stopped before Export because some questions are waiting for Graphic.', 'h');
       log(`When Graphic is done: publish the ${pendingGraphics.size || later} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then press <b>Continue</b> (or Export from the tool).', 'ok');
-      RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
+      RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; await graphicsNote(slides.title); return;
     }
 
     if (updQs.length && !await updatesPublished(updQs, updJobs)) return;

@@ -25,6 +25,28 @@ const PICTOGRAM = /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/;
 // The quality team's approved skips (the skipping_validations sheet validate_mt.py reads): read only, this one fixed URL (v1.20)
 const SKIPS_CSV = 'https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C';
 
+// The Graphics team's trackers (v1.34): read only, these fixed tabs. The page gives only the session tag; the query asks Google
+// for that tag's rows only (column E is the tag in every tab), so the big tabs never come down whole.
+const GFX_SLIDES = 'https://docs.google.com/spreadsheets/d/167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik/gviz/tq?tqx=out:csv&headers=1&gid=';
+const GFX_QUESTIONS = 'https://docs.google.com/spreadsheets/d/1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg/gviz/tq?tqx=out:csv&headers=1&gid=';
+const GFX_TABS = { 'slides-original': GFX_SLIDES + '1579079225', 'slides-edited': GFX_SLIDES + '0', 'q-languages': GFX_QUESTIONS + '226753432',
+  'q-mathematics': GFX_QUESTIONS + '1313158047', 'q-science': GFX_QUESTIONS + '804288203', 'q-business': GFX_QUESTIONS + '1942102548', 'q-social': GFX_QUESTIONS + '978478773' };
+const GFX_TAG = /^[\p{L}\p{N}_ ]{3,120}$/u;
+const gfxQuery = tag => '&tq=' + encodeURIComponent(`select * where lower(E) contains '${tag.toLowerCase()}'`);
+// A sheet as CSV with the person's Google sign-in: each signed-in account in turn (the one that worked last time first)
+async function sheetCsv(url, prefer, name = 'the Graphics sheet') {
+  let lastStatus = 0;
+  for (const au of prefer != null ? [prefer, '', '0', '1', '2', '3', '4'].filter((x, i, a) => a.indexOf(x) === i) : ['', '0', '1', '2', '3', '4']) {
+    let r;
+    try { r = await fetch(url + (au ? `&authuser=${au}` : ''), { credentials: 'include', redirect: 'follow' }); }
+    catch (e) { return { ok: false, error: String(e.message || e) }; }
+    if (r.ok && /text\/csv/.test(r.headers.get('content-type') || '')) { const text = await r.text(); return text.length > 2e6 ? { ok: false, error: 'the sheet is too big' } : { ok: true, text, au }; }
+    if (!r.ok && r.status !== 401 && r.status !== 403 && r.status !== 404) return { ok: false, status: r.status, error: `HTTP ${r.status}` };
+    lastStatus = r.ok ? 403 : r.status;
+  }
+  return { ok: false, status: lastStatus, error: `no access to ${name} with any Google account signed in to Chrome` };
+}
+
 function b64(u8) {
   let s = '';
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
@@ -69,6 +91,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!r.ok) return { ok: false, status: r.status };
         try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'the Edit log did not answer with JSON' }; }
       }
+      // Graphics notify (Apps Script, runs as its owner): only an /exec URL, only a session tag and a 12-digit session ID (v1.34)
+      if ((msg.payload || {}).action === 'watch-graphics') {
+        const tag = String(msg.payload.tag || '').trim(), session = String(msg.payload.session || '');
+        if (!WRITER.test(msg.url) || !GFX_TAG.test(tag) || !/^\d{12}$/.test(session)) return { ok: false, error: 'request not allowed' };
+        let r;
+        try { r = await fetch(msg.url, { method: 'POST', credentials: 'include', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'watch-graphics', tag, session }) }); }
+        catch (e) { return { ok: false, error: String(e.message || e) }; }
+        if (/text\/html/.test(r.headers.get('content-type') || '')) return { ok: false, needsAuth: true, status: r.status };
+        if (!r.ok) return { ok: false, status: r.status };
+        try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'Graphics notify did not answer with JSON' }; }
+      }
       // Deck writer (Apps Script, runs as the person): only its /exec URL, only the one action, only well-formed ID pairs
       const p = msg.payload || {};
       const pairsOk = Array.isArray(p.pairs) && p.pairs.length > 0 && p.pairs.length <= 200 &&
@@ -86,16 +119,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'the Deck writer did not answer with JSON' }; }
     }
     if (msg.type === 'skips-fetch') {  // no URL comes from the page: always the one sheet, with the person's Google sign-in
-      let lastStatus = 0;
-      for (const au of ['', '0', '1', '2', '3', '4']) {
-        let r;
-        try { r = await fetch(SKIPS_CSV + (au ? `&authuser=${au}` : ''), { credentials: 'include', redirect: 'follow' }); }
-        catch (e) { return { ok: false, error: String(e.message || e) }; }
-        if (r.ok && /text\/csv/.test(r.headers.get('content-type') || '')) { const text = await r.text(); return text.length > 2e6 ? { ok: false, error: 'the sheet is too big' } : { ok: true, text }; }
-        if (!r.ok && r.status !== 401 && r.status !== 403 && r.status !== 404) return { ok: false, status: r.status, error: `HTTP ${r.status}` };
-        lastStatus = r.ok ? 403 : r.status;
+      return sheetCsv(SKIPS_CSV, null, 'the skipping_validations sheet');
+    }
+    if (msg.type === 'graphics-fetch') {  // only the session tag comes from the page (checked); the tabs are fixed (v1.34)
+      const tag = String(msg.tag || '').trim();
+      if (!GFX_TAG.test(tag)) return { ok: false, error: 'not a session tag' };
+      const tabs = {}, errors = {}, denied = new Set(); let au = null;
+      for (const [k, base] of Object.entries(GFX_TABS)) {
+        const book = base.split('/gviz/')[0];
+        if (denied.has(book)) { errors[k] = 'no access (as the tab before)'; continue; }  // no access to a spreadsheet: its other tabs not tried
+        const r = await sheetCsv(base + gfxQuery(tag), au);
+        if (r.ok) { tabs[k] = r.text; au = r.au; } else { errors[k] = r.error || `HTTP ${r.status}`; if (/^no access/.test(r.error || '')) denied.add(book); }
       }
-      return { ok: false, status: lastStatus, error: 'no access to the skipping_validations sheet with any Google account signed in to Chrome' };
+      return Object.keys(tabs).length ? { ok: true, tabs, errors } : { ok: false, error: Object.values(errors)[0] || 'no answer' };
     }
     if (msg.type === 'picture-fetch') {
       // a pictogram's SVG only (public, no sign-in sent), up to 5 MB

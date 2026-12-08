@@ -30,6 +30,13 @@
     try { res = await send({ type: 'skips-fetch' }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
     window.postMessage({ __d2m: 'skips-fetch-result', id: e.data.id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
   });
+  // The Graphics team's trackers: only the session tag goes; the background reads only its fixed tabs (v1.34)
+  window.addEventListener('message', async e => {
+    if (e.source !== window || !e.data || e.data.__d2m !== 'graphics-fetch') return;
+    let res;
+    try { res = await send({ type: 'graphics-fetch', tag: String(e.data.tag || '') }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
+    window.postMessage({ __d2m: 'graphics-fetch-result', id: e.data.id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
+  });
   window.addEventListener('message', async e => {
     if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch') return;
     const { id, url } = e.data;

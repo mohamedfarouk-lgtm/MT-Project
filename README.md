@@ -12,6 +12,7 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the live Session 
 | `tools/deck-to-mt/extension-tests/` | Node tests: preview / question formatting, `test-run.js`, the whole run on a simulated Session tool (`compare-runs.js` compares two versions), and `test-background.js`, the deck download |
 | `tools/deck-to-mt/deck-writer/` | Apps Script that writes real question IDs back into a deck (one-time deployment) |
 | `tools/deck-to-mt/edit-log/` | Apps Script that records the changes made in the Check & edit slides window in one shared Sheet (one-time deployment) |
+| `tools/deck-to-mt/graphics-notify/` | Apps Script that posts in the team's Google Chat space when the Graphics team finishes a built session's items (one-time deployment, v1.34) |
 | `tools/deck-to-mt/comments-api/` | Read-only Apps Script that returns a deck's picture comments |
 | `tools/deck-to-mt/mmt/` | The MMT tool's validations (copied, keys removed) → `extension/mmt-validate.js` (see its README) |
 | `tools/deck-to-mt/mtvalidate-tests/` | Compares the extension's validator with the Python one |
@@ -43,6 +44,7 @@ node tools/deck-to-mt/extension-tests/test-readiness.js tools/deck-to-mt/extensi
 node tools/deck-to-mt/extension-tests/test-review.js tools/deck-to-mt/extension/engine.js   # Check & edit slides (v1.19): code after a move or edit, one-column slides, stored header kept
 node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
 node tools/deck-to-mt/edit-log/test-log.js tools/deck-to-mt/edit-log/Code.gs   # Edit log (v1.19): only appends rows to its one sheet
+node tools/deck-to-mt/graphics-notify/test-notify.js tools/deck-to-mt/graphics-notify/Code.gs   # Graphics notify (v1.34): one Chat message per session when its Graphics items turn Done
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension          # whole run on a simulated Session tool (needs: cd tools/deck-to-mt/mmt && npm ci)
 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry
 DECK=deck-more.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # + picture by Pictogram ID, two-part question
@@ -66,6 +68,7 @@ node tools/deck-to-mt/extension-tests/test-free-move.js tools/deck-to-mt/extensi
 node tools/deck-to-mt/extension-tests/test-arrange.js tools/deck-to-mt/extension     # editing window: Arrange tools (align, same size, spread, tidy, snap, pick several) and Edit freely (v1.33)
 DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 16 slides from their templates, a misfit and an unknown name built the usual way (v1.32.4); add --dry for the dry-run list
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
+DECK=deck-beside.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # text with pictures beside it, either side: one picture → two columns, 2–3 → free, under the text → one column (v1.34)
 DECK=deck-parts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # each part of a multi-part question added with its own role and notes; a picture under seven lines of text fits the slide (v1.33.2); add FIG_NAMES=1 to check pictures are added in slide order and kept beside a wide text box (v1.33.7)
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Continue after Graphic (v1.28): sent once; Continue → still pending, stops; Continue → fetched, recompiled, exported
 DECK=deck-graphic-layout.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # a template slide whose picture goes to Graphic keeps its layout (framed placeholder); Continue puts the picture in, exports (v1.33.4)
@@ -73,5 +76,7 @@ SRC_STALE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/e
 CONTINUE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Slide [0-9]+ \(2/' --out c.json   # Continue… (v1.25): stop mid-way, continue; compare its POSTs with a full run (nothing twice)
 node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
 node tools/deck-to-mt/extension-tests/test-skips.js tools/deck-to-mt/extension   # approved skips (skipping_validations sheet, v1.20): used by both validators
+node tools/deck-to-mt/extension-tests/test-graphics.js tools/deck-to-mt/extension/engine.js   # Graphics status (v1.34): a session's rows in the Graphics sheets
+GFX=1 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # Graphics status… button end to end (v1.34)
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

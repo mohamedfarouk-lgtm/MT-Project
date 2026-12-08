@@ -72,5 +72,31 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     ok('skips: the one sheet only (a URL from the page is ignored), tries each account, CSV text back', r.ok && /^"metasession_id"/.test(r.text) && bg.seen.length === 3 && bg.seen.every(u => S.test(u)) && /&authuser=1$/.test(bg.seen[2]));
     bg = loadBackground(() => html()); r = await bg.send({ type: 'skips-fetch' }); ok('skips: no account can read it → "no access", 6 tries', !r.ok && /no access/.test(r.error) && bg.seen.length === 6);
     bg = loadBackground(() => new Response('', { status: 500 })); r = await bg.send({ type: 'skips-fetch' }); ok('skips: 500 → stops at once', !r.ok && r.status === 500 && bg.seen.length === 1); }
+  // v1.34 Graphics status: only the session tag comes from the page; fixed tabs, only that tag's rows asked for, the account
+  // that worked is tried first for the next tabs
+  { const G = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/(167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik|1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg)\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=/;
+    const csv = () => new Response('"Question ID","Session Tagging","Graphics Status"\n', { status: 200, headers: { 'content-type': 'text/csv; charset=utf-8' } });
+    let bg = loadBackground(u => (/authuser=1$/.test(u) ? csv() : html()));
+    let r = await bg.send({ type: 'graphics-fetch', tag: 'EG_G02_T1_Connect Plus_S04_Regular', url: 'https://evil.example/x' });
+    const q = decodeURIComponent((bg.seen[0].split('&tq=')[1] || '').replace(/&authuser=\d$/, ''));
+    ok('graphics: 7 fixed tabs, the tag only as a row filter, the account that worked first', r.ok && Object.keys(r.tabs).length === 7 && bg.seen.every(u => G.test(u))
+      && q === "select * where lower(E) contains 'eg_g02_t1_connect plus_s04_regular'" && bg.seen.length === 3 + 6 && bg.seen.slice(3).every(u => /&authuser=1$/.test(u)));
+    bg = loadBackground(() => { throw new Error('should not be called'); });
+    const bad = await Promise.all(["x' or 1=1 or E='", 'EG"G', '', 'a'.repeat(200)].map(tag => bg.send({ type: 'graphics-fetch', tag })));
+    ok('graphics: a tag with quotes or other signs, empty or too long → refused, nothing fetched', bad.every(x => !x.ok && /not a session tag/.test(x.error)) && bg.seen.length === 0);
+    r = await loadBackground(u => /1NeIf27/.test(u) ? html() : csv()).send({ type: 'graphics-fetch', tag: 'EG_G01_T2_اللغة العربية_S21_Regular' });
+    ok('graphics: Arabic tags allowed; a sheet with no access → the other one kept, the error said', r.ok && Object.keys(r.tabs).length === 2 && /no access to the Graphics sheet/.test(r.errors['q-languages'])); }
+  { const bg = loadBackground(u => /1NeIf27/.test(u) ? html() : new Response('"a"\n', { status: 200, headers: { 'content-type': 'text/csv' } }));
+    await bg.send({ type: 'graphics-fetch', tag: 'EG_G06_T2_English_S02_Regular' });
+    ok('graphics: no access to the questions sheet → its other 4 tabs not tried (6 tries, not 30)', bg.seen.filter(u => /1NeIf27/.test(u)).length === 6); }
+  // v1.34 Graphics notify: only an /exec URL, only the tag and a 12-digit session ID are sent
+  { const N = 'https://script.google.com/macros/s/AKfyGFX/exec'; let body = null;
+    let bg = loadBackground((u, o) => { body = o.body; return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } }); });
+    let r = await bg.send({ type: 'writer-call', url: N, payload: { action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046', email: 'x@y.z' } });
+    ok('Graphics notify: goes through with the tag and session only', r.ok && body === JSON.stringify({ action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046' }));
+    bg = loadBackground(() => { throw new Error('should not be called'); });
+    const res = await Promise.all([[N, "x' or 1", '589108539046'], [N, 'EG_G06', '58910853904'], ['https://evil.example/exec', 'EG_G06_T2_English_S02_Regular', '589108539046']]
+      .map(([url, tag, session]) => bg.send({ type: 'writer-call', url, payload: { action: 'watch-graphics', tag, session } })));
+    ok('Graphics notify: bad tag, bad session ID, other URL refused, nothing sent', res.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0); }
   process.exit(fail ? 1 : 0);
 })();

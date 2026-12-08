@@ -105,6 +105,8 @@ function route(method, p, body) {
 /* ---------- the page ---------- */
 const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
 const w = dom.window;
+const GFX_NOTIFY = 'https://script.google.com/macros/s/AKfyGFXNOTIFY/exec', gfxWatches = [];
+if (process.env.GFX) w.localStorage.setItem('d2m-gfx-notify-url', GFX_NOTIFY);  // v1.34: Graphics notify set up in this browser
 // TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
 if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
 let graphicRound = 0; const previews = [], graphicStatus = [], copies = [];
@@ -180,7 +182,7 @@ const rasterized = [];
 // v1.20 the approved skips sheet (as Google's CSV); SKIPS=none: one row fewer
 const SKIPS_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo\/gviz\/tq\?tqx=out:csv&sheet=skipping_validations&range=A:C/;
 const SKIPS_CSV = '"metasession_id","section_id","permission_tag"\n"486130751356","715191083653","free_worksheet_question_count"\n' + (process.env.SKIPS === 'none' ? '' : '"132175607851","","extra_regular_sections"\n');
-let skipsFetches = 0;
+let skipsFetches = 0; const gfxFetches = [];
 w.__d2mSvgToPng = async svg => { rasterized.push(svg); return new Blob(['PNG'], { type: 'image/png' }); };
 if (typeof File !== 'undefined') w.File = File;
 w.Element.prototype.scrollIntoView = function () {};  // jsdom has no layout
@@ -212,6 +214,12 @@ if (userscript) {
     }
     if (/^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(o.url) && process.env.PNG_UPLOAD) { pictureFetches.push(o.url); return o.onload({ status: 200, responseText: OLD_SVG, responseHeaders: 'content-type: image/svg+xml\r\n' }); }
     if (/raw\.githubusercontent\.com/.test(o.url)) return o.onload({ status: 200, responseText: `// @version      ${process.env.UPDATE_TO || '0.1'}\n` });
+    if (o.url === GFX_NOTIFY) { gfxWatches.push(o.data); return o.onload({ status: 200, responseHeaders: 'content-type: application/json\r\n', responseText: JSON.stringify({ ok: true, watching: 'x', alreadyDone: 0 }) }); }
+    if (/^https:\/\/docs\.google\.com\/spreadsheets\/d\/(167G4aEN|1NeIf27K)\w+\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=/.test(o.url)) {  // v1.34 Graphics sheets
+      gfxFetches.push(o.url); const orig = /167G4aEN.*gid=1579079225/.test(o.url), lang = /gid=226753432/.test(o.url);
+      return o.onload({ status: 200, responseHeaders: 'content-type: text/csv; charset=utf-8\r\n', responseText: orig ? '"Source","Slide","Image ID","Pictogram ID","Session Tag","Conduction Date\n(d/m/y)","Requested By","Graphics Member","Graphics Status"\n"https://x","https://drive.google.com/file/d/abc/view","903123130193","","EG_G04_T1_English_S21_Regular","","","","Done"\n'
+        : lang ? '"Question ID","Figures Count","Link","Job ID","Session Tagging","Conduction Date","Priority","Graphics Member","Date","Graphics Status"\n"163126794746","1","","","EG_G04_T1_English_S21_Regular","","","","2/6/2027",""\n' : '"Question ID","Session Tagging","Graphics Status"\n' });
+    }
     if (SKIPS_SHEET.test(o.url)) { skipsFetches++; return o.onload({ status: 200, responseText: SKIPS_CSV, responseHeaders: 'content-type: text/csv; charset=utf-8\r\n' }); }
     o.onerror({ error: 'not simulated' });
   }, 5);
@@ -227,6 +235,7 @@ if (userscript) {
     w.addEventListener('message', e => {
       const t = e.data && e.data.__d2m;
       if (t === 'skips-fetch') { skipsFetches++; return w.postMessage({ __d2m: 'skips-fetch-result', id: e.data.id, ok: true, text: SKIPS_CSV }); }
+      if (t === 'graphics-fetch') return w.postMessage({ __d2m: 'graphics-fetch-result', id: e.data.id, ok: true, tabs: {}, errors: {} });
       if (t !== 'picture-fetch' && t !== 'deck-fetch') return;
       const ok = t === 'picture-fetch' && /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(e.data.url);
       if (ok) pictureFetches.push(e.data.url);
@@ -332,6 +341,20 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     console.log(g ? `FAIL source section: ${g}` : `PASS source section: ${process.env.SRC_STALE === 'missing' ? 'refused again after the refresh, the question named with its slide' : 'refused once, section refreshed, questions added'}`);
     if (g) process.exitCode = 1;
   }
+  // GFX=1 (v1.34): after the run, Graphics status…: filled in with the deck's name from the run, then Show lists the sheet rows
+  if (process.env.GFX) {
+    const wait = ms => new Promise(r => realSetTimeout(r, ms));
+    q('#d2m-gfx').click(); await wait(50);
+    const pre = q('#d2m-gfx-tag') && q('#d2m-gfx-tag').value;
+    [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === 'Show').click(); await wait(800);
+    const l = log0(), i = l.findIndex(x => /^Graphics status for/.test(x));
+    let bad = pre !== 'EG_G04_T1_English_S21_Regular' ? `tag filled in as "${pre}"` : gfxFetches.length !== 7 ? `${gfxFetches.length} tab(s) read, expected 7`
+      : !/^Graphics status for “EG_G04_T1_English_S21_Regular”: 1 of 2 done/.test(l[i] || '') ? `count line: ${l[i] || l.slice(-3).join(' | ')}`
+      : !/^• Question 163126794746: not started/.test(l[i + 1] || '') || !/^• Slide picture image 903123130193: Done · slide/.test(l[i + 2] || '') ? `items: ${l.slice(i + 1, i + 3).join(' | ')}` : '';
+    const wb = gfxWatches.length === 1 && JSON.parse(gfxWatches[0]), wl = l.some(x => /^Graphics notify: the team's Chat space will be told when the Graphics team finishes items of “EG_G04_T1_English_S21_Regular”\.$/.test(x));
+    if (!bad && !(wb && wb.action === 'watch-graphics' && wb.tag === 'EG_G04_T1_English_S21_Regular' && wb.session === SID && Object.keys(wb).length === 3 && wl)) bad = `Graphics notify: ${JSON.stringify(gfxWatches)} ${wl ? '' : 'no log line'}`;
+    console.log(bad ? `FAIL Graphics status button: ${bad}` : 'PASS Graphics status button: deck name filled in, 7 tabs read, 1 of 2 done, not-done first; the Build registered with Graphics notify (tag + session only)'); if (bad) process.exitCode = 1;
+  }
   // CLEAR=1: after the run, Clear draft… (v1.25): the look-up, a wrong confirmation (button stays off), the right one, then checks
   let clear = null;
   if (process.env.CLEAR) {
@@ -426,6 +449,30 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (GLAY) {} else if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log(`PASS placeholder size: as wide as a picture (${pwv} %)`);
     console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, ${GLAY ? `puts the picture into the ${ph} template` : `recompiles ${ph}`}, exports`);
     if (g) process.exitCode = 1;
+    // v1.34: each stop for Graphic also says what the Graphics sheets show (here: no bridge, said so)
+    const gs = graphicStatus.slice(0, 2).filter(t => /Graphics status: the Graphics sheets could not be read \(the extension \/ Tampermonkey bridge is not on this page\)/.test(t)).length;
+    console.log(gs === 2 ? 'PASS Graphics status at each stop for Graphic' : `FAIL Graphics status: said at ${gs} of 2 stops for Graphic`); if (gs !== 2) process.exitCode = 1;
+  }
+  // deck-beside.pptx (v1.34): text with pictures beside it, on either side, stays beside: one picture → the tool's columns (text
+  // and picture on the deck's sides, as wide as the deck has them, the picture first when it is on the left); 2–3 → free; a
+  // picture under the text → one column
+  if (process.env.DECK === 'deck-beside.pptx') {
+    const want = { 'Text left, one picture right': ['multi-columns', 'ti'], 'One picture left, text right': ['multi-columns', 'it'], 'Text left, two pictures right': ['free'],
+      'Three pictures left, text right': ['free'], 'A picture, the text, a picture': ['free'], 'This is a cube.': ['column'] };
+    const bad = [];
+    for (const [k, [kind, order]] of Object.entries(want)) {
+      const sv = saves.filter(b => b.widgetCanvas && (b.widgetCanvas.widgets || []).some(w => w.type === 'text' && (w.content.html || '').includes(k))).pop();
+      if (!sv) { bad.push(`${k}: not saved`); continue; }
+      const wc = sv.widgetCanvas, ws = wc.widgets, T = ws.find(w => w.type === 'text'), I = ws.filter(w => w.type === 'image');
+      if (wc.layoutKind !== kind) { bad.push(`${k}: ${wc.layoutKind}`); continue; }
+      if (kind === 'free' && !I.every(i => i.position.x + i.position.width <= T.position.x + 1 || i.position.x >= T.position.x + T.position.width - 1)) bad.push(`${k}: a picture over the text`);
+      if (kind === 'multi-columns') {
+        const got = ws.map(w => w.type[0]).join(''), side = order === 'ti' ? ['left', 'right'] : ['right', 'left'], c = wc.layoutColumns;
+        if (got !== order || T.layout.columnId !== side[0] || I[0].layout.columnId !== side[1] || !(T.position.x < I[0].position.x) === (order === 'ti')) bad.push(`${k}: ${got}, text in ${T.layout.columnId}`);
+        else if (Math.abs(c.find(x => x.id === side[0]).widthPct - 54) > 3 || !/\\begin\{minipage\}\{0\.\d+\\textwidth\}/.test(sv.tex)) bad.push(`${k}: columns ${JSON.stringify(c)}`);
+      }
+    }
+    console.log(bad.length ? `FAIL beside: ${bad.join('; ')}` : 'PASS beside: one picture beside the text in two columns (either side), 2–3 pictures free, a picture under the text one column'); if (bad.length) process.exitCode = 1;
   }
   // v1.33.1: no slide may reach the Session tool with a widget of no width (the real tool refuses it; the slide then falls back)
   if (refusedWidth.length) { console.log(`FAIL widget sizes: the Session tool refused slide(s) ${refusedWidth.join(', ')}: a widget with width 0`); process.exitCode = 1; }

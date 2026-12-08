@@ -13,6 +13,7 @@
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --cells   → deck-cells.pptx (v1.33: a table with a picture over each cell of its first row, the words below).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
+   python3 make_deck.py --beside  → deck-beside.pptx (v1.34: one picture beside the text, left or right → two columns; 2–3 pictures beside it → free layout; a picture under the text → one column).
    python3 make_deck.py --parts   → deck-parts.pptx (v1.33.2: a slide of seven text lines and a 4:3 picture; v1.33.7: two word cards, the right picture higher; a 56 % text box with two pictures beside it; an existing three-part question whose parts have different roles, part 1 example and parts 2-3 interactive_example, with teacher notes on parts 1 and 3).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
@@ -33,6 +34,7 @@ LISTEN = "--listen" in sys.argv
 LAYOUTS = "--layouts" in sys.argv
 COLUMNS = "--columns" in sys.argv
 CELLS = "--cells" in sys.argv
+BESIDE = "--beside" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -90,6 +92,22 @@ if PARTS:  # deck-parts.pptx (v1.33.2, G6 S01 slides 23-26): each part keeps its
     slide(["question_id: 888899990000.1", "question_role: example"], notes="Part one: read the question together.")
     slide(["question_id: 888899990000.2", "question_role: interactive_example"])
     slide(["question_id: 888899990000.3", "question_role: interactive_example"], notes="Part three: let them answer alone.")
+if BESIDE:  # deck-beside.pptx (v1.34, Mohamed: “a text and a picture beside it without tags”): text and pictures side by side, either side
+    W, H = 9144000, 5143500
+    def case(name, tx, tw, pics):
+        s = slide(["slide_id: new"]); s.shapes[0].height = int(H * .08)
+        t = s.shapes.add_textbox(int(W * tx), int(H * .15), int(W * tw), int(H * .7)).text_frame; t.text = name
+        for l in ("Do you like looking at paintings?", "Read the text and answer the questions."): t.add_paragraph().text = l
+        for (x, y, w, h) in pics:
+            pic = s.shapes.add_picture(io.BytesIO(PNG), int(W * x), int(H * y), int(W * w), int(H * h)); pic._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
+    case("Text left, one picture right", .05, .5, [(.6, .2, .35, .55)])
+    case("One picture left, text right", .45, .5, [(.05, .2, .35, .55)])
+    case("Text left, two pictures right", .05, .5, [(.6, .13, .33, .39), (.6, .55, .33, .39)])
+    case("Three pictures left, text right", .4, .55, [(.05, .03, .25, .3), (.05, .35, .25, .3), (.05, .67, .25, .3)])
+    case("A picture, the text, a picture", .3, .4, [(.03, .25, .24, .45), (.73, .25, .24, .45)])
+    s = slide(["slide_id: new", "This is a cube."])  # a picture under the text: stays one column
+    s.shapes[0].width = int(W * .5); s.shapes[0].height = int(H * .2)
+    s.shapes.add_picture(io.BytesIO(PNG), int(W * .3), int(H * .45), int(W * .3), int(H * .45))._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
 if NEW:  # deck-new.pptx: a new question with a temporary ID (MMT reads only 12-digit IDs)
     slide(["question_id: new01", "question_role: practice"], body=["type: mcq", "language: en", "@STEM", "Which shape is round?", "@CHOICES", "*A circle", "-A cube", "-A square"])
 if AUDIO:  # deck-audio.pptx: a listening question as the writers mark it: audio_script: + what is said (v1.31.2, Mohamed: the tag is audio_script; audi_script still read, new05 keeps it)
@@ -243,5 +261,5 @@ if CELLS:  # deck-cells.pptx (v1.33): a table with a picture over each cell of i
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--parts", "--graphic-layout")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--parts", "--graphic-layout", "--beside")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

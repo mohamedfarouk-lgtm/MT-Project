@@ -9,6 +9,7 @@ for t in preview question-text alt-text notes session-tag oq-direction readiness
 [ -f $T/test-report.js ] && run node $T/test-report.js $E/engine.js
 run node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
 run node tools/deck-to-mt/edit-log/test-log.js tools/deck-to-mt/edit-log/Code.gs
+run node tools/deck-to-mt/graphics-notify/test-notify.js tools/deck-to-mt/graphics-notify/Code.gs   # v1.34: Chat message when Graphics finishes a session's items
 run node $T/test-run.js $E
 run node $T/test-run.js $E --dry
 for d in deck-more deck-unknown deck-cards deck-update deck-audio; do DECK=$d.pptx run node $T/test-run.js $E; done
@@ -28,6 +29,8 @@ DECK=deck-cells.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
+DECK=deck-beside.pptx run node $T/test-run.js $E   # v1.34: one picture beside the text → two columns (either side); 2–3 → free
+DECK=deck-beside.pptx run node $T/test-run.js --userscript $U
 DECK=deck-parts.pptx FIG_NAMES=1 run node $T/test-run.js $E   # v1.33.2: each part of a multi-part question with its own role and notes; v1.33.7: pictures added in slide order
 CLEAR=1 run node $T/test-run.js $E
 HANG=lost run node $T/test-run.js $E     # v1.31.3: a save that never answers → time limit, draft checked, retried
@@ -45,11 +48,13 @@ run node $T/test-userscript.js $U
 run node $T/test-run.js --userscript $U
 SKIPS=none run node $T/test-run.js --userscript $U
 CLEAR=1 run node $T/test-run.js --userscript $U
+GFX=1 run node $T/test-run.js --userscript $U   # v1.34: Graphics status… lists the session's rows in the Graphics sheets
 DECK=deck-columns.pptx run node $T/test-run.js --userscript $U
 DECK=deck-parts.pptx FIG_NAMES=1 run node $T/test-run.js --userscript $U
 DECK=deck-update.pptx CONTINUE=1 run node $T/test-run.js --userscript $U --stop-when '^Slide [0-9]+ \(1/'
 run node $T/test-sections.js
 run node $T/test-skips.js $E
+run node $T/test-graphics.js $E/engine.js   # v1.34: the Graphics sheets' rows for a session tag
 run node $T/test-sat.js
 run node $T/test-blocks.js $E
 run node $T/test-free-move.js $E

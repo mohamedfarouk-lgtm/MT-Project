@@ -63,18 +63,40 @@
 
   // The quality team's approved skips (the skipping_validations sheet validate_mt.py reads): read only, this one fixed URL (v1.20)
   const SKIPS_CSV = 'https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C';
-  async function skipsFetch() {
+  // The Graphics team's trackers (v1.34): read only, these fixed tabs. The page gives only the session tag; the query asks Google
+  // for that tag's rows only (column E is the tag in every tab), so the big tabs never come down whole.
+  const GFX_SLIDES = 'https://docs.google.com/spreadsheets/d/167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik/gviz/tq?tqx=out:csv&headers=1&gid=';
+  const GFX_QUESTIONS = 'https://docs.google.com/spreadsheets/d/1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg/gviz/tq?tqx=out:csv&headers=1&gid=';
+  const GFX_TABS = { 'slides-original': GFX_SLIDES + '1579079225', 'slides-edited': GFX_SLIDES + '0', 'q-languages': GFX_QUESTIONS + '226753432',
+    'q-mathematics': GFX_QUESTIONS + '1313158047', 'q-science': GFX_QUESTIONS + '804288203', 'q-business': GFX_QUESTIONS + '1942102548', 'q-social': GFX_QUESTIONS + '978478773' };
+  const GFX_TAG = /^[\p{L}\p{N}_ ]{3,120}$/u;
+  const gfxQuery = tag => '&tq=' + encodeURIComponent(`select * where lower(E) contains '${tag.toLowerCase()}'`);
+  // A sheet as CSV with the person's Google sign-in: each signed-in account in turn (the one that worked last time first)
+  async function sheetCsv(url, prefer, name = 'the Graphics sheet') {
     let lastStatus = 0;
-    for (const au of ['', '0', '1', '2', '3', '4']) {
+    for (const au of prefer != null ? [prefer, '', '0', '1', '2', '3', '4'].filter((x, i, a) => a.indexOf(x) === i) : ['', '0', '1', '2', '3', '4']) {
       let r;
-      try { r = await gm({ method: 'GET', url: SKIPS_CSV + (au ? `&authuser=${au}` : ''), anonymous: false, timeout: 60000 }); }
+      try { r = await gm({ method: 'GET', url: url + (au ? `&authuser=${au}` : ''), anonymous: false, timeout: 60000 }); }
       catch (e) { return { ok: false, error: String(e.message || e) }; }
       const ok = r.status >= 200 && r.status < 300;
-      if (ok && /text\/csv/.test(header(r, 'content-type'))) { const text = r.responseText || ''; return text.length > 2e6 ? { ok: false, error: 'the sheet is too big' } : { ok: true, text }; }
+      if (ok && /text\/csv/.test(header(r, 'content-type'))) { const text = r.responseText || ''; return text.length > 2e6 ? { ok: false, error: 'the sheet is too big' } : { ok: true, text, au }; }
       if (!ok && r.status !== 401 && r.status !== 403 && r.status !== 404) return { ok: false, status: r.status, error: `HTTP ${r.status}` };
       lastStatus = ok ? 403 : r.status;
     }
-    return { ok: false, status: lastStatus, error: 'no access to the skipping_validations sheet with any Google account signed in to Chrome' };
+    return { ok: false, status: lastStatus, error: `no access to ${name} with any Google account signed in to Chrome` };
+  }
+  const skipsFetch = () => sheetCsv(SKIPS_CSV, null, 'the skipping_validations sheet');
+  async function graphicsFetch(tag) {
+    tag = String(tag || '').trim();
+    if (!GFX_TAG.test(tag)) return { ok: false, error: 'not a session tag' };
+    const tabs = {}, errors = {}, denied = new Set(); let au = null;
+    for (const [k, base] of Object.entries(GFX_TABS)) {
+      const book = base.split('/gviz/')[0];
+      if (denied.has(book)) { errors[k] = 'no access (as the tab before)'; continue; }  // no access to a spreadsheet: its other tabs not tried
+      const r = await sheetCsv(base + gfxQuery(tag), au);
+      if (r.ok) { tabs[k] = r.text; au = r.au; } else { errors[k] = r.error || `HTTP ${r.status}`; if (/^no access/.test(r.error || '')) denied.add(book); }
+    }
+    return Object.keys(tabs).length ? { ok: true, tabs, errors } : { ok: false, error: Object.values(errors)[0] || 'no answer' };
   }
 
   async function deckFetch(url) {
@@ -109,6 +131,17 @@
       if (/text\/html/.test(header(r, 'content-type'))) return { ok: false, needsAuth: true, status: r.status };
       if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status };
       try { return { ok: true, data: JSON.parse(r.responseText) }; } catch (e) { return { ok: false, error: 'the Edit log did not answer with JSON' }; }
+    }
+    // Graphics notify (Apps Script, runs as its owner): only an /exec URL, only a session tag and a 12-digit session ID (v1.34)
+    if ((payload || {}).action === 'watch-graphics') {
+      const tag = String(payload.tag || '').trim(), session = String(payload.session || '');
+      if (!WRITER.test(url) || !GFX_TAG.test(tag) || !/^\d{12}$/.test(session)) return { ok: false, error: 'request not allowed' };
+      let r;
+      try { r = await gm({ method: 'POST', url, anonymous: false, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, data: JSON.stringify({ action: 'watch-graphics', tag, session }) }); }
+      catch (e) { return { ok: false, error: String(e.message || e) }; }
+      if (/text\/html/.test(header(r, 'content-type'))) return { ok: false, needsAuth: true, status: r.status };
+      if (r.status < 200 || r.status >= 300) return { ok: false, status: r.status };
+      try { return { ok: true, data: JSON.parse(r.responseText) }; } catch (e) { return { ok: false, error: 'Graphics notify did not answer with JSON' }; }
     }
     // Deck writer (Apps Script, runs as the person): only its /exec URL, only the one action, only well-formed ID pairs
     const p = payload || {};
@@ -196,10 +229,10 @@
   page.addEventListener('message', async e => {
     if ((e.source !== page && e.source !== window) || e.origin !== location.origin || !e.data) return;
     const { __d2m: type, id } = e.data;
-    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish' && type !== 'picture-fetch' && type !== 'skips-fetch') return;
+    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish' && type !== 'picture-fetch' && type !== 'skips-fetch' && type !== 'graphics-fetch') return;
     if (type === 'qms-publish' && !onSat()) return;
     let res;
-    try { res = type === 'skips-fetch' ? await skipsFetch() : type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'picture-fetch' ? await pictureFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
+    try { res = type === 'skips-fetch' ? await skipsFetch() : type === 'graphics-fetch' ? await graphicsFetch(e.data.tag) : type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'picture-fetch' ? await pictureFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
     catch (err) { res = { ok: false, error: String((err && err.message) || err) }; }
     page.postMessage({ __d2m: type + '-result', id, ...res }, location.origin);
   });
