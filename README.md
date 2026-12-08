@@ -68,6 +68,7 @@ DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/d
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
 DECK=deck-parts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # each part of a multi-part question added with its own role and notes; a picture under seven lines of text fits the slide (v1.33.2)
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Continue after Graphic (v1.28): sent once; Continue → still pending, stops; Continue → fetched, recompiled, exported
+DECK=deck-graphic-layout.pptx ADD_NEEDS_HASH=1 GRAPHIC=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # a template slide whose picture goes to Graphic keeps its layout (framed placeholder); Continue puts the picture in, exports (v1.33.4)
 CONTINUE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Slide [0-9]+ \(2/' --out c.json   # Continue… (v1.25): stop mid-way, continue; compare its POSTs with a full run (nothing twice)
 node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
 node tools/deck-to-mt/extension-tests/test-skips.js tools/deck-to-mt/extension   # approved skips (skipping_validations sheet, v1.20): used by both validators

@@ -63,9 +63,13 @@ function route(method, p, body) {
   // GRAPHIC=1 (v1.28): Fetch images answers as the tool's progress stream; round 1 = Graphic not done yet, round 2 = picture filled in
   if (P === 'SAT/new-session/images/fetch') { const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
     const res = graphicRound < 2 ? { applied: 0, skipped: 0, failed: 0, pending: 1, results: [{ status: 'pending', slideId: ph }] } : { applied: 1, skipped: 0, failed: 0, pending: 0, results: [{ status: 'applied', slideId: ph }] };
+    // round 2: the tool puts Graphic's picture into the placeholder widget (its src); a TeX override is left as it was
+    if (graphicRound >= 2) for (const b of saves.filter(b => b.slideId === ph)) for (const w of b.widgetCanvas.widgets || []) if (w.content && w.content.metadata && w.content.metadata.sourceType === 'image_placeholder') w.content.src = 'assets/graphic_865174687891.png';
     return { ndjson: [{ type: 'progress', phase: 'checking_queue', message: 'Checking…' }, { type: 'result', result: res }] }; }
   // v1.29 the tool's add-slide (copy a slide from another session): the copy gets a new slide ID in this session
   if (P === 'SAT/new-session/add-slide') { copies.push(body); const id = 'CPY' + String(copies.length).padStart(9, '0'); sess.items.push({ kind: 'slide', slideId: id, sourceSlideId: body.sourceSlideId }); sess.slideRefs[id] = { slideId: id }; bump(); return { ok: true, slideId: id, slideRef: { sourceSessionId: body.sourceSessionId } }; }
+  // v1.33.4 the editing window's (and Continue's) read of one slide: its latest save
+  if (P === 'SAT/new-session/slide-widget') { const b = saves.filter(b => b.slideId === u.searchParams.get('slide_id')).pop(); return b ? { widgetCanvas: JSON.parse(JSON.stringify(b.widgetCanvas)), tex: b.tex, slideRef: { slideId: b.slideId, slideTitle: b.slideTitle } } : [404]; }
   if (P === 'SAT/new-session/slide/compile-preview') { previews.push(body.slideId); return { ok: true }; }
   // ADD_NEEDS_HASH=1: the Session tool refuses a picture its lookup didn't find (no resolvedContentHash)
   if (P === 'SAT/new-session/slides/assets/add-from-content' && process.env.ADD_NEEDS_HASH && !body.resolvedContentHash) return [400];
@@ -383,11 +387,21 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     const idx = re => calls.map((c, i) => re.test(c) ? i : -1).filter(i => i >= 0);
     const sends = idx(/send-to-graphic/), fetches = idx(/images\/fetch/), exports = idx(/^POST \S*new-session\/export /);
     const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
+    // v1.33.4 deck-graphic-layout.pptx: the tagged slide keeps its template while its picture is with Graphic (a marked frame),
+    // and Continue swaps the frame for Graphic's picture in the override, then compiles and saves the slide
+    const GLAY = process.env.DECK === 'deck-graphic-layout.pptx';
+    const glay = () => { const sv = saves.filter(b => b.slideId === ph), first = sv[0] || {}, last = sv[sv.length - 1] || {}, o1 = (first.widgetCanvas || {}).manualTexOverride || '', o2 = (last.widgetCanvas || {}).manualTexOverride || '';
+      return sv.length !== 2 ? `${sv.length} save(s) of the template slide, expected 2`
+        : !/%d2m-ph:imgq_[^:]+:width=\\linewidth,height=2[02]0pt/.test(o1) || !/\\begin\{minipage\}\[t\]\{0\.(64|56)\\textwidth\}/.test(o1) ? 'first build is not the template with a marked placeholder'
+        : !/includegraphics\[width=\\linewidth,height=2[02]0pt,keepaspectratio\]\{graphic_865174687891\.png\}/.test(o2) || /d2m-ph|nagwalogo/.test(o2) ? 'the picture was not put into the template'
+        : last.tex !== o2 ? 'saved code and override differ'
+        : previews.length ? `compile-preview also called for ${previews}` : ''; };
     const cps = k => checkpoints.filter(c => c === 'Continue: ' + k).length;
     const g = failed ? `stopped at ${failed}` : sends.length !== 1 ? `sent to Graphic ${sends.length} time(s)` : fetches.length !== 2 ? `Fetch images called ${fetches.length} time(s)`
       : fetches[0] < sends[0] ? 'fetched before sending' : cps('send to Graphic') !== 1 || cps('fetch images') !== 2 ? `checkpoints: ${checkpoints.join(' / ')}`
       : !/still waiting for Graphic/.test(graphicStatus[1] || '') ? `round 1 did not stop as waiting: ${graphicStatus[1]}`
       : exports.length !== 1 || exports[0] < fetches[1] ? `exported ${exports.length} time(s)${exports[0] < fetches[1] ? ' before the pictures were in' : ''}`
+      : GLAY ? glay()
       : JSON.stringify(previews) !== JSON.stringify([ph]) ? `recompiled ${JSON.stringify(previews)}, expected [${ph}]`
       : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
     // v1.32: the picture waiting for Graphic is drawn as wide as a picture (as the pictures placed by ID), not 40 %
@@ -395,8 +409,8 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     // v1.33.2: the width that fits the slide (59 % here), the same in the widget and the code
     const pwv = phW && phW.content.metadata.widthValue;
     const pw = !phW ? 'no placeholder saved' : !(pwv >= 50 && pwv <= 60) || !phSave.tex.includes(`\\fbox{\\parbox{${(pwv / 100).toFixed(3)}\\linewidth}`) ? `placeholder width ${phW.content.metadata.widthValue}, code ${(phSave.tex.match(/\\fbox\{\\parbox\{[^}]*\}/) || [''])[0]}` : '';
-    if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log(`PASS placeholder size: as wide as a picture (${pwv} %)`);
-    console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, recompiles ${ph}, exports`);
+    if (GLAY) {} else if (pw) { console.log(`FAIL placeholder size: ${pw}`); process.exitCode = 1; } else console.log(`PASS placeholder size: as wide as a picture (${pwv} %)`);
+    console.log(g ? `FAIL continue after Graphic: ${g}` : `PASS continue after Graphic: sent once, round 1 waits (1 pending), round 2 fetches, ${GLAY ? `puts the picture into the ${ph} template` : `recompiles ${ph}`}, exports`);
     if (g) process.exitCode = 1;
   }
   // v1.33.1: no slide may reach the Session tool with a widget of no width (the real tool refuses it; the slide then falls back)

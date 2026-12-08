@@ -4,6 +4,7 @@
    python3 make_deck.py --update  → deck-update.pptx (two existing questions marked question_status: update, with their new text).
    python3 make_deck.py --new     → deck-new.pptx (adds a new question with a temporary ID, new01).
    python3 make_deck.py --unknown → deck-unknown.pptx (adds a picture whose alt text ID the library lookup doesn't know).
+   python3 make_deck.py --graphic-layout → deck-graphic-layout.pptx (v1.33.4: the same, on a slide tagged "layout: text_left_image_right").
    python3 make_deck.py --cards   → deck-cards.pptx (adds a flash-card slide: 4 rounded boxes, each with a picture and a label).
    python3 make_deck.py --audio   → deck-audio.pptx (adds two new listening questions: new02, a dialogue with two voices over two lines; new03, one voice; new06, a phonics question whose audi_script sits inside @STEM and ends with end_audio).
    python3 make_deck.py --grid    → deck-grid.pptx (adds a word-card slide as S21 draws them, v1.29: 4 columns of word / picture / sentence, no boxes).
@@ -21,7 +22,8 @@ MORE = "--more" in sys.argv
 UPD = "--update" in sys.argv
 PARTS = "--parts" in sys.argv
 NEW = "--new" in sys.argv
-UNK = "--unknown" in sys.argv
+UNK = "--unknown" in sys.argv or "--graphic-layout" in sys.argv
+GLAY = "--graphic-layout" in sys.argv
 CARDS = "--cards" in sys.argv
 AUDIO = "--audio" in sys.argv
 REPORT = "--report" in sys.argv
@@ -87,6 +89,9 @@ if REPORT:  # deck-report.pptx: mistakes writers make (S21 deck: @GUILDELINES; E
     s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))
 if UNK:  # deck-unknown.pptx: an ID in the alt text that the library lookup doesn't find (S07, 2026-12-03)
     s = slide(["slide_id: new", "This is ginger."])
+    if GLAY:  # the tag in its own box at the top right, the text in the slide's text box (as Mariam's decks have them)
+        tf = s.shapes[0].text_frame; tf.text = "This is ginger. It is a root we use in cooking."
+        tb = s.shapes.add_textbox(6600000, 50000, 2400000, 400000).text_frame; tb.text = "slide_id: new"; tb.add_paragraph().text = "layout: text_left_image_right"
     pic = s.shapes.add_picture(io.BytesIO(PNG), Inches(5), Inches(1), Inches(2), Inches(2))
     pic._element.nvPicPr.cNvPr.set("descr", "Graphics: 865174687891")
 if CARDS:  # deck-cards.pptx: flash cards as the writers draw them (S07 slide 5, 2026-12-03): empty rounded boxes, a picture and a label inside each
@@ -223,5 +228,5 @@ if CELLS:  # deck-cells.pptx (v1.33): a table with a picture over each cell of i
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--parts")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--parts", "--graphic-layout")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

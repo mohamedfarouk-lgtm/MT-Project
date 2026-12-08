@@ -205,7 +205,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.33.3';
+  const VERSION = 'v1.33.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1396,7 +1396,27 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const rows = t.rows.map((r, i) => [...r, ...Array(Math.max(0, n - r.length)).fill([])].slice(0, n).map(c => { const v = c.map(p => p.tex).join(' \\newline '); return i === 0 && v && !/^\\textbf\{[^]*\}$/.test(v) ? `\\textbf{${v}}` : v; }).join(' & ') + ' \\\\ \\hline').join('\n');
     return `{\\renewcommand{\\arraystretch}{1.15}\\setlength{\\tabcolsep}{4pt}\n\\begin{center}\n\\begin{tabular}{|${spec}|}\n\\hline\n${rows}\n\\end{tabular}\n\\end{center}}`;
   }
-  const tplImg = (im, opts) => `\\includegraphics[${opts},keepaspectratio]{${im.filename || String(im.src || '').split('/').pop()}}`;
+  // v1.33.4 a picture still with Graphic: a framed placeholder the size the picture will have (the deck's shape, capped at the
+  // template's height), between markers that keep its id and the template's options; when Graphic's picture arrives,
+  // Continue swaps the marked frame for the picture (fillTemplatePictures), so the slide keeps its layout meanwhile
+  const tplImg = (im, opts, pic = im.pic) => {
+    if (im.kind === 'asset' || im.src) return `\\includegraphics[${opts},keepaspectratio]{${im.filename || String(im.src || '').split('/').pop()}}`;
+    const W = (/width=([^,]+)/.exec(opts) || [, '\\linewidth'])[1], H = (/height=([\d.]+)pt/.exec(opts) || [, '150'])[1];
+    const R = pic && pic.w ? Math.max(100, Math.min(3000, Math.round(pic.h / pic.w * 1000))) : 750;
+    // its own length register (\\dimen0 is LaTeX's scratch \\dimen@, which graphicx overwrites)
+    return `%d2m-ph:${im.id}:${opts}\n{\\ifdefined\\dtmph\\else\\newdimen\\dtmph\\fi\\setlength{\\fboxsep}{0pt}\\dtmph=\\dimexpr ${W}*${R}/1000\\relax\\ifdim\\dtmph>${H}pt\\dtmph=${H}pt\\fi` +
+      `\\fbox{\\parbox[c][\\dtmph][c]{\\dimexpr ${W}-2\\fboxrule\\relax}{\\centering\\includegraphics[width=0.4\\linewidth,height=0.5\\dtmph,keepaspectratio]{nagwalogo.png}}}}%\n%/d2m-ph\n`;
+  };
+  // the marked frames of a template slide → the pictures Graphic put in its widgets (by placeholder id); null if none changed
+  function fillTemplatePictures(tex, widgets) {
+    let n = 0;
+    const out = String(tex || '').replace(/%d2m-ph:([^:\n]+):([^\n]*)\n[^\n]*\n%\/d2m-ph\n?/g, (m, id, opts) => {
+      const w = (widgets || []).find(x => x.type === 'image' && x.content && x.content.src && ((x.content.metadata || {}).placeholderId === id || (x.content.metadata || {}).sourceId === id || x.d2mPh === id));
+      if (!w) return m;
+      n++; return `\\includegraphics[${opts},keepaspectratio]{${String(w.content.src).split('/').pop()}}`;
+    });
+    return n ? { tex: out, filled: n, left: (out.match(/%d2m-ph:/g) || []).length } : null;
+  }
   const tplLines = (ps, perLine) => ps.reduce((a, p) => a + Math.max(1, Math.ceil(p.text.length / perLine)), 0);
   const tplCol = (w, body, pos = 't') => `\\begin{minipage}[${pos}]{${w}\\textwidth}\\vspace{0pt}\\begin{center}\n${body}\n\\end{center}\\end{minipage}`;
   // the template body for one slide, or { why } when the slide doesn't fit the layout
@@ -1404,7 +1424,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     const base = layoutBase(name), sub = /_subtitle$/i.test(String(name).trim()) || base === 'writing_model_answer';  // writing_model_answer always opens with its subtitle
     const blocks = (item.blocks || []).slice().sort((a, b) => (geoOf(a) || {}).y - (geoOf(b) || {}).y || (geoOf(a) || {}).x - (geoOf(b) || {}).x);
     let texts = blocks.filter(b => b.type === 'text'), pics = blocks.filter(b => b.type === 'image'), tables = blocks.filter(b => b.type === 'table');
-    if (pics.some(b => !imgs.get(b) || imgs.get(b).kind !== 'asset')) return { why: 'a picture still goes to Graphic' };
+    if (pics.some(b => !imgs.get(b))) return { why: 'a picture could not be placed' };
     const need = (np, nt) => (np !== null && pics.length !== np) ? `${pics.length} picture(s) (the layout has ${np})` : (nt !== null && tables.length !== nt) ? `${tables.length} table(s) (the layout has ${nt})` : '';
     let head = '';
     if (sub) { // _subtitle: the first line of the top text box is the subtitle, bold and centred under the banner
@@ -1412,7 +1432,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       head = `\\begin{center}\n\\textbf{${texEsc(t0.ps[0].text)}}\n\\end{center}\n\\vspace*{6pt}\n`;
       const rest = t0.ps.slice(1); texts = rest.length ? [{ ...t0, ps: rest }, ...texts.slice(1)] : texts.slice(1);
     }
-    const allPs = texts.flatMap(b => b.ps), im = b => imgs.get(b), g = b => geoOf(b) || { x: 0, y: 0, w: 0, h: 0 };
+    const allPs = texts.flatMap(b => b.ps), im = b => ({ ...imgs.get(b), pic: b.pic }), g = b => geoOf(b) || { x: 0, y: 0, w: 0, h: 0 };
     const stack = list => list.map(b => b.type === 'text' ? tplParas(b.ps) : b.type === 'table' ? tplTable(b.t) : '').filter(Boolean).join('\\par\\vspace{8pt}\n');
     let body = '', w;
     switch (base) {
@@ -1568,7 +1588,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     for (const b of (item.blocks || []).filter(b => b.type === 'image')) {
       const im = imgs.get(b), p = b.pic;
       widgets.push({ id: uuid(), type: 'image', position: { x: +n3(p.x / ABS_EMU_W * 100), y: +n3(p.y / 5143500 * 100), width: Math.max(0.5, +n3(p.w / ABS_EMU_W * 100)), height: Math.max(0.5, +n3(p.h / 5143500 * 100)) }, angle: 0, zIndex: z++, locked: false, visible: true, style: {},
-        content: { kind: 'image', src: im.src, alt: (im.metadata || {}).altText || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, ...(im.metadata || {}) } } });
+        content: im.kind === 'asset' ? { kind: 'image', src: im.src, alt: (im.metadata || {}).altText || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, ...(im.metadata || {}) } }
+          // v1.33.4 a picture for Graphic: the same placeholder widget as the usual build, so Send to Graphic finds it
+          : { kind: 'image', src: '', alt: im.alt || '', metadata: { widthUnit: '%', alignment: 'center', wrap: 'none', caption: '', angle: 0, placement: 'h', lockAspect: true, widthValue: 100, altText: im.alt || '', userAltText: im.alt || '', sourceType: 'image_placeholder', sourceId: im.id, placeholderId: im.id, sourceLink: im.link, graphicNote: im.note, placeholderStatus: 'pending', assetResolved: false } } });
     }
     const heading = item.recap ? 'Recap' : sectionTitle, doc = slideDoc(meta, heading, r.body);
     return { widgetCanvas: { version: 1, canvasAspect: '16:9', widgets, exportMode: 'absolute', layoutKind: 'free', manualTexOverride: doc }, tex: doc, slideTitle: heading, slideType: 'instructional', sectionId: item.recap ? null : item.sec.sectionId, inRecapZone: !!item.recap, template: base };
@@ -3985,14 +4007,33 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       // recompile the slides the fetch changed (if it names none but put pictures in, the slides this run gave placeholders)
       let ids = fetchedSlides(f); if (!ids.size && num('applied')) ids = phSlides;
       const inSess = new Set(((await getSession(sid)).items || []).filter(x => x.kind === 'slide').map(x => x.slideId));
-      const toCompile = [...ids].filter(x => inSess.has(x)); let compiled = 0; const cfail = [];
+      const toCompile = [...ids].filter(x => inSess.has(x)); let compiled = 0; const cfail = [], stillLogo = [];
+      // v1.33.4 slides built from a layout template keep their layout in a TeX override, which the fetch doesn't touch:
+      // swap each marked placeholder frame for the picture Graphic put in its widget, then compile and save the slide
+      for (const slideId of [...new Set([...toCompile, ...phSlides])].filter(x => inSess.has(x))) {
+        try {
+          const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`), wc = g.widgetCanvas || {};
+          if (!/%d2m-ph:/.test(wc.manualTexOverride || '')) continue;
+          const f2 = fillTemplatePictures(wc.manualTexOverride, wc.widgets);
+          if (!f2) { stillLogo.push(slideId); const k = toCompile.indexOf(slideId); if (k >= 0) toCompile.splice(k, 1); continue; }
+          const ref = g.slideRef || {}, canvas = { ...wc, manualTexOverride: f2.tex };
+          const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex: f2.tex, assets: [],
+            slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
+          await api('/new-session/slide-widget/compile', { ...body, previewOnly: false });
+          await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+          log(`Slide ${esc(slideId)}: ${f2.filled} picture(s) from Graphic put into its layout template.` + (f2.left ? ` ${f2.left} still waiting.` : ''), 'ok');
+          if (f2.left) stillLogo.push(slideId);
+          const k = toCompile.indexOf(slideId); if (k >= 0) toCompile.splice(k, 1);
+        } catch (e) { cfail.push(`${slideId} (${esc(e.message)})`); }
+      }
+      if (stillLogo.length) log(`${stillLogo.length} template slide(s) still show a Graphic placeholder (${stillLogo.join(', ')}): their picture isn't in the slide yet.`, 'warn');
       for (const slideId of toCompile) {
         try { const c = await api('/new-session/slide/compile-preview', { sessionId: sid, slideId }); if (c && c.ok === false) throw new Error(c.error || c.compileError || 'compile failed'); compiled++; }
         catch (e) { cfail.push(`${slideId} (${esc(e.message)})`); }
       }
       if (toCompile.length) log(`Recompiled ${compiled} of ${toCompile.length} slide(s) with fetched pictures.` + (cfail.length ? ` Failed: ${cfail.join('; ')}. Open those slides in the tool and press Compile.` : ''), cfail.length ? 'warn' : 'ok');
-      if (num('pending') || num('failed') || cfail.length) {
-        log(`Stopped before Export: ${num('pending') ? `${num('pending')} picture(s) are still waiting for Graphic` : ''}${num('pending') && (num('failed') || cfail.length) ? '; ' : ''}${num('failed') ? `${num('failed')} could not be fetched (see the tool's Graphic → Fetch images for which)` : ''}${cfail.length && !num('failed') ? 'some slides did not recompile' : ''}. Press <b>Continue</b> again later.`, 'h');
+      if (num('pending') || num('failed') || cfail.length || stillLogo.length) {
+        log(`Stopped before Export: ${num('pending') ? `${num('pending')} picture(s) are still waiting for Graphic` : ''}${num('pending') && (num('failed') || cfail.length) ? '; ' : ''}${num('failed') ? `${num('failed')} could not be fetched (see the tool's Graphic → Fetch images for which)` : ''}${cfail.length && !num('failed') ? 'some slides did not recompile' : ''}${stillLogo.length && !num('pending') ? 'some template slides have no picture yet' : ''}. Press <b>Continue</b> again later.`, 'h');
         RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; return;
       }
       runSave(sid, { graphicFetched: Date.now() });
