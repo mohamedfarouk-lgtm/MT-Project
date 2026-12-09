@@ -41,6 +41,7 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.34.2: rebuilt again from the Session tool's next live release, 726.ba917dba (same slide code as 721).
  * v1.34.1: the editing window's copy of the Session tool's code rebuilt from its live release 721.de1cb8c0 (it writes the
  *   same slide code as 710 for every test deck; the panel no longer warns about the release).
  * v1.34: Graphics status… shows a session's rows in the Graphics team's sheets (slides: Original, Edited; questions: the subject
@@ -214,7 +215,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.34.1';
+  const VERSION = 'v1.34.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
