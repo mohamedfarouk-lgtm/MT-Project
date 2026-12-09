@@ -389,7 +389,7 @@
   /* =====================================================================
    * Permissions (session_permissions.py)
    * ===================================================================== */
-  const KNOWN_PERMISSION_TAGS = new Set(['questionless_section', 'mcq_free_percentage', 'free_worksheet_question_count', 'no_examples', 'no_interactive_examples', 'extra_regular_sections']);
+  const KNOWN_PERMISSION_TAGS = new Set(['questionless_section', 'mcq_free_percentage', 'free_worksheet_question_count', 'no_examples', 'no_interactive_examples', 'extra_regular_sections', 'allow_duplicate_question_id']);
   class PermissionContext {
     constructor() { this.session_tags = new Set(); this.section_tags = new Map(); }
     hasSessionPermission(tag) { return this.session_tags.has(tag); }
@@ -901,7 +901,8 @@
     for (const s of root.descendants('slide')) if (s.get('slide_category') === 'question') addLoc(strip(s.get('question_id')), `live slide ${strip(s.get('slide_number')) || '?'}`);
     for (const q of root.descendantsPath('worksheet', 'question')) addLoc(strip(q.get('question_id')), 'worksheet');
     for (const q of root.descendantsPath('exam', 'question')) addLoc(strip(q.get('question_id')), 'exam');
-    for (const q of [...loc.keys()].sort()) if (loc.get(q).length > 1) errors.push(`Duplicate question_id '${q}' found at: ${loc.get(q).join(', ')}.`);
+    // MMT 5382185 (2026-12-08): allow_duplicate_question_id skips this check for the session
+    if (!perms.hasSessionPermission('allow_duplicate_question_id')) for (const q of [...loc.keys()].sort()) if (loc.get(q).length > 1) errors.push(`Duplicate question_id '${q}' found at: ${loc.get(q).join(', ')}.`);
     // worksheet counts
     const bounds = regular.size ? WORKSHEET_COUNT_BOUNDS[regular.size] : null;
     if (bounds) {

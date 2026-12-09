@@ -474,6 +474,14 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     }
     console.log(bad.length ? `FAIL beside: ${bad.join('; ')}` : 'PASS beside: one picture beside the text in two columns (either side), 2–3 pictures free, a picture under the text one column'); if (bad.length) process.exitCode = 1;
   }
+  // v1.34.3: on slides with a layout: line the MMT rules read the slide_id as “new” + that line, so their slide_id lines there
+  // are not counted (said once); a slide_id line elsewhere still counts
+  if (process.env.DECK === 'deck-layouts.pptx' && process.env.MMT_SHAPES === 'real') {
+    const said = log.find(l => /^The MMT rules don't know the layout tag: \d+ line\(s\) saying the slide_id is missing on slide\(s\) with a layout: line \(9, 10, /.test(l));
+    const left = log.filter(l => /^• Slide (\d+): No slide_id/.test(l)).map(l => +/Slide (\d+)/.exec(l)[1]);
+    const bad = !said ? 'no "not counted" line' : left.some(n => n >= 9) ? `still counted on layout slide(s) ${left.filter(n => n >= 9)}` : !left.length ? 'the slide_id lines on slides without a layout line were dropped too' : '';
+    console.log(bad ? `FAIL layout tag vs MMT: ${bad}` : 'PASS layout tag vs MMT: slide_id lines on layout slides not counted, said once; others still counted'); if (bad) process.exitCode = 1;
+  }
   // v1.33.1: no slide may reach the Session tool with a widget of no width (the real tool refuses it; the slide then falls back)
   if (refusedWidth.length) { console.log(`FAIL widget sizes: the Session tool refused slide(s) ${refusedWidth.join(', ')}: a widget with width 0`); process.exitCode = 1; }
   // deck-audio.pptx (v1.22): the listening question's audio_script → the Questions tool's Generate Audio, inserted where its stem ends;

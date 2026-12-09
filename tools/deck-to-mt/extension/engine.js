@@ -41,6 +41,9 @@
  * v1.31.3: Continue no longer asks to publish (or publishes again) updates that QMS already shows as published. Check & edit
  *       slides opens the session Deck → MT is building or last built (not the old one the Session tool's page last had open), with
  *       the session ID in a box to open another. The editing window's bars use the solid accent colour too.
+ * v1.34.3: the MMT rules updated to MMT 5382185 (2026-12-08: the skipping_validations tag allow_duplicate_question_id; duration-only
+ *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
+ *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.2: rebuilt again from the Session tool's next live release, 726.ba917dba (same slide code as 721).
  * v1.34.1: the editing window's copy of the Session tool's code rebuilt from its live release 721.de1cb8c0 (it writes the
  *   same slide code as 710 for every test deck; the panel no longer warns about the release).
@@ -215,7 +218,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.34.2';
+  const VERSION = 'v1.34.3';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2177,6 +2180,9 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   let deckUpdateSlides = null;
   // slides of new questions (temporary IDs like new01, created in QMS by the run)
   let deckNewSlides = null;
+  // v1.34.3 slides with a layout: line (Maria's layout tags) that the tool read as slides: MMT doesn't know the tag and reads
+  // the slide_id as “new” + the layout line, so it reports the slide_id missing or malformed there (EG G6 S02 slide 11)
+  let deckLayoutSlides = null;
   // MMT asks for a session duration the session details don't give; not needed for our packages (Merhan, 2026-12-03)
   const NO_DURATION = e => /^Session duration is missing from the Metasession API response/.test(String(e));
   async function mmtSectionLists(errs, moveInto = null) {
@@ -2381,6 +2387,11 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const tmpLine = e => { const m = /^(?:Slide (\d+): (?:question_role '[^']*' found but no question_id\.|No slide_id, question_id, video_id, or activity_id )|Invalid format for question_id '[^']*' on slide (\d+)\.)/.exec(String(e)); return !!m && deckNewSlides.has(+(m[1] || m[2])); };
       const n0 = r.csvErrors.length; r.csvErrors = r.csvErrors.filter(e => !tmpLine(e));
       if (n0 !== r.csvErrors.length) log(`The MMT rules only read 12-digit question IDs: ${n0 - r.csvErrors.length} line(s) about the temporary IDs of new questions (slides ${[...deckNewSlides].join(', ')}) are not counted. New questions are checked by the Questions tool's Preview instead.`, 'warn');
+    }
+    if (deckLayoutSlides && deckLayoutSlides.size) {
+      const layLine = e => { const m = /^(?:Slide (\d+): No slide_id, question_id, video_id, or activity_id |Invalid format for slide_id '[^']*layout\s*:[^']*' on slide (\d+)\.)/.exec(String(e)); return !!m && deckLayoutSlides.has(+(m[1] || m[2])); };
+      const n0 = r.csvErrors.length; r.csvErrors = r.csvErrors.filter(e => !layLine(e));
+      if (n0 !== r.csvErrors.length) log(`The MMT rules don't know the layout tag: ${n0 - r.csvErrors.length} line(s) saying the slide_id is missing on slide(s) with a layout: line (${[...deckLayoutSlides].join(', ')}) are not counted. Deck → MT read slide_id on those slides.`, 'warn');
     }
     r.metasessionErrors = r.metasessionErrors.filter(e => !NO_DURATION(e));
     r.sectionErrors = await mmtSectionLists(r.sectionErrors, deckMoveSections); r.missingQuestionErrors = await mmtSectionLists(r.missingQuestionErrors, deckMoveSections);
@@ -3524,6 +3535,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
     deckNewSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.tmp).flatMap(i => i.slides));
+    { const asSlide = new Set(pl.items.filter(i => i.kind === 's').map(i => i.n));
+      deckLayoutSlides = new Set(slides.filter(x => asSlide.has(x.n) && x.shapes.flat().some(p => /^\s*layout\s*:/im.test(p.text))).map(x => x.n)); }
     const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
     if (deckCheck) for (const k of ['pptxErrors', 'csvErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors']) for (const e of (deckCheck[k] || [])) if (!/could not (fetch|read|load)|not checked|\bAPI\b|HTTP \d/i.test(e)) wr(slideOf(e), `MMT check: ${e}`);
     if (deckCheck && !deckCheck.passed && !dry &&

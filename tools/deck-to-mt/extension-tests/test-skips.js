@@ -49,5 +49,21 @@ const SECTIONS = /Session must have between 1 and 4 sections/;
   const mmt1 = await MMTValidate.validateMtZip(bytes, { sessionId: '132175607851', fetchFn: null, permissionRows: rows });
   ok('MMT validations: 7 sections is an issue without the skip', (mmt0.errors || []).some(e => SECTIONS.test(e)));
   ok('MMT validations: not an issue with the same rows', !(mmt1.errors || []).some(e => SECTIONS.test(e)) && (mmt1.permission_info || []).some(l => /extra_regular_sections/.test(l)));
+
+  // MMT 5382185 (2026-12-08): allow_duplicate_question_id (the quality team's sheet has it since then) is a known tag, and
+  // with it the session may use a question twice; both validators (v1.34.3)
+  const dupRows = csvRows('"metasession_id","section_id","permission_tag"\n"132175607851","","allow_duplicate_question_id"\n');
+  const pd = MTValidate.permissionsFromSheetRows(dupRows);
+  ok('allow_duplicate_question_id: a known tag (no "Unknown permission_tag")', pd.errors.length === 0 && pd.byMeta.has('132175607851'));
+  const z2 = await JSZip.loadAsync(fs.readFileSync(ZIP)), x2 = await z2.file('132175607851.xml').async('string');
+  const qs = [...new Set([...x2.matchAll(/question_id="(\d{12}(?:\.\d+)?)"/g)].map(m => m[1]))];
+  z2.file('132175607851.xml', x2.replace(`question_id="${qs[1]}"`, `question_id="${qs[0]}"`));
+  const dupBytes = new w.Uint8Array(await z2.generateAsync({ type: 'uint8array' })), DUP = /Duplicate question_id/i;
+  const d0 = await MTValidate.validateMtZip(dupBytes, { sessionId: '132175607851', api: null });
+  const d1 = await MTValidate.validateMtZip(dupBytes, { sessionId: '132175607851', api: null, permissionsByMeta: pd.byMeta });
+  ok('validator (Python rules): a question used twice is an issue without the skip, not with it', d0.errors.some(e => DUP.test(e)) && !d1.errors.some(e => DUP.test(e)));
+  const m0 = await MMTValidate.validateMtZip(dupBytes, { sessionId: '132175607851', fetchFn: null });
+  const m1 = await MMTValidate.validateMtZip(dupBytes, { sessionId: '132175607851', fetchFn: null, permissionRows: dupRows });
+  ok('MMT validations: the same', (m0.errors || []).some(e => DUP.test(e)) && !(m1.errors || []).some(e => DUP.test(e)) && !JSON.stringify(m1).includes('Unknown permission_tag'));
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

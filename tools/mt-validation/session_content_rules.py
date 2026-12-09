@@ -372,7 +372,12 @@ def validate_rule40_60_mcq(
     return errors
 
 
-def validate_question_id_uniqueness_from_xml(root: ET.Element) -> list[str]:
+def validate_question_id_uniqueness_from_xml(
+    root: ET.Element, permissions: PermissionContext | None = None
+) -> list[str]:
+    # MMT 5382185 (2026-12-08): allow_duplicate_question_id skips this check for the session
+    if permissions is not None and permissions.has_session_permission("allow_duplicate_question_id"):
+        return []
     locations: dict[str, list[str]] = {}
 
     def _add(qid: str, label: str) -> None:
@@ -413,7 +418,7 @@ def validate_session_content_rules_from_xml(
     errors = validate_total_section_count(
         all_sections, xml_metasession_type, permissions=permissions
     )
-    errors.extend(validate_question_id_uniqueness_from_xml(root))
+    errors.extend(validate_question_id_uniqueness_from_xml(root, permissions))
     errors.extend(
         validate_regular_section_worksheet_counts_xml(
             regular_sections,

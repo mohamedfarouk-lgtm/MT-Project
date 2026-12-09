@@ -11,6 +11,7 @@ KNOWN_PERMISSION_TAGS = frozenset({
     "no_examples",
     "no_interactive_examples",
     "extra_regular_sections",
+    "allow_duplicate_question_id",
 })
 
 

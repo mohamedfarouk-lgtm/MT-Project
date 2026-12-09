@@ -28,6 +28,7 @@ DECK=deck-listen.pptx run node $T/test-run.js $E
 DECK=deck-cells.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
+DECK=deck-layouts.pptx MMT_SHAPES=real run node $T/test-run.js $E --dry   # v1.34.3: MMT's slide_id lines on layout-tagged slides not counted
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
 DECK=deck-beside.pptx run node $T/test-run.js $E   # v1.34: one picture beside the text → two columns (either side); 2–3 → free
 DECK=deck-beside.pptx run node $T/test-run.js --userscript $U

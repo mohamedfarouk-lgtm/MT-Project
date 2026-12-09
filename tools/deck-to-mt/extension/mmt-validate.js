@@ -1,4 +1,4 @@
-/* Deck → MT: MMT validations (github.com/farouknagwa/mmt @ 32f0ee47b63f2dc305dc772a7339d4db77f4e5ec, API keys removed). Built by tools/deck-to-mt/mmt/build.sh — do not edit. */
+/* Deck → MT: MMT validations (github.com/farouknagwa/mmt @ 538218552268b91a157dfa975ae614b8a6a3ec82, API keys removed). Built by tools/deck-to-mt/mmt/build.sh — do not edit. */
 (() => {
   var __create = Object.create;
   var __defProp = Object.defineProperty;
@@ -8211,12 +8211,12 @@
   function isBilingualExamMarkerSlide(slide) {
     if (csvCellStr(slide?.question_id)) return false;
     if (csvCellStr(slide?.ar_section_title) || csvCellStr(slide?.en_section_title)) return false;
-    return BILINGUAL_EXAM_MARKER_KEYS.some((key) => csvCellStr(slide?.[key]));
+    return BILINGUAL_EXAM_MARKER_IDENTITY_KEYS.some((key) => csvCellStr(slide?.[key]));
   }
   function isMonoExamMarkerSlide(slide) {
     if (csvCellStr(slide?.question_id)) return false;
     if (csvCellStr(slide?.section_title)) return false;
-    return MONO_EXAM_MARKER_KEYS.some((key) => csvCellStr(slide?.[key]));
+    return MONO_EXAM_MARKER_IDENTITY_KEYS.some((key) => csvCellStr(slide?.[key]));
   }
   function bilingualExamMarkerPurityErrors(slide, { context = "" } = {}) {
     const prefix = context ? `${context}: ` : "";
@@ -8558,7 +8558,9 @@
     }
     return rows;
   }
-  function validateQuestionIdUniqueness(rows) {
+  function validateQuestionIdUniqueness(rows, permissions = null) {
+    const perms = permissions || new PermissionContext();
+    if (perms.hasSessionPermission("allow_duplicate_question_id")) return [];
     const locations = {};
     rows.forEach((row, i3) => {
       const qid = csvCellStr(row.question_id);
@@ -8575,7 +8577,9 @@
     }
     return errors;
   }
-  function validateQuestionIdUniquenessFromXml(root) {
+  function validateQuestionIdUniquenessFromXml(root, permissions = null) {
+    const perms = permissions || new PermissionContext();
+    if (perms.hasSessionPermission("allow_duplicate_question_id")) return [];
     const locations = {};
     const add = (qid, label) => {
       if (qid && isTwelveDigitId(qid)) {
@@ -8709,7 +8713,7 @@
     const regularSections = collectRegularSectionsFromXml(root);
     const allSections = collectAllSectionsFromXml(root);
     const errors = validateTotalSectionCount(allSections, xmlMetasessionType, permissions);
-    errors.push(...validateQuestionIdUniquenessFromXml(root));
+    errors.push(...validateQuestionIdUniquenessFromXml(root, permissions));
     errors.push(...validateRegularSectionWorksheetCountsXml(regularSections, root, permissions));
     errors.push(...validateRegularSectionLiveRolesXml(regularSections, root, permissions));
     errors.push(...validateSectionsHaveInstructionalFromXml(root));
@@ -8740,7 +8744,7 @@
     const [allSections, allTypeErrors] = collectAllSectionsFromRows(rows, courseType);
     const errors = [...typeErrors, ...allTypeErrors];
     errors.push(...validateTotalSectionCount(allSections, xmlMetasessionType, permissions));
-    errors.push(...validateQuestionIdUniqueness(rows));
+    errors.push(...validateQuestionIdUniqueness(rows, permissions));
     errors.push(...validateRegularSectionWorksheetCounts(regularSections, rows, permissions));
     errors.push(...validateRegularSectionLiveRoles(regularSections, rows, permissions));
     errors.push(...validateSectionsHaveInstructionalFromRows(rows));
@@ -9828,7 +9832,7 @@
     if (errors.length) return errors;
     return validatePracticeQuestionTypes(rows, metadataById);
   }
-  var EMPTY_VALUES, TWELVE_DIGIT_ID_RE, SECTION_ID_RE, TASHKEEL_RE, RECAP_TITLES, TOC_TITLE_BY_LANGUAGE, LANGUAGE_ALIASES, MERGED_PPTX_DELIMITERS, ARABIC_SCRIPT_RE, WINDOWS_MERGED_PPTX_DELIMITER, CANONICAL_SLIDE_TITLES, PRESENTATION_ROLES, QUESTION_ROLES, VALID_QUESTION_ROLES2, LIVE_QUESTION_ROLES2, WORKSHEET_QUESTION_ROLES2, EXAM_QUESTION_ROLE2, RULE40_LIVE_ROLES, RULE40_WORKSHEET_ROLES, SLIDE_DURATION_EXCLUDED_ROLES, SESSION_DURATION_MISSING_MSG, CANONICAL_QUESTION_SLIDE_TITLES, THANK_YOU_TITLE_BY_LANGUAGE2, THANK_YOU_TITLE_NORMALIZED, WELL_DONE_TITLE_BY_LANGUAGE2, STORY_SECTION_TITLE_PREFIXES, WELL_DONE_TITLE_NORMALIZED, SOURCE_SLIDE_ID_MARKER, ROLE_SECTION_TITLES_LOWER, ZERO_VIDEO_THUMBNAIL_TS_RE, XML_METASESSION_TYPES, BARE_QUESTION_ID_LINE_RE, KNOWN_PERMISSION_TAGS, ICT_SUBJECTS_RULE40_EXEMPT, WORKSHEET_COUNT_BOUNDS, REGULAR_SECTION_MIN_EXAMPLE_SLIDES, REGULAR_SECTION_MIN_INTERACTIVE_EXAMPLE_SLIDES, PermissionContext, BILINGUAL_EXAM_MARKER_KEYS, MONO_EXAM_MARKER_KEYS, NEW_MODE_CSV_COLUMNS, SUPPORTED_METASESSION_TYPE_LABELS, UTF8_BOM, PRACTICE_FORBIDDEN_QUESTION_TYPES;
+  var EMPTY_VALUES, TWELVE_DIGIT_ID_RE, SECTION_ID_RE, TASHKEEL_RE, RECAP_TITLES, TOC_TITLE_BY_LANGUAGE, LANGUAGE_ALIASES, MERGED_PPTX_DELIMITERS, ARABIC_SCRIPT_RE, WINDOWS_MERGED_PPTX_DELIMITER, CANONICAL_SLIDE_TITLES, PRESENTATION_ROLES, QUESTION_ROLES, VALID_QUESTION_ROLES2, LIVE_QUESTION_ROLES2, WORKSHEET_QUESTION_ROLES2, EXAM_QUESTION_ROLE2, RULE40_LIVE_ROLES, RULE40_WORKSHEET_ROLES, SLIDE_DURATION_EXCLUDED_ROLES, SESSION_DURATION_MISSING_MSG, CANONICAL_QUESTION_SLIDE_TITLES, THANK_YOU_TITLE_BY_LANGUAGE2, THANK_YOU_TITLE_NORMALIZED, WELL_DONE_TITLE_BY_LANGUAGE2, STORY_SECTION_TITLE_PREFIXES, WELL_DONE_TITLE_NORMALIZED, SOURCE_SLIDE_ID_MARKER, ROLE_SECTION_TITLES_LOWER, ZERO_VIDEO_THUMBNAIL_TS_RE, XML_METASESSION_TYPES, BARE_QUESTION_ID_LINE_RE, KNOWN_PERMISSION_TAGS, ICT_SUBJECTS_RULE40_EXEMPT, WORKSHEET_COUNT_BOUNDS, REGULAR_SECTION_MIN_EXAMPLE_SLIDES, REGULAR_SECTION_MIN_INTERACTIVE_EXAMPLE_SLIDES, PermissionContext, BILINGUAL_EXAM_MARKER_IDENTITY_KEYS, MONO_EXAM_MARKER_IDENTITY_KEYS, NEW_MODE_CSV_COLUMNS, SUPPORTED_METASESSION_TYPE_LABELS, UTF8_BOM, PRACTICE_FORBIDDEN_QUESTION_TYPES;
   var init_sessionCsv = __esm({
     "src/js/shared/sessionCsv.js"() {
       EMPTY_VALUES = /* @__PURE__ */ new Set(["", "nan", "none", "nat"]);
@@ -9996,7 +10000,8 @@
         "free_worksheet_question_count",
         "no_examples",
         "no_interactive_examples",
-        "extra_regular_sections"
+        "extra_regular_sections",
+        "allow_duplicate_question_id"
       ]);
       ICT_SUBJECTS_RULE40_EXEMPT = /* @__PURE__ */ new Set([
         "تكنولوجيا المعلومات والاتصالات",
@@ -10025,18 +10030,15 @@
           return this.sectionTags.get(csvCellStr(sectionId))?.has(tag) ?? false;
         }
       };
-      BILINGUAL_EXAM_MARKER_KEYS = [
+      BILINGUAL_EXAM_MARKER_IDENTITY_KEYS = [
         "exam_title",
-        "duration",
         "exam_id",
         "ar_exam_title",
         "en_exam_title",
-        "ar_duration",
-        "en_duration",
         "ar_exam_id",
         "en_exam_id"
       ];
-      MONO_EXAM_MARKER_KEYS = ["exam_id", "exam_title", "duration"];
+      MONO_EXAM_MARKER_IDENTITY_KEYS = ["exam_id", "exam_title"];
       NEW_MODE_CSV_COLUMNS = [
         "slide_number",
         "slide_id",
@@ -27827,7 +27829,7 @@
       const examId = csvCellStr(row.exam_id);
       const examTitle = csvCellStr(row.exam_title);
       const duration = csvCellStr(row.duration);
-      const isExamMarker = Boolean(examId || examTitle || duration) && !qid;
+      const isExamMarker = Boolean(examId || examTitle) && !qid;
       const sectionId = csvCellStr(row.section_id);
       if (sectionId && !isSectionId(sectionId)) {
         validationErrors.push(
@@ -27899,9 +27901,14 @@
         );
       }
     }
-    for (const [qid, slides] of Object.entries(idLocations)) {
-      if (slides.length > 1) {
-        validationErrors.push(`Duplicate question_id '${qid}' found on slides: ${slides.join(", ")}.`);
+    const skipDuplicates = Boolean(
+      permissions && permissions.hasSessionPermission("allow_duplicate_question_id")
+    );
+    if (!skipDuplicates) {
+      for (const [qid, slides] of Object.entries(idLocations)) {
+        if (slides.length > 1) {
+          validationErrors.push(`Duplicate question_id '${qid}' found on slides: ${slides.join(", ")}.`);
+        }
       }
     }
     validationErrors.push(...validateSessionSectionCoverage(rows));
@@ -29171,7 +29178,7 @@
       const examId = csvCellStr(row.exam_id);
       const examTitle = csvCellStr(row.exam_title);
       const duration = csvCellStr(row.duration);
-      const isExamMarker = Boolean(examId || examTitle || duration) && !qid;
+      const isExamMarker = Boolean(examId || examTitle) && !qid;
       if (sectionId && !isSectionId(sectionId)) {
         validationErrors.push(
           `Row ${slideNum}: Invalid format for section_id '${sectionId}'. Must be a 12-digit ID (not 'new').`
@@ -29242,9 +29249,14 @@
         );
       }
     }
-    for (const [qid, slideNums] of Object.entries(idLocations)) {
-      if (slideNums.length > 1) {
-        validationErrors.push(`Duplicate question_id '${qid}' found on rows: ${slideNums.join(", ")}.`);
+    const skipDuplicates = Boolean(
+      permissions && permissions.hasSessionPermission("allow_duplicate_question_id")
+    );
+    if (!skipDuplicates) {
+      for (const [qid, slideNums] of Object.entries(idLocations)) {
+        if (slideNums.length > 1) {
+          validationErrors.push(`Duplicate question_id '${qid}' found on rows: ${slideNums.join(", ")}.`);
+        }
       }
     }
     validationErrors.push(...validateSessionSectionCoverage(rows));
@@ -31063,7 +31075,7 @@ ${errors.map((e) => `  ${e}`).join("\n")}
     };
   }
   function isExamMarkerRow(row) {
-    return Boolean(csvCellStr(row.exam_id) || csvCellStr(row.exam_title) || csvCellStr(row.duration)) && !csvCellStr(row.question_id);
+    return Boolean(csvCellStr(row.exam_id) || csvCellStr(row.exam_title)) && !csvCellStr(row.question_id);
   }
   async function buildXmlStructure(sessionRows, detailsRow, apiData, log, fetchFn) {
     const missingQuestions = [];
@@ -32672,7 +32684,9 @@ ${errors.map((e) => `  ${e}`).join("\n")}
     }
     return errors;
   }
-  function validateQuestionIdUniquenessFromXml2(root) {
+  function validateQuestionIdUniquenessFromXml2(root, permissions = null) {
+    const perms = permissions || new PermissionContext();
+    if (perms.hasSessionPermission("allow_duplicate_question_id")) return [];
     const locations = {};
     const add = (qid, label) => {
       if (qid && isQuestionId(qid)) {
@@ -32712,7 +32726,7 @@ ${errors.map((e) => `  ${e}`).join("\n")}
     const regularSections = collectRegularSectionsFromXml2(root);
     const allSections = collectAllSectionsFromXml2(root);
     const errors = validateTotalSectionCount2(allSections, xmlMetasessionType, permissions);
-    errors.push(...validateQuestionIdUniquenessFromXml2(root));
+    errors.push(...validateQuestionIdUniquenessFromXml2(root, permissions));
     errors.push(...validateRegularSectionWorksheetCountsXml2(regularSections, root, permissions));
     errors.push(...validateRegularSectionLiveRolesXml2(regularSections, root, permissions));
     errors.push(...validateSectionsHaveInstructionalFromXml2(root));
@@ -33319,7 +33333,7 @@ ${errors.map((e) => `  ${e}`).join("\n")}
   globalThis.JSZip = globalThis.JSZip || import_jszip.default;
   globalThis.PDFLib = globalThis.PDFLib || es_exports;
   if (typeof window === "undefined") globalThis.window = globalThis;
-  var MMT_COMMIT = "32f0ee47b63f2dc305dc772a7339d4db77f4e5ec";
+  var MMT_COMMIT = "538218552268b91a157dfa975ae614b8a6a3ec82";
   function permissionsFromRows(rows) {
     if (!rows) return null;
     const [byMeta] = skippingValidationsFromSheetRows(rows);
