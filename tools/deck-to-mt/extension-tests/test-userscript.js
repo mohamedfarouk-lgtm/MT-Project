@@ -129,9 +129,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   }
   { // seen in QMS 2026-12-03: the card shows while the job is still processing (Unpublished 0); pressing Publish then fails
     store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N1b', at: Date.now(), reloads: 12 }; delete store['d2m-publish-result'];
-    let n = 0; page(JOBURL, pptx, '0.1', tabsBar(1, 0).replace('Unpublished (1)', 'Unpublished (0)') + card('974159753023'), w => w.document.querySelector('.question-card__publish-btn').addEventListener('click', () => n++));
-    await wait(62000);
-    ok('QMS: job still processing (card shown, Unpublished 0) → nothing pressed, says it is not ready', n === 0 && store['d2m-publish-result'] && !store['d2m-publish-result'].ok && /not ready/.test(store['d2m-publish-result'].error)); }
+    let n = 0, polls = 0;
+    page(JOBURL, pptx, '0.1', tabsBar(1, 0).replace('Unpublished (1)', 'Unpublished (0)') + card('974159753023'), w => {
+      w.setTimeout = (fn, ms, ...a) => { if (ms === 1000) polls++; return setTimeout(fn, 0, ...a); };
+      w.document.querySelector('.question-card__publish-btn').addEventListener('click', () => n++);
+    });
+    for (let i = 0; i < 100 && !store['d2m-publish-result']; i++) await wait(20);
+    ok('QMS: job still processing (card shown, Unpublished 0) → nothing pressed, says it is not ready', n === 0 && polls === 60 && store['d2m-publish-result'] && !store['d2m-publish-result'].ok && /not ready/.test(store['d2m-publish-result'].error)); }
   { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N2', at: Date.now(), phase: 'verify' }; delete store['d2m-publish-result'];
     page(JOBURL, pptx, '0.1', tabsBar(1, 1)); await wait(50);
     ok('QMS: all of the job published → answers ok', store['d2m-publish-result'] && store['d2m-publish-result'].nonce === 'N2' && store['d2m-publish-result'].ok); }
