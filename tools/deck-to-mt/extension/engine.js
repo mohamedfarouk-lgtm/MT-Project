@@ -44,6 +44,7 @@
  * v1.34.3: the MMT rules updated to MMT 5382185 (2026-12-08: the skipping_validations tag allow_duplicate_question_id; duration-only
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
+ * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
  * v1.34.2: rebuilt again from the Session tool's next live release, 726.ba917dba (same slide code as 721).
  * v1.34.1: the editing window's copy of the Session tool's code rebuilt from its live release 721.de1cb8c0 (it writes the
  *   same slide code as 710 for every test deck; the panel no longer warns about the release).
@@ -218,7 +219,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.34.3';
+  const VERSION = 'v1.34.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
