@@ -13,6 +13,9 @@ The same tool as the Chrome extension, installed once from a link. Updates come 
 If you used the Deck → MT Chrome extension before, remove it or leave it alone: they don't clash, but use one of them.
 
 ## Use
+
+For two to five decks, open **Batch**. Follow the [batch guide](../../../README.md#build-several-decks) to check drafts, build selected sessions, resume after Graphic and download the report.
+
 - Open the **Session Authoring Tool** (content-tools.nagwa.com/session-authoring-tool/; since v1.24 the live tool, not beta: Sessions built on beta stay on beta (each site keeps its own drafts); build them again on live to have them there.) A **Deck → MT** button is at the bottom right: press it to open the panel.
 - **Continue…** (v1.25) → the sessions you built in this browser and didn't export, with where each stopped → pick one: it goes on with the same deck and does only what is missing (you still OK every step). A session that stopped waiting for Graphic (v1.28): when Graphic is done, Continue fetches the pictures, recompiles their slides and goes on to Export. A Build of the same deck does the same on any computer.
 - **Clear draft…** (v1.25) → type or keep the session ID → **Look up** shows the draft (items, state, who changed it last; warns if it was exported or someone else changed it) → type the last 4 digits → the draft is cleared, as the Session tool's Clear Draft does. It can't be undone. Questions in QMS, exported packages and the remembered question IDs are kept, so a rebuild creates nothing twice. **Reload the tab** before building again; Deck → MT then checks the draft stayed gone and fills in the deck link.

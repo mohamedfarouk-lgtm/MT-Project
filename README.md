@@ -31,7 +31,17 @@ Builds Nagwa MT packages from a writer's Google Slides deck in the live Session 
 - After a change: `git add -A`, `git commit -m "what changed"`, `git push`
 - Never commit keys, tokens or `credentials.json` (`.gitignore` blocks the usual names; keys go in environment variables, OAuth files in `~/mt-secrets`).
 
+## Build several decks
+
+1. Open **Batch** and paste two to five Google Slides links under **Start a new batch** for distinct sessions. Use **Check all** to dry-run the eligible decks. Review the session ID, findings and existing draft on each row.
+2. Select the decks to build and choose what to do with each draft. **Clear and rebuild** deletes the existing draft after confirmation. Use **Build all** when the selected rows are ready. Review the deck names and counts at each approval. Complete manual publication in QMS when prompted.
+3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile.
+4. When Graphic finishes, reopen **Batch** in that profile. Select the waiting decks and use **Continue batch**. Review the fresh status checks and approve Export when prompted. Choose **Read decks again** to start another build.
+
 ## Checks
+
+Run the full suite from the project root with `bash tools/deck-to-mt/extension-tests/run-all.sh`.
+
 All of them: `bash tools/deck-to-mt/extension-tests/run-all.sh` (prints failures and a total). Old vs new on every test deck: `bash tools/deck-to-mt/extension-tests/compare-old.sh <commit>`.
 ```
 node tools/deck-to-mt/extension-tests/test-preview.js tools/deck-to-mt/extension/engine.js
@@ -79,6 +89,8 @@ CONTINUE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/ex
 node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real package when the Questions tool gives empty section question lists
 node tools/deck-to-mt/extension-tests/test-skips.js tools/deck-to-mt/extension   # approved skips (skipping_validations sheet, v1.20): used by both validators
 node tools/deck-to-mt/extension-tests/test-graphics.js tools/deck-to-mt/extension/engine.js   # Graphics status (v1.34): a session's rows in the Graphics sheets
+node tools/deck-to-mt/extension-tests/test-batch.js tools/deck-to-mt/extension   # batch page (Phase 2): rows, missing/duplicate session ID, draft choice, Clear confirm clears nothing
+node tools/deck-to-mt/extension-tests/test-build-all.js tools/deck-to-mt/extension   # Build all (Phase 3): parallel decks, one OK per live step type, status column, label table
 GFX=1 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # Graphics status… button end to end (v1.34)
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

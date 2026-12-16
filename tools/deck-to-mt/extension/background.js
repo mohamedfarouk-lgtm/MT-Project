@@ -150,6 +150,32 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if ((msg.i + 1) * CHUNK >= u8.length) held.delete(msg.token);
       return { ok: true, b64: b64(part), last: (msg.i + 1) * CHUNK >= u8.length };
     }
+    if (msg.type === 'frame-inject') {
+      // Batch mode (Phase 2): put the engine into the batch page's own deck frames, never into other frames (the hidden Questions
+      // tool frames would alert). Only the tab's top frame on the Session tool may ask, only for a frame named d2m-deck-<n>;
+      // only our own files go in.
+      const name = String(msg.name || '');
+      const fromTop = !!(sender && sender.tab) && sender.frameId === 0;
+      // the prefix ends with the path's '/', so a look-alike host (content-tools.nagwa.com.evil…) never matches
+      const fromSat = String((sender && (sender.url || (sender.tab && sender.tab.url))) || '').startsWith('https://content-tools.nagwa.com/session-authoring-tool/');
+      if (!fromTop || !fromSat || !/^d2m-deck-[0-9]+$/.test(name)) return { ok: false, error: 'not allowed' };
+      try {
+        const tabId = sender.tab.id;
+        // each frame says its name only if it is a direct child of the top frame, on the Session tool at the frame address the
+        // batch page uses (the top frame and every other frame say nothing); a function only, no files, goes to every frame
+        const probe = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () =>
+          (window !== window.top && window.parent === window.top && window.location.origin === 'https://content-tools.nagwa.com'
+            && window.location.pathname === '/session-authoring-tool/api/auth/session') ? window.name : '' });
+        const hits = (probe || []).filter(x => x && x.frameId !== 0 && x.result === name);
+        if (hits.length !== 1) return { ok: false, error: hits.length ? `more than one frame named ${name}` : 'frame not found' };
+        const frameIds = [hits[0].frameId];
+        // the document the probe answered in (Chrome 106+), so a frame that navigated since gets nothing; else the frame
+        const target = hits[0].documentId ? { tabId, documentIds: [hits[0].documentId] } : { tabId, frameIds };
+        await chrome.scripting.executeScript({ target, files: ['bridge.js'] });  // isolated world: the frame's own bridge
+        await chrome.scripting.executeScript({ target, files: ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'], world: 'MAIN' });
+        return { ok: true, frameIds };
+      } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+    }
     return { ok: false, error: 'unknown message' };
   })().then(reply);
   return true;  // async reply

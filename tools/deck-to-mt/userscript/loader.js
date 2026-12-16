@@ -23,7 +23,6 @@
 // @updateURL    __META_URL__
 // @downloadURL  __USER_URL__
 // @run-at       document-idle
-// @noframes
 // ==/UserScript==
 /* Deck → MT as a Tampermonkey script (made by tools/deck-to-mt/userscript/build.js — edit loader.js and the extension files, not the built file).
  * This part does what the extension's background.js + bridge.js do:
@@ -41,6 +40,11 @@
   const onSat = () => location.host === 'content-tools.nagwa.com' && location.pathname.startsWith('/session-authoring-tool');
   const onQmsJob = () => location.host === 'qms.nagwa.com' && /^\/questions\/\d+/.test(location.pathname);
   if (!onSat() && location.host !== 'qms.nagwa.com') return;
+  // Batch mode (Phase 2): only the batch page's deck frames get the engine; any other frame gets nothing (the Session tool's own
+  // frames, e.g. the hidden Questions tool frames, QMS frames). page (unsafeWindow) is the real window, also in Tampermonkey's sandbox.
+  // A deck frame is a direct child of the top frame; a frame of that name deeper down gets nothing.
+  const DECK_FRAME = page !== page.top;
+  if (DECK_FRAME && !(onSat() && page.parent === page.top && /^d2m-deck-[0-9]+$/.test(page.name))) return;
   const root = document.documentElement;
   root.dataset.d2mHost = 'userscript';
 
@@ -223,7 +227,7 @@
     if ((req.tries || 0) < 2) { GM_setValue(PUB, { ...req, phase: 'publish', tries: (req.tries || 0) + 1 }); location.reload(); return; }
     say({ ok: false, error: `QMS shows ${pub ?? '?'} of ${all ?? '?'} question(s) published${left.length ? `; still unpublished: ${left.join(', ')}` : ''}.` });
   }
-  if (location.host === 'qms.nagwa.com') qmsAutoPublish().catch(e => { const req = GM_getValue(PUB); if (req && req.nonce) GM_setValue(PUB_RES, { nonce: req.nonce, ok: false, error: String((e && e.message) || e) }); });
+  if (!DECK_FRAME && location.host === 'qms.nagwa.com') qmsAutoPublish().catch(e => { const req = GM_getValue(PUB); if (req && req.nonce) GM_setValue(PUB_RES, { nonce: req.nonce, ok: false, error: String((e && e.message) || e) }); });
 
   // The engine (in the page) asks with window.postMessage, exactly as it asks the extension's bridge.js.
   page.addEventListener('message', async e => {
@@ -251,6 +255,9 @@
     if (onSat() && host) { host.style.display = ''; return; }
     runInPage(onSat() ? SAT_CODE : QMS_CODE);
   }
+
+  // A deck frame: the engine starts by itself (the batch page drives it); no launcher, no update check there.
+  if (DECK_FRAME) { open(); return; }
 
   /* ---------- launcher button (bottom right) ---------- */
   const L = document.createElement('div');

@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.9 Chrome extension, English single sessions)
+/* Deck → MT  (v1.35.0, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -150,6 +150,8 @@
     return;
   }
   if (document.getElementById('d2m-host')) { document.getElementById('d2m-host').style.display = ''; return; }
+  // a deck frame of the Phase 2 batch page; never true in a normal tab
+  const BATCH_FRAME = window !== window.top && /^d2m-deck-\d+$/.test(window.name);
 
   /* ---------- small helpers ---------- */
   const SAT = '/session-authoring-tool/api', QAT = '/questions-authoring-tool/api';
@@ -219,7 +221,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.34.5';
+  const VERSION = 'v1.35.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -242,6 +244,7 @@
 .pill.waiting .dot{background:#fde68a;animation:blink 1.2s infinite}.pill.error .dot{background:#fecaca}.pill.stopped .dot{background:#fde68a}
 @keyframes spin{to{transform:rotate(360deg)}}@keyframes blink{50%{opacity:.3}}
 .upd{border:0;background:#fbbf24;color:#1f2937;font-weight:600;font-size:11.5px;padding:6px 10px;border-radius:999px;cursor:pointer;margin-right:6px;white-space:nowrap}.upd[hidden]{display:none}
+#d2m-panel[hidden]{display:none}
 .ibtn{border:0;background:rgba(255,255,255,.18);color:#fff;width:28px;height:28px;border-radius:9px;cursor:pointer;font-size:15px;line-height:1}
 .ibtn:hover{background:rgba(255,255,255,.34)}
 .body{padding:14px 14px 12px;display:flex;flex-direction:column;gap:14px;overflow:auto;flex:1;min-height:0}
@@ -294,14 +297,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     <button class="ibtn" id="d2m-fold" title="Collapse / expand">–</button><button class="ibtn" id="d2m-min" title="Hide (${HOW} to show it again)">×</button>
   </div>
   <div class="body">
-    <div class="sec"><div class="lbl">Data source</div>
-      <div class="seg"><button class="sg on" id="d2m-src-deck">Deck link</button><button class="sg" id="d2m-src-drive" disabled title="Building from a Drive folder is on hold">Drive folder</button></div>
-      <input id="d2m-url" placeholder="Google Slides link: https://docs.google.com/presentation/d/…">
-      <div class="hint">A deck shared inside Nagwa or with you works. Picture IDs come from each picture's alt text or comment.</div>
+    <div class="sec"><div class="seg" role="group" aria-label="Deck mode"><button type="button" class="sg on" aria-pressed="true">Single deck</button><button type="button" class="sg" id="d2m-batch" aria-pressed="false">Batch</button></div>
+      <label class="lbl" for="d2m-url">Deck link</label>
+      <input id="d2m-url" title="Use a deck shared with you or inside Nagwa. Picture IDs come from alt text or comments." placeholder="Google Slides link: https://docs.google.com/presentation/d/…">
+      <div class="hint">Checking reads the deck without changing it.</div>
     </div>
     <div class="sec"><div class="lbl">Run</div>
       <div class="grid">
-        <button class="b dry" id="d2m-dryrun" title="Read and check everything; nothing is created, sent or changed">Dry run</button>
+        <button class="b dry" id="d2m-dryrun" title="Read and check everything; nothing is created, sent or changed">Check deck</button>
         <button class="b build" id="d2m-build" title="Build the MT package; stops for your OK before every step that changes something">Build</button>
         <button class="b val" id="d2m-val" title="Check an exported {id}_mt.zip with the quality team's rules">Validate MT zip…</button>
         <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">Stop</button>
@@ -342,14 +345,14 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up); e.preventDefault();
   };
   // the last deck link is remembered
-  try { $('d2m-url').value = localStorage.getItem('d2m-last-url') || ''; } catch (e) {}
-  $('d2m-url').addEventListener('change', () => { try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {} });
+  if (!BATCH_FRAME) try { $('d2m-url').value = localStorage.getItem('d2m-last-url') || ''; } catch (e) {}  // D-21: a batch frame gets its deck from the batch page
+  if (!BATCH_FRAME) $('d2m-url').addEventListener('change', () => { try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {} });  // D-21
   // progress: steps, bar, status pill
   const STAGES = [['read', 'Read'], ['check', 'Check'], ['qms', 'QMS'], ['sections', 'Sections'], ['slides', 'Slides'], ['questions', 'Questions'], ['order', 'Order'], ['export', 'Export'], ['validate', 'Validate']];
   $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
   const ui = {
     status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; },
-    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-gfx', 'd2m-clear'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
+    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-gfx', 'd2m-clear', 'd2m-batch'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
     stage(k) { let hit = false; RUN.stage = k; if (k && RUN.sid && !RUN.dry) runSave(RUN.sid, { stage: k });
       ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
     progress(d, t, label) { $('d2m-fill').style.width = (t ? Math.round(d / t * 100) : 0) + '%'; $('d2m-cap1').textContent = t ? (label || '') : ''; $('d2m-cap2').textContent = t ? `${d} / ${t}` : ''; },
@@ -3380,7 +3383,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   async function start(dry) {
     if (RUN.active) return;
     Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '', sid: null, dry });
-    try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}
+    if (!BATCH_FRAME) try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}  // D-21
     ui.busy(true); ui.stage(null); ui.progress(0, 0); ui.status('running', dry ? 'Dry run' : 'Building');
     try { await run(dry); }
     catch (e) {
@@ -3494,8 +3497,17 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       } finally { ui.busy(false); }
     }
   }
+  // D-23: in a batch frame the buttons that change a session are hidden (CSS only: they stay in the DOM for Phase 3), and so is
+  // Batch…. Check & edit slides… is hidden too because it saves and compiles a session. A normal tab is not changed.
+  if (BATCH_FRAME) {
+    $('d2m-batch').hidden = true;
+    const st = document.createElement('style'); st.id = 'd2m-frame-css';
+    st.textContent = '#d2m-build,#d2m-continue,#d2m-clear,#d2m-review,#d2m-batch{display:none!important}';
+    ROOT.appendChild(st);
+  }
   // after a Clear draft and the reload: check the draft stayed gone, and fill in the deck for the rebuild
-  (() => {
+  // (not in a batch frame: the after-clear note belongs to the tab that was reloaded, Pitfall 2)
+  if (!BATCH_FRAME) (() => {
     let ac = null; try { ac = JSON.parse(localStorage.getItem('d2m-after-clear') || 'null'); } catch (e) {}
     if (!ac || !/^\d{12}$/.test(String(ac.sid || '')) || Date.now() - (ac.at || 0) > 864e5) return;
     try { localStorage.removeItem('d2m-after-clear'); } catch (e) {}
@@ -3506,6 +3518,1488 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   })();
 
   { const rm = releaseMismatch(); if (rm) log(RELEASE_HINT(rm), 'warn'); }
+
+  /* ---------- batch page (Phase 2): read-only; nothing here builds, sends or clears ---------- */
+  // Batch… (D-01): paste 2–5 deck links; the rows are read right after the paste (D-03), in this page, with GETs only (no frame):
+  // deck name, session ID from the title slide, grade / term, slide and question counts, and flags. A flagged row is never
+  // buildable (D-07). While the batch page is open the single-deck panel is hidden (D-04); Back to single deck shows it again as
+  // it was. window.__d2mBatch.selection() hands the rows on (D-16).
+  const BATCH_CSS = `
+#d2m-bt{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
+#d2m-bt .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+#d2m-bt .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
+#d2m-bt .top b{flex:1;font-size:14px}
+#d2m-bt .top .seg{min-width:190px}
+#d2m-bt .main{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;min-height:0}
+#d2m-bt textarea{width:100%;min-height:110px;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
+#d2m-bt #bt-report[hidden]{display:none}
+#d2m-bt .row{display:flex;gap:10px;align-items:center}
+#d2m-bt .msg{font-size:12px;color:var(--muted)}
+#d2m-bt table{border-collapse:collapse;width:100%;font-size:12.5px}
+#d2m-bt th,#d2m-bt td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+#d2m-bt th{font-size:11px;color:var(--muted);font-weight:600}
+#d2m-bt .bt-url{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+#d2m-bt .bt-flag{display:block;color:#b91c1c;font-size:11.5px;font-weight:600}
+#d2m-bt select{font:inherit;padding:4px 6px;border-radius:8px;border:1.5px solid var(--line);background:var(--soft);color:var(--text)}
+#d2m-bt .cf{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--soft);display:flex;flex-direction:column;gap:8px}
+#d2m-bt #bt-gfx-actions[hidden],#d2m-bt #bt-gfx[hidden]{display:none}
+#d2m-bt #bt-gfx{flex:none}
+#d2m-bt #bt-gfx-links{min-height:48px}
+#d2m-bt #bt-gfx input{width:auto}
+#d2m-bt .bt-gfx-scroll{max-height:240px;overflow:auto}
+#d2m-bt .bt-small,#d2m-bt #bt-gfx details{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
+#d2m-bt .bt-green{color:#047857}
+#d2m-bt .bt-amber{color:#b45309}
+#d2m-bt .cf .one{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:4px}
+#d2m-bt .cf .warn{color:#b45309}
+#d2m-bt .cf input{width:130px}
+#d2m-bt .cf .acts{display:flex;gap:8px;justify-content:flex-end}
+#d2m-bt .bt-status{font-weight:600}#d2m-bt .bt-status.ready{color:#047857}#d2m-bt .bt-status.issues{color:#b91c1c}#d2m-bt .bt-status.busy{color:var(--muted)}
+#d2m-bt .bt-issue{font-size:11.5px;color:#7f1d1d}#d2m-bt .bt-note{font-size:11.5px;color:var(--muted)}
+#d2m-bt .bt-anyway-l{display:flex;gap:5px;align-items:center;font-size:11.5px;margin-top:3px}
+#d2m-bt .bt-acts{display:flex;gap:8px;margin-top:4px}
+#d2m-bt .bt-acts button,#d2m-bt .bt-stop{border:0;background:none;padding:0;font:inherit;font-size:11.5px;color:var(--accent);cursor:pointer;text-decoration:underline}
+#d2m-bt .bt-stop{color:#b91c1c}
+#d2m-bt .bt-acts button:disabled{color:var(--muted);cursor:default;text-decoration:none}
+#d2m-bt #bt-attn:not([hidden]){display:flex;flex-direction:column;gap:12px}
+#d2m-bt :is(.bt-ok,.bt-wait){border-left:4px solid #b45309}
+#d2m-bt .bt-okt{font-size:14px;font-weight:600;line-height:1.2}
+#d2m-bt .bt-oknote{font-size:11px;color:var(--muted)}
+#d2m-bt .bt-okline{font-size:13px;font-weight:400}
+#d2m-bt .bt-keep{font-size:11px;color:var(--muted)}
+#d2m-bt td.bt-build .bt-bs{font-weight:600}
+#d2m-bt td.bt-build .run{color:var(--text)}#d2m-bt td.bt-build .wait{color:#b45309}#d2m-bt td.bt-build .done{color:#047857}#d2m-bt td.bt-build :is(.stopped,.invalid){color:#b91c1c}#d2m-bt td.bt-build .off{color:var(--muted)}
+#d2m-bt td.bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+@media (prefers-color-scheme:dark){#d2m-bt .bt-green{color:#6ee7b7}#d2m-bt .bt-amber{color:#fcd34d}#d2m-bt td.bt-build .wait{color:#fcd34d}#d2m-bt td.bt-build .done{color:#6ee7b7}#d2m-bt td.bt-build :is(.stopped,.invalid),#d2m-bt .bt-stop{color:#fca5a5}#d2m-bt :is(.bt-ok,.bt-wait){border-left-color:#fcd34d}}`;
+  const BATCH = { el: null, rows: [], text: '', lastList: null, reading: false, again: null, cancelConfirm: null, framesEl: null, shown: null, checking: 0, building: false, build: null };
+  $('d2m-batch').onclick = () => { if (RUN.active) return; openBatch(); };
+  // Waiting rows are independent of the decks selected for Build all.
+  const isWaiting = rec => !!(rec?.deck && !rec.exported && !rec.cleared &&
+    (rec.outcome === 'waiting for Graphic' || (rec.graphicSent && !rec.graphicFetched)));
+  const waiting = () => (BATCH.gfx || []).filter(r => r.checked && !r.flags.length && r.state !== 'loading');
+  const gfxOverride = state => ['none','part','error'].includes(state);
+  function graphicStatus(g) {
+    if (g.error) return {state:'error', label:"Couldn't read the Graphics sheets: " + g.error};
+    const bad = Object.keys(g.errors || {}), open = g.items.filter(x => !GFX_DONE.test(x.status));
+    const count = (g.items.length - open.length) + ' of ' + g.items.length;
+    if (open.length) return {state:'open', label:'Waiting for Graphic: ' + count + ' done', open, count};
+    if (bad.length) {
+      const sheets = bad.map(key => key.replace(/^(slides|q)-(.)(.*)$/, (_,type,c,rest) =>
+        (type === 'q' ? 'questions' : 'slides') + ' (' + c.toUpperCase() + rest + ')'));
+      return {state:'part', label:"Some Graphics sheets couldn't be read: " + sheets.join(', '), count};
+    }
+    return g.items.length ? {state:'done', label:'Graphic done: ' + count, count} :
+      {state:'none', label:'No rows for this deck in the Graphics sheets.'};
+  }
+  const gfxAttr = value => esc(value).replace(/"/g, '&quot;');
+  function graphicItems(r) {
+    const items = (r.open || []).map(x => {
+      const link = /^https?:\/\//i.test(x.link) ? '<a target="_blank" rel="noopener" href="' + gfxAttr(x.link) + '">' +
+        (x.kind === 'Slide picture' ? 'slide' : 'output') + '</a>' : '';
+      return '<div class="bt-small">' + esc(x.kind + ' ' + x.id + ': ' + (x.status || 'not started')) + ' ' + link + '</div>';
+    });
+    const n = items.length - 3;
+    return items.slice(0,3).join('') + (n > 0 ? '<details' + (r.expanded ? ' open' : '') + '><summary>' +
+      n + ' more open item' + (n === 1 ? '' : 's') + '</summary>' + items.slice(3).join('') + '</details>' : '');
+  }
+  const CONT_TABLE = 'Press Read decks again first: the table shows a Continue batch.';
+  function continueControls() {
+    const button = BATCH.el.querySelector('#bt-cont'), busy = BATCH.checking || BATCH.reading || BATCH.building;
+    const n = waiting().length;
+    button.disabled = !!busy || !n || n > 5;
+    button.title = busy ? 'Wait until the check ends.' : !n ? 'Tick 1 to 5 decks first.' : 'Finish the ticked decks, each on its own session.';
+  }
+  function continueSelected() {
+    const selected = waiting();
+    if (!selected.length || selected.length > 5 || BATCH.checking || BATCH.reading || BATCH.building) return;
+    dropFrames();
+    BATCH.contTable = true;
+    BATCH.rows = selected.map((r,i) => ({
+      k:i+1, url:r.url, name:r.name, sid:r.sid, expected:r.sid, override:gfxOverride(r.state) ? r.state : '',
+      flags:[], buildable:true, continuing:true, choice:null, status:'Checking Graphic…'
+    }));
+    for (const r of selected) r.checked = false;
+    buildAll(true);
+  }
+  function continueRefusal(r) {
+    const d = r.draft;
+    if (r.flags.length) return r.flags.join('; ');
+    if (r.sid !== r.expected) return 'the deck now names session …' + r.sid.slice(-4) + ', not …' + r.expected.slice(-4) + ': check the title slide.';
+    if (BATCH.rows.some(x => x !== r && x.expected === r.sid)) return 'session ID used by another row';
+    if (openSessionId() === r.sid) return 'this tab has session …' + r.sid.slice(-4) + ' open in the Session tool: open another session, reload, then Continue batch';
+    if (d?.kind === 'unknown') return "couldn't look up the draft: " + d.error + '. Try Continue batch again.';
+    if (d?.status === 'exported' || runsGet()[r.sid]?.exported) return 'the Session tool shows this session as exported already.';
+    if (!d || d.kind === 'none') return 'this session has no draft any more: build it again with Build all.';
+    if (!['built','part-built'].includes(d.kind)) return "the draft doesn't match this deck: check the session in the Session tool.";
+    return '';
+  }
+  function continuationQuestions(r) {
+    const saved = JSON.parse(localStorage.getItem('d2m-ids:' + r.sid + ':' + deckIdOf(r.url)) || '{}');
+    const jobs = new Map(Object.values(saved).filter(x => x?.id).map(x => [String(x.id),String(x.jobId || '')]));
+    const questions = new Map();
+    for (const q of r.pl.items.filter(x => x.kind === 'q')) {
+      const id = String(q.id || saved[q.tmp]?.id || '');
+      if (!q.toGraphic && !jobs.has(id)) continue;
+      if (!/^\d{12}$/.test(id)) throw Error('question on slide ' + q.n + ' has no sent ID');
+      questions.set(id, jobs.get(id) || '');
+    }
+    return questions;
+  }
+  async function waitForQuestions(r) {
+    const b = r.b;
+    b.step = 'Publish in QMS';
+    const pending = continuationQuestions(r);
+    while (pending.size) {
+      for (const id of pending.keys()) {
+        if (!canStop(b)) return;
+        try {
+          const question = await api('/fetch-parent-question/' + id, undefined, QAT, 30000);
+          if (question?.section_id) pending.delete(id);
+        } catch (e) { if (e.status !== 404) throw e; }
+      }
+      if (!canStop(b) || !pending.size) return;
+      const groups = new Map();
+      for (const [id,job] of pending) {
+        if (!groups.has(job)) groups.set(job, []);
+        groups.get(job).push(id);
+      }
+      const wait = {k:r.k, name:shortName(r), groups:[...groups], again:!!b.retried};
+      await new Promise(resolve => {
+        b.resume = resolve;
+        Object.assign(b, {state:'wait', wait, status:'Waiting for you to publish in QMS', cls:'wait', detail:'Questions ' + [...pending.keys()].join(', ')});
+        barrier();
+      });
+      if (!canStop(b)) return;
+      b.retried = true;
+    }
+  }
+  function questionWaitLines(w) {
+    return w.groups.map(([job,ids]) => '<div class="bt-okline">' + esc(w.name) + ': ' +
+      (job ? 'QMS job ' + jobLink('QMS',job) + ', ' + ids.length + ' question' + (ids.length === 1 ? '' : 's') + ' with Graphic pictures' :
+        'questions ' + esc(ids.join(', ')) + " (this browser doesn't have the job ID)") +
+      (w.again ? '<div class="bt-oknote">QMS doesn’t show them published yet.</div>' : '') + '</div>').join('');
+  }
+  async function continueOne(r) {
+    const b = r.b;
+    const refuse = detail => endDeck(r,{end:'not-started',status:'Stopped: not started',cls:'stopped',detail});
+    try {
+      await readRow(r);
+      if (!canStop(b)) return;
+      r.waiting = false;
+      const why = continueRefusal(r);
+      if (why) return refuse(why);
+      const g = r.name ? await loadGraphics(r.name) : {error:"this browser didn't keep the deck's name"};
+      if (!canStop(b)) return;
+      const status = graphicStatus(g);
+      r.status = status.label;
+      r.graphic = status;
+      b.graphicDone = status.state === 'none' ? 'no rows' : status.state === 'error' ? 'could not be read' :
+        status.count + (status.state === 'part' ? ' (some sheets could not be read)' : '');
+      if (status.state === 'open' || (gfxOverride(status.state) && r.override !== status.state)) {
+        const open = status.state === 'open';
+        return endDeck(r,{end:'graphic',cls:'wait',status:open ? status.label : 'Waiting for Graphic',
+          detail:open ? 'Nothing was changed.' : status.label + ' Nothing was changed. To go on, tick continue anyway in the list.'});
+      }
+      const rec = runsGet()[r.sid];
+      if (rec?.deck && deckKey(rec.deck) !== deckKey(r.url)) return refuse("the draft doesn't match this deck: check the session in the Session tool.");
+      const slidePictures = r.pl.items.some(i => i.kind === 's' && i.blocks?.some(x =>
+        x.type === 'image' && x.source && (x.source.kind === 'link' || x.toGraphic)));
+      if (!rec?.graphicSent && (slidePictures || g.items?.some(x => x.kind !== 'Question')))
+        return refuse("this browser has no record of sending its pictures to Graphic, so it can't fetch them. Continue it in the browser that built it, or use “Graphic → Fetch images” in the Session tool.");
+      b.noRecord = !rec && !!r.override;
+      Object.assign(b,{status:'Checking QMS…',detail:''});
+      barrier();
+      b.preflight = true;
+      await waitForQuestions(r);
+      if (!canStop(b)) return;
+      b.preflight = false;
+      b.step = 'start';
+      // Sheet reads and manual publishing may take minutes. Revalidate before opening a session.
+      r.draft = await draftMatch(r.sid,r.pl,r.url);
+      if (!canStop(b)) return;
+      const changed = continueRefusal(r);
+      if (changed) return refuse(changed);
+      await driveDeck(r);
+    } catch (e) {
+      if (!canStop(b)) return;
+      if (b.preflight) return endDeck(r,{end:'stopped',status:'Stopped at Publish in QMS',cls:'stopped',
+        detail:"couldn't check the questions in QMS: " + e.message + '. Try Continue batch again.'});
+      refuse(String(e.message || e));
+    }
+  }
+  function renderWaiting() {
+    const el = BATCH.el, rows = BATCH.gfx, full = waiting().length >= 5;
+    if (!el || !rows) return;
+    continueControls();
+    el.querySelector('#bt-gfx-note').textContent = BATCH.gfxTooMany ? 'Paste up to 5 deck links, one per line.' :
+      rows.filter(r => r.duplicate && !r.reading).map(r => (r.name || r.url) + ' is already in the list.').join(' ');
+    el.querySelector('#bt-gfx-heading').textContent = rows.length ? 'Waiting for Graphic (' + rows.length + ')' : 'Waiting for Graphic';
+    el.querySelector('#bt-gfx-actions').hidden = !rows.length;
+    el.querySelector('#bt-gfx-empty').hidden = !!rows.length;
+    el.querySelector('#bt-gfx-table').hidden = !rows.length;
+    el.querySelector('#bt-gfx-table tbody').innerHTML = rows.map((r,i) => {
+      const override = gfxOverride(r.state), capped = full && !r.checked;
+      const tick = r.flags.length || r.reading ? '' : '<input type="checkbox" aria-label="' + gfxAttr((override ? 'Continue anyway ' : 'Continue ') + r.name) + '"' +
+        (r.checked ? ' checked' : '') + (capped ? ' disabled title="Up to 5 decks at once."' : r.state === 'loading' ? ' disabled' : '') + '>';
+      const tone = r.state === 'done' ? 'bt-green' : r.state === 'loading' ? 'bt-small' : 'bt-amber';
+      return '<tr data-gfx="' + i + '"><td>' + (override ? '' : tick) + '</td><td>' + esc(r.reading ? 'Reading…' : r.name) +
+        '<div class="bt-url mono">' + esc(r.url) + '</div>' + r.flags.map(f => '<div class="bt-flag">' + esc(f) + '</div>').join('') +
+        '</td><td class="mono">' + esc(r.sid || '') + '</td><td>' + (r.at ? ago(r.at) : r.reading ? '' : 'not run in this browser') +
+        '</td><td><div class="' + tone + '">' + esc(r.flags.length || r.reading ? '' : r.label || 'Checking Graphic…') + '</div>' +
+        (r.state === 'part' ? '<div>' + r.count + ' done in the others.</div>' : '') + graphicItems(r) +
+        (override ? '<label class="bt-anyway-l">' + tick + 'continue anyway</label>' : '') + '</td></tr>';
+    }).join('');
+  }
+  function refreshWaiting(force = false) {
+    const el = BATCH.el;
+    if (!el || BATCH.building) return;
+    const links = el.querySelector('#bt-gfx-links').value.split('\n').map(s => s.trim()).filter(Boolean);
+    const list = links.join('\n');
+    if (!force && list === BATCH.gfxList) return;
+    BATCH.gfxList = list;
+    BATCH.gfxTooMany = links.length > 5;
+    if (BATCH.gfxTooMany && !force) {
+      const rows = BATCH.gfx;
+      const start = rows.findIndex(r => r.pasted);
+      if (start >= 0) rows.splice(start);
+      BATCH.gfxPool.queue = BATCH.gfxPool.queue.filter(r => !r.pasted);
+      renderWaiting();
+      return;
+    }
+    const records = runsGet(), previous = BATCH.gfx || [];
+    const rows = BATCH.gfx = Object.entries(records).filter(([sid,rec]) => /^\d{12}$/.test(sid) && isWaiting(rec))
+      .sort((a,b) => b[1].at - a[1].at).map(([sid,rec]) => ({
+        sid, name:rec.deckName || '', url:rec.deck, at:rec.at, flags:[], state:'loading'
+      }));
+    const current = () => BATCH.el === el && BATCH.gfx === rows;
+    if (!BATCH.gfxTooMany) for (const url of links) {
+      const key = deckKey(url), same = rows.find(r => key ? deckKey(r.url) === key : r.url === url);
+      if (same) { same.duplicate = true; continue; }
+      rows.push({url, pasted:true, name:'', reading:true, flags:[], state:'loading'});
+    }
+    async function inspect(r) {
+      if (r.reading) {
+        try { await readRow(r); } catch (e) { r.flags.push("can't look up the draft: " + e.message); }
+        if (!current() || !rows.includes(r)) return;
+        r.reading = false;
+        if (!r.flags.length) {
+          const rec = Object.values(records).find(x => x?.deck && deckKey(x.deck) === deckKey(r.url)) || records[r.sid];
+          r.at = rec?.at;
+          if (r.draft?.kind === 'unknown') r.flags.push("couldn't look up the draft");
+          else if (!['built','part-built'].includes(r.draft?.kind)) r.flags.push('nothing to continue: no draft from this deck');
+        }
+        renderWaiting();
+        if (r.flags.length) return;
+      }
+      const g = r.name ? await loadGraphics(r.name) : {error:"this browser didn't keep the deck's name"};
+      if (!current() || !rows.includes(r)) return;
+      Object.assign(r, graphicStatus(g));
+      const old = previous.find(x => x.sid === r.sid && x.url === r.url);
+      r.expanded = old?.expanded;
+      r.checked = !!(old?.checked && old.state === r.state && waiting().length < 5);
+      renderWaiting();
+    }
+    renderWaiting();
+    // Share three slots across refreshes. Old replies cannot replace a newer list.
+    const pool = BATCH.gfxPool;
+    pool.queue = rows.slice();
+    function pump() {
+      while (current() && pool.busy < 3 && pool.queue.length) {
+        const row = pool.queue.shift();
+        pool.busy++;
+        inspect(row).catch(e => {
+          if (current()) { Object.assign(row, graphicStatus({error:e.message})); renderWaiting(); }
+        }).finally(() => { pool.busy--; pool.pump(); });
+      }
+    }
+    pool.pump = pump;
+    pump();
+  }
+  function setupWaiting(el) {
+    BATCH.gfx = [];
+    BATCH.gfxPool = {busy:0, queue:[]};
+    const box = el.querySelector('#bt-gfx-links'), table = el.querySelector('#bt-gfx-table');
+    el.querySelector('#bt-cont').onclick = continueSelected;
+    box.onpaste = () => setTimeout(() => { if (el === BATCH.el) refreshWaiting(); }, 0);
+    box.onchange = () => refreshWaiting();
+    el.querySelector('#bt-gfx-read').onclick = () => refreshWaiting(true);
+    table.addEventListener('toggle', e => {
+      const tr = e.target.closest('tr[data-gfx]');
+      if (tr && table.contains(tr)) BATCH.gfx[tr.dataset.gfx].expanded = e.target.open;
+    }, true);
+    table.onchange = e => {
+      const r = BATCH.gfx[e.target.closest('tr').dataset.gfx];
+      if (!e.target.disabled && (!e.target.checked || waiting().length < 5)) r.checked = e.target.checked;
+      renderWaiting();
+    };
+    refreshWaiting(true);
+  }
+  function draftChoices(r) {
+    const choices = CHOICES[r.draft?.kind];
+    return r.waiting && choices ? choices.filter(c => c !== 'continue') : choices;
+  }
+  function openBatch() {
+    if (RUN.active) return;
+    RUN.stop = false;  // a Stop pressed earlier in this tab would make every read below fail (api() refuses while RUN.stop is set)
+    if (!ROOT.getElementById('d2m-bt-css')) { const st = document.createElement('style'); st.id = 'd2m-bt-css'; st.textContent = BATCH_CSS; ROOT.appendChild(st); }
+    if (BATCH.cancelConfirm) BATCH.cancelConfirm();  // an open Clear confirm counts as Cancel (it would stay pending otherwise)
+    if (BATCH.el) BATCH.el.remove();
+    P.hidden = true;
+    const el = document.createElement('div'); el.id = 'd2m-bt'; BATCH.el = el;
+    el.innerHTML = `<div class="win"><div class="top"><b>Deck → MT</b><div class="seg" role="group" aria-label="Deck mode"><button class="sg" id="bt-back" aria-pressed="false">Single deck</button><button class="sg on" aria-pressed="true">Batch</button></div></div>
+      <div class="main">
+        <label for="bt-links"><b>Start a new batch</b></label><textarea id="bt-links" placeholder="Paste 2 to 5 deck links, one per line. They are read as soon as you paste."></textarea>
+        <div class="msg">Checking reads the decks without changing them.</div><div class="row"><button class="b dry" id="bt-check" title="Dry run every deck that can be built, all at once, each in its own hidden frame. Nothing is created, sent or changed.">Check all</button><button class="b build" id="bt-build" disabled>Build all</button><button class="b val" id="bt-read" title="Read the same links again (a deck changed since)">Read decks again</button><button class="b stop" id="bt-stopall" title="Stop every deck that is still building or waiting." hidden>Stop all</button><div class="msg" id="bt-msg"></div></div>
+        <div class="bt-keep" id="bt-keep" hidden>Keep this tab visible while the batch runs (its own window is fine). Chrome slows down hidden tabs.</div>
+        <div class="row" id="bt-report" role="status" hidden></div>
+        <table id="bt-table"><thead><tr><th>Deck</th><th>Session</th><th>Grade / term</th><th>Slides</th><th>Questions</th><th>Draft</th><th>Choice</th><th>Check</th><th>Build</th></tr></thead><tbody></tbody></table>
+        <section id="bt-gfx" class="cf">
+          <b id="bt-gfx-heading">Waiting for Graphic</b>
+          <div id="bt-gfx-empty" class="msg">No deck is waiting for Graphic in this browser.</div>
+          <div class="bt-gfx-scroll"><table id="bt-gfx-table"><thead><tr><th aria-label="Select"></th><th>Deck</th><th>Session</th><th>Last run</th><th>Graphic</th></tr></thead><tbody></tbody></table></div>
+          <details><summary>Find a previous deck</summary><textarea aria-label="Previous deck links" id="bt-gfx-links" rows="2" placeholder="Deck not in the list? Paste its link, one per line."></textarea></details>
+          <div id="bt-gfx-note" class="bt-small" role="status"></div>
+          <div class="row" id="bt-gfx-actions"><button id="bt-cont" class="b build" disabled>Continue batch</button><button id="bt-gfx-read" class="b dry" title="Read the Graphics sheets again for every deck in this list">Check Graphic again</button><span class="bt-small">Fetches the pictures and recompiles their slides without asking again. Export still waits for your OK.</span></div>
+        </section>
+      </div></div>`;
+    ROOT.appendChild(el);
+    const q = s => el.querySelector(s);
+    showBatchReport();
+    q('#bt-links').value = BATCH.text;
+    q('#bt-back').onclick = closeBatch;
+    q('#bt-build').onclick = () => { buildAll(); };
+    q('#bt-stopall').onclick = () => {
+      if (!BATCH.building) return;
+      if (BATCH.cancelConfirm) BATCH.cancelConfirm();  // an open Clear confirm counts as Cancel: nothing is cleared
+      // Discard all queues before stopping the first row. Ending a row can release the next one.
+      BATCH.build.releasing = {};
+      for (const r of BATCH.rows) if (canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
+    };
+    // the paste event comes before the box holds the pasted text, so the read waits one tick
+    q('#bt-links').addEventListener('paste', () => setTimeout(() => readLinks(false), 0));
+    q('#bt-links').addEventListener('change', () => readLinks(false));
+    q('#bt-read').onclick = () => readLinks(true);
+    q('#bt-read').disabled = BATCH.reading;
+    q('#bt-check').onclick = () => { if (!BATCH.checking && !BATCH.reading && !BATCH.building) checkRows(BATCH.rows); };  // D-09: every deck again
+    q('#bt-table tbody').addEventListener('change', e => {
+      const tr = e.target.closest('tr[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k); if (!r) return;
+      if (BATCH.building) { render(); return; }  // the choices are fixed while the batch builds
+      if (e.target.matches('select.bt-choice')) r.choice = e.target.value;  // only marks the row: nothing is sent (D-13)
+      if (e.target.matches('input.bt-anyway')) r.anyway = !!e.target.checked;  // D-07: only marks the row
+      render();  // Build all follows the choices and ticks (D-15)
+    });
+    // WR-02: a row's Stop acts when the button is pressed (mousedown), so a re-render between press and release can't lose it
+    q('#bt-table tbody').addEventListener('mousedown', e => {
+      const b = e.button === 0 && e.target.closest('button.bt-stop'), tr = b && b.closest('tr[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
+      if (!r || b.disabled) return;
+      if (canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
+    });
+    q('#bt-table tbody').addEventListener('click', e => {
+      const b = e.target.closest('button'), tr = e.target.closest('tr[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
+      if (!b || !r || b.disabled) return;
+      if (b.classList.contains('bt-stop') && canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
+      if (b.classList.contains('bt-recheck')) recheck(r);
+      if (b.classList.contains('bt-show')) showFrame(r);
+    });
+    render();
+    window.__d2mBatch = { selection, confirmClears, classify, PROMPTS, waiting };
+    setupWaiting(el);
+    q('#bt-links').focus();
+  }
+  function closeBatch() {
+    if (BATCH.checking || BATCH.reading || BATCH.building) return;  // Back is off while a deck is being checked or built, or the rows are read (WR-04)
+    if (BATCH.cancelConfirm) BATCH.cancelConfirm();  // an open Clear confirm counts as Cancel
+    if (BATCH.shown) { if (BATCH.shown.frame) BATCH.shown.frame.style.cssText = FRAME_OFF; BATCH.shown = null; }  // the frames stay (Re-check, Show)
+    if (BATCH.el) BATCH.el.remove();
+    BATCH.el = null; P.hidden = false;  // the single-deck panel comes back as it was (its deck link is not touched)
+    $('d2m-batch').focus();
+  }
+  async function readLinks(force) {
+    if (!BATCH.el) return;
+    const box = BATCH.el.querySelector('#bt-links'), msg = BATCH.el.querySelector('#bt-msg');
+    const links = box.value.split('\n').map(x => x.trim()).filter(Boolean), list = links.join('\n');
+    if (!force && list === BATCH.lastList) return;  // the list read last time: nothing to do
+    if (BATCH.checking) { msg.textContent = 'Wait until the check ends, then read the decks again.'; return; }
+    if (BATCH.building) { msg.textContent = 'Wait until the build ends, then read the decks again.'; return; }
+    if (BATCH.reading) { BATCH.again = { force: !!(force || (BATCH.again && BATCH.again.force)) }; return; }  // read again once this read ends
+    showBatchReport();
+    BATCH.contTable = false;
+    dropFrames();  // the rows are replaced: their frames go too (frame numbers start again; a later Check all makes new ones, WR-01)
+    BATCH.text = box.value; BATCH.lastList = list;
+    if (links.length < 2 || links.length > 5) { BATCH.rows = []; msg.textContent = 'Paste 2 to 5 deck links, one per line.'; render(); return; }
+    const rows = links.map((url, i) => ({ k: i + 1, url, flags: [], reading: true, draft: null, choice: null, buildable: false }));
+    BATCH.rows = rows; BATCH.reading = true; BATCH.el.querySelector('#bt-read').disabled = true;
+    msg.textContent = `Reading ${rows.length} decks…`; render();
+    try {
+      await Promise.all(rows.map(r => readRow(r).catch(e => { r.flags.push(`can't read the deck: ${e.message}`); }).finally(() => { r.reading = false; })));
+      markDuplicates(rows);
+      rows.forEach(r => { r.buildable = !r.flags.length && /^\d{12}$/.test(r.sid || ''); r.choice = r.buildable && r.draft && draftChoices(r) ? 'skip' : null; });
+      const n = rows.filter(r => r.buildable).length;
+      if (BATCH.el && BATCH.rows === rows) BATCH.el.querySelector('#bt-msg').textContent = `${n} of ${rows.length} decks can be built.${n < rows.length ? ' The others are flagged in red.' : ''}`;
+    } finally {
+      BATCH.reading = false;
+      if (BATCH.el) { BATCH.el.querySelector('#bt-read').disabled = false; render(); }
+      const again = BATCH.again; BATCH.again = null;
+      if (again) readLinks(again.force);
+    }
+  }
+  // one row: GETs only (the deck export, the session's details); the deck's plan is kept for the draft look-up and never changed
+  async function readRow(row) {
+    try { deckIdOf(row.url); } catch (e) { row.flags.push('not a Google Slides link'); return; }
+    let slides;
+    try { slides = await readDeck(row.url); } catch (e) { row.flags.push(`can't read the deck: ${e.message}`); return; }
+    const pl = plan(slides);
+    row.pl = pl; row.name = slides.title || ''; row.sid = String(pl.metasessionId || '').trim();
+    row.slides = pl.items.filter(i => i.kind === 's').length; row.questions = pl.items.filter(i => i.kind === 'q').length;
+    if (!/^\d{12}$/.test(row.sid)) { row.flags.push('no session ID on the title slide'); return; }
+    // grade / term: a failed read shows "?" and does not flag the row (the deck's Dry run will show the problem)
+    try { const a = (await api(`/session-metadata?session_id=${row.sid}`)).adminMetadata || {}; row.gradeTerm = a.grade != null && a.grade !== '' ? `${a.grade} / ${a.term ?? '?'}` : '?'; }
+    catch (e) { row.gradeTerm = '?'; }
+    row.draft = await draftMatch(row.sid, pl, row.url);
+    row.waiting = ['built','part-built'].includes(row.draft?.kind) && isWaiting(runsGet()[row.sid]);
+  }
+  // every row that shares its session ID with another row is flagged (all of them, not only the later ones)
+  function markDuplicates(rows) {
+    const by = new Map();
+    for (const r of rows) if (/^\d{12}$/.test(r.sid || '')) { if (!by.has(r.sid)) by.set(r.sid, []); by.get(r.sid).push(r); }
+    for (const list of by.values()) if (list.length > 1) list.forEach(r => r.flags.push('session ID used by another row'));
+  }
+  // The session's draft and whether it was built from this deck (D-11), with the same rule as run() (read only; run() is not
+  // changed): a question's ID is its deck ID, else the ID this browser remembers for its temporary ID, else its 12-digit
+  // temporary ID if QMS already has it. From this deck = no new question left, no more slides than the deck, no question that
+  // isn't in the deck. Known difference: run() also leaves out questions it finds blocked during the run (not in QMS / wrong
+  // subject), which only the run itself knows. Build checks again before it changes anything, so this is never unsafe.
+  async function draftMatch(sid, pl, url) {
+    let s;
+    try { s = await getSession(sid); } catch (e) { return e.status === 404 ? { kind: 'none' } : { kind: 'unknown', error: e.message }; }
+    const items = (s && s.items) || [];
+    if (!items.length) return { kind: 'none' };  // run() treats an empty draft as a new one
+    let mem = {}; try { mem = JSON.parse(localStorage.getItem(`d2m-ids:${sid}:${deckIdOf(url)}`) || '{}') || {}; } catch (e) { mem = {}; }
+    const qs = pl.items.filter(i => i.kind === 'q'), sl = pl.items.filter(i => i.kind === 's');
+    const ids = [];  // a copy: the plan's questions are never changed here
+    for (const q of qs) {
+      let id = q.id || (q.tmp && mem[q.tmp] && mem[q.tmp].id) || null;
+      if (!id && q.tmp && /^\d{12}$/.test(q.tmp)) { const pq = await api(`/fetch-parent-question/${q.tmp}`, undefined, QAT).catch(() => null); if (pq && pq.section_id) id = q.tmp; }
+      ids.push(id);
+    }
+    const newCount = ids.filter(x => !x).length, deckQs = ids.filter(Boolean), deckSet = new Set(deckQs);
+    const inSess = new Set(items.filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
+    const slidesIn = items.filter(x => x.kind === 'slide').length, foreign = [...inSess].filter(id => id && !deckSet.has(id));
+    const qIn = deckQs.filter(id => inSess.has(id)).length;
+    const fromDeck = newCount === 0 && slidesIn <= sl.length && !foreign.length;
+    return { kind: fromDeck ? (qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built') : 'other',
+      slidesIn, slides: sl.length, qIn, qs: deckQs.length, items: items.length, status: s.status || '', by: s.updatedBy || s.createdBy || '', updatedAt: s.updatedAt || '' };
+  }
+  const draftText = d => !d ? '' : (d.kind === 'none' ? 'Draft: none' : d.kind === 'unknown' ? 'Draft: couldn\'t look it up'
+    : d.kind === 'other' ? `Draft: from something else (${d.items} items)` : `Draft: ${d.kind} ${d.slidesIn}/${d.slides} slides, ${d.qIn}/${d.qs} questions`)
+    + (d.status === 'exported' ? ' · exported' : '');
+  // D-12: what can be done with each draft; Skip is always the first and the default
+  const CHOICES = { 'part-built': ['skip', 'continue', 'clear'], built: ['skip', 'continue', 'clear'], other: ['skip', 'clear'], unknown: ['skip'] };
+  const CHOICE_LABEL = { skip: 'Skip', continue: 'Continue', clear: 'Clear &amp; rebuild' };
+  function render() {
+    if (!BATCH.el) return;
+    BATCH.el.querySelector('#bt-gfx').hidden = BATCH.building;
+    const tb = BATCH.el.querySelector('#bt-table tbody');
+    tb.innerHTML = BATCH.rows.map(r => `<tr data-k="${r.k}">
+      <td class="bt-name"><div>${r.reading ? 'Reading…' : esc(r.name || '')}</div><div class="bt-url mono">${esc(r.url)}</div>${r.flags.map(f => `<span class="bt-flag">${esc(f)}</span>`).join('')}</td>
+      <td class="bt-sid mono">${esc(r.sid || '')}</td><td class="bt-gt">${esc(r.gradeTerm || '')}</td>
+      <td class="bt-slides">${r.slides ?? ''}</td><td class="bt-qs">${r.questions ?? ''}</td>
+      <td class="bt-draft-cell">${r.draft ? `<span class="bt-draft">${esc(draftText(r.draft))}</span>${r.waiting ? '<div class="bt-small bt-amber">Waiting for Graphic. Finish it with Continue batch above.</div>' : ''}` : ''}</td>
+      <td class="bt-choice-cell">${r.choice ? `<select class="bt-choice"${BATCH.building ? ' disabled' : ''}>${draftChoices(r).map(c => `<option value="${c}"${c === r.choice ? ' selected' : ''}>${CHOICE_LABEL[c]}</option>`).join('')}</select>` : ''}</td><td class="bt-check">${checkCell(r)}</td><td class="bt-build">${buildCell(r)}</td></tr>`).join('');
+    const any = BATCH.checking > 0, q = s => BATCH.el.querySelector(s);
+    continueControls();
+    q('#bt-check').title = BATCH.contTable ? CONT_TABLE : 'Dry run every deck that can be built, all at once. Nothing is changed.';
+    q('#bt-check').disabled = BATCH.contTable || any || BATCH.reading || BATCH.building || !BATCH.rows.some(r => r.buildable);
+    q('#bt-back').disabled = any || BATCH.reading || BATCH.building;
+    q('#bt-back').title = BATCH.building ? 'Wait until the build ends.' : BACK_TIP;
+    q('#bt-read').disabled = any || BATCH.reading || BATCH.building;
+    const g = buildGate(); q('#bt-build').disabled = !g.ok; q('#bt-build').title = g.why;
+    q('#bt-stopall').hidden = !BATCH.building; q('#bt-keep').hidden = !BATCH.building;
+    q('#bt-links').readOnly = BATCH.building;
+    renderAttn();
+  }
+  function checkCell(r) {
+    if (r.reading) return '';
+    if (r.continuing && !r.graphic && r.b?.state === 'ended') return '';
+    const cls = /^Ready/.test(r.status || '') ? 'ready' : r.status === 'Issues' ? 'issues' : 'busy';
+    const st = r.status ? `<div class="bt-status ${cls}">${esc(r.status)}</div>` : '';
+    const iss = (r.issues || []).map(t => `<div class="bt-issue">${esc(t)}</div>`).join('');
+    const notes = /^Ready/.test(r.status || '') ? (r.notes || []).slice(0, 3).map(t => `<div class="bt-note">${esc(t.length > 90 ? t.slice(0, 89) + '…' : t)}</div>`).join('') : '';
+    const tick = r.status === 'Issues' && r.buildable ? `<label class="bt-anyway-l"><input type="checkbox" class="bt-anyway"${r.anyway ? ' checked' : ''}${BATCH.building ? ' disabled' : ''}> build anyway</label>` : '';
+    const shown = BATCH.shown === r, framed = !!(r.frame && r.frame.isConnected);
+    const acts = `<div class="bt-acts"><button class="bt-recheck"${r.checking || BATCH.reading || BATCH.building ? ' disabled' : ''} title="Read this deck again and Dry run only this deck">Re-check</button>${framed ? `<button class="bt-show" title="Show or hide this deck's own panel and full log">${shown ? 'Hide' : 'Show'}</button>` : ''}</div>`;
+    if (r.continuing) return st + (r.graphic ? graphicItems(r.graphic) : '') +
+      (framed ? '<button class="bt-show">' + (shown ? 'Hide' : 'Show') + '</button>' : '');
+    return st + iss + notes + tick + acts;
+  }
+  // D-14/D-15: one confirm for every session to be cleared, each with its deck name and draft, and the last 4 digits of each.
+  // Resolves true only when every box matches and the button is pressed; Cancel (or Back) resolves false. It never clears
+  // anything itself: Phase 3 wires the true result to the real clear.
+  async function confirmClears(entries) {
+    const all = Array.isArray(entries) ? entries : [];
+    const list = all.filter(e => e && /^\d{12}$/.test(String(e.sid || '')));
+    const el = BATCH.el;
+    if (!el || !list.length) return false;
+    // true must mean every row given was shown and confirmed: a row with no 12-digit session ID, or a session twice, refuses all
+    if (list.length !== all.length || new Set(list.map(e => String(e.sid))).size !== list.length) {
+      const bad = all.length - list.length;
+      el.querySelector('#bt-msg').textContent = bad ? `Nothing to confirm: ${bad} of the ${all.length} rows to clear ${bad > 1 ? 'have' : 'has'} no 12-digit session ID.` : 'Nothing to confirm: the same session ID is in more than one row to clear.';
+      return false;
+    }
+    const old = el.querySelector('#bt-confirm'); if (old) { if (BATCH.cancelConfirm) BATCH.cancelConfirm(); else old.remove(); }
+    let me = ''; try { me = ((await api('/auth/session')).user || {}).email || ''; } catch (e) {}
+    if (BATCH.el !== el) return false;  // the batch page was closed or opened again meanwhile
+    const box = document.createElement('div'); box.id = 'bt-confirm'; box.className = 'cf';
+    box.innerHTML = `<b>Clear these drafts?</b><div>This would delete each session's draft in the Session tool, as its Clear Draft does. <b>It can't be undone.</b> Not touched: the questions in QMS, exported MT packages, and the question IDs this browser remembers.</div><div>Type the last 4 digits of each session ID to confirm.</div>`
+      + (me ? '' : `<div class="warn">⚠ Couldn't check who you are signed in as, so a draft last changed by someone else is not pointed out below.</div>`);
+    const fours = [];
+    for (const e of list) {
+      const sid = String(e.sid), d = e.draft || {}, nSl = d.slidesIn || 0, n = d.items || 0, by = d.by || '';
+      const warns = [];
+      if (d.status === 'exported') warns.push('This draft was <b>exported</b>. The exported MT package stays as it is, but the draft it was made from is lost.');
+      if (by && me && by.toLowerCase() !== me.toLowerCase()) warns.push(`It was last changed by <b>${esc(by)}</b>, not you.`);
+      const one = document.createElement('div'); one.className = 'one';
+      one.innerHTML = `<div><b>${esc(e.name || '(no deck name)')}</b> · session <span class="mono">${esc(sid)}</span></div>
+        <div>${n} item(s): ${nSl} slide(s), ${n - nSl} question(s) · ${esc(d.status || '?')}${by ? ` · last changed by ${esc(by)}` : ''}</div>
+        ${warns.map(x => `<div class="warn">⚠ ${x}</div>`).join('')}`;
+      const four = document.createElement('input'); four.className = 'bt-four'; four.placeholder = 'last 4 digits'; four.maxLength = 4; four.dataset.want = sid.slice(-4);
+      one.appendChild(four); box.appendChild(one); fours.push(four);
+    }
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const cancel = btn('Cancel', null); cancel.id = 'bt-confirm-cancel';
+    const go = btn(`Clear ${list.length} draft${list.length > 1 ? 's' : ''}`, null); go.id = 'bt-confirm-go';
+    go.disabled = true; go.style.background = '#fee2e2'; go.style.color = '#b91c1c';
+    const check = () => { go.disabled = !fours.every(f => f.value.trim() === f.dataset.want); };
+    fours.forEach(f => { f.oninput = check; });
+    acts.appendChild(cancel); acts.appendChild(go); box.appendChild(acts);
+    const main = BATCH.el.querySelector('.main'); main.insertBefore(box, BATCH.el.querySelector('#bt-table'));
+    box.scrollIntoView({ block: 'nearest' });
+    return new Promise(res => {
+      const done = v => { box.remove(); BATCH.cancelConfirm = null; res(v); };
+      BATCH.cancelConfirm = () => done(false);
+      cancel.onclick = () => done(false);
+      go.onclick = () => { if (!go.disabled) done(true); };
+    });
+  }
+  function selection() {
+    return BATCH.rows.map(r => ({ k: r.k, url: r.url, name: r.name || '', sid: r.sid || '', buildable: !!r.buildable, flags: [...r.flags], draft: r.draft ? { ...r.draft } : null, choice: r.choice ?? null,
+      status: r.status || '', issues: [...(r.issues || [])], anyway: !!(r.anyway && r.status === 'Issues' && r.buildable) }));
+  }
+
+  /* ---------- Check all (D-10): each buildable deck dry-run at once by the unchanged engine in its own frame ---------- */
+  // The frame address (gate result, 02-GATE-RESULT.md): a small JSON answer under the Session tool path, so the engine's host / path
+  // check passes and no Session tool app starts in the frame (the app re-saves the last-active session every time it loads).
+  const FRAME_SRC = '/session-authoring-tool/api/auth/session';
+  // Pitfall 1: off-screen with a real size; a hidden frame must never get display none (Chrome stops laying it out)
+  const FRAME_OFF = 'position:fixed;left:-3000px;top:0;width:1200px;height:900px;border:0';
+  const FRAME_ON = 'position:fixed;left:0;right:0;bottom:0;width:100%;height:65vh;z-index:2147483647;border:2px solid #4f46e5;background:#fff';
+  const btWait = ms => new Promise(r => setTimeout(r, ms));  // not sleep(): sleep() follows RUN.stop of this tab
+  const FINISH_LINE = 'Dry run finished. Nothing was sent, published or added.';
+  const LIMIT_MIN = 15;
+  // The frames live in one box on the page body, outside the panel, so they outlive the batch page (Back, then Batch… again).
+  // A frame is never moved after its src is set (moving reloads it).
+  function dropFrames() {
+    if (BATCH.framesEl) BATCH.framesEl.remove();
+    BATCH.framesEl = null; BATCH.shown = null;
+    for (const r of BATCH.rows) r.frame = null;
+  }
+  async function frameFor(row) {
+    const old = row.frame;
+    if (old && old.isConnected && old.contentDocument) return old;
+    if (!BATCH.framesEl || !BATCH.framesEl.isConnected) { const box = document.createElement('div'); box.id = 'd2m-bt-frames'; document.body.appendChild(box); BATCH.framesEl = box; }
+    const f = document.createElement('iframe');
+    f.name = 'd2m-deck-' + row.k;  // before the src: the engine in the frame knows it is a batch frame by this name
+    f.src = FRAME_SRC;
+    f.style.cssText = FRAME_OFF;
+    const loaded = new Promise(r => f.addEventListener('load', r, { once: true }));
+    BATCH.framesEl.appendChild(f); row.frame = f; row.injectError = '';
+    await Promise.race([loaded, btWait(60000)]);
+    // The extension (plan 02-04): the background puts bridge.js and the engine into this frame only (by its name). Tampermonkey
+    // starts the engine in a deck frame by itself, so nothing is asked then. A refusal is not thrown: waitEngine then gives up.
+    if (!VIA_US && document.documentElement.dataset.d2mBridge) {
+      try { const res = await bridgeCall('frame-inject', { name: f.name }, 30000); if (!res || !res.ok) row.injectError = String((res && res.error) || 'no answer'); }
+      catch (e) { row.injectError = String((e && e.message) || e); }
+    }
+    return f;
+  }
+  // the frame's panel, once its engine has started (its Dry run button exists); null after 60 s
+  async function waitEngine(f) {
+    const t0 = Date.now();
+    for (;;) {
+      let R = null; try { const h = f.isConnected && f.contentDocument && f.contentDocument.getElementById('d2m-host'); R = h && h.shadowRoot; } catch (e) {}
+      if (R && R.getElementById('d2m-dryrun')) return R;
+      if (!f.isConnected || Date.now() - t0 > 60000) return null;
+      await btWait(250);
+    }
+  }
+  // the frame's own Dry run of the row's deck: the batch page clicks only Dry run (and Stop after the time limit)
+  async function dryRunIn(row, R, limitMs = LIMIT_MIN * 60000) {
+    const go = R.getElementById('d2m-dryrun'), stop = R.getElementById('d2m-stop');
+    if (go.disabled) return { lines: [], report: [], finished: false, pill: '', refused: true };
+    R.getElementById('d2m-url').value = row.url;
+    go.click();
+    const t0 = Date.now(); let timedOut = false;
+    while (!stop.disabled && row.frame && row.frame.isConnected) {
+      if (!timedOut && Date.now() - t0 > limitMs) { timedOut = true; stop.click(); }
+      if (timedOut && Date.now() - t0 > limitMs + 60000) break;
+      await btWait(500);
+    }
+    return { ...readResult(row, R), timedOut };
+  }
+  function readResult(row, R) {
+    const lines = [...R.querySelectorAll('#d2m-log .d2m-line')].map(d => ({ kind: (/\b(err|warn|ok|h)\b/.exec(d.className) || [])[1] || '', text: d.textContent.replace(/\s+/g, ' ').trim(), box: !!d.querySelector('.d2m-cp') }));
+    let report = [];
+    try { const rep = row.frame.contentWindow.__d2mReport; report = Array.isArray(rep) ? rep.map(x => ({ slide: String(x.slide || ''), what: String(x.what || ''), fix: String(x.fix || '') })) : []; } catch (e) {}
+    const pill = R.getElementById('d2m-ptxt') ? R.getElementById('d2m-ptxt').textContent : '';
+    return { lines, report, finished: lines.some(l => l.text === FINISH_LINE), pill };
+  }
+  // D-05 / D-06: Issues = a report row, an error line, no finish line or a time-out; else Ready (warn lines are notes; the
+  // writer's-report box is a warn line too and is not counted). The run's outcome and the status pill are not used.
+  function verdict(res) {
+    const errs = res.lines.filter(l => l.kind === 'err'), notes = res.lines.filter(l => l.kind === 'warn' && !l.box);
+    const bad = res.report.length > 0 || errs.length > 0 || !res.finished || !!res.timedOut;
+    return { status: bad ? 'Issues' : notes.length ? `Ready – ${notes.length} note${notes.length > 1 ? 's' : ''}` : 'Ready', errs, notes: notes.map(l => l.text) };
+  }
+  // D-08: one short line per problem with its slide numbers, from the frame's report rows
+  const REASONS = [
+    [/^A picture has no ID or link/i, () => 'picture with no ID or link'],
+    [/^Picture IDs the Nagwa library lookup didn't find: (.*)$/i, m => `picture ID not found in the library (${m[1].slice(0, 40)})`],
+    [/^New questions \(section (\d+)\): .*Preview found (\d+) of (\d+), (\d+) with errors/i, m => `Section ${m[1]}: Preview ${m[2]}/${m[3]}, ${m[4]} with errors`],
+    [/^Updated questions \(section (\d+)\): .*Preview found (\d+) of (\d+), (\d+) with errors/i, m => `Section ${m[1]}: updated questions Preview ${m[2]}/${m[3]}, ${m[4]} with errors`],
+    [/^Unknown tag (@\w+)/, m => `unknown tag ${m[1]}`],
+    [/^Tag (\w+) written without its @/, m => `tag ${m[1]} written without its @`],
+    [/^MMT check: (.*)$/i, m => `MMT check: ${m[1].replace(/^Slide \d+:\s*/i, '').slice(0, 50)}`],
+    [/audio_script/i, () => 'audio_script'],
+    [/not found in QMS/i, () => 'question not found in QMS'],
+    [/session will refuse it|blocked/i, () => 'question the session will refuse'],
+  ];
+  function summarise(report, errs, res) {
+    const groups = new Map();
+    for (const r of report) {
+      let reason = '';
+      for (const [re, f] of REASONS) { const m = re.exec(r.what); if (m) { reason = f(m); break; } }
+      if (!reason) reason = r.what.length > 60 ? r.what.slice(0, 59) + '…' : r.what;
+      if (!groups.has(reason)) groups.set(reason, []);
+      if (r.slide && !groups.get(reason).includes(r.slide)) groups.get(reason).push(r.slide);
+    }
+    const out = [...groups].map(([reason, sl]) => sl.length ? `${sl.length > 1 ? 'Slides' : 'Slide'} ${sl.sort((a, b) => a - b).join(', ')}: ${reason}`
+      : /^Section \d+:/.test(reason) ? reason : `Whole deck: ${reason}`);
+    if (errs.length) out.push(errs[0].text.length > 60 ? errs[0].text.slice(0, 59) + '…' : errs[0].text);
+    if (res.timedOut) out.push(`Didn't finish in ${LIMIT_MIN} minutes`);
+    else if (!res.finished) out.push('Didn\'t finish');
+    return out;
+  }
+  // every buildable row at once (D-10); a flagged row is not checked (D-07)
+  async function checkRows(list) {
+    showBatchReport();
+    for (const r of list) if (!r.buildable && !r.reading) { r.status = `Not checked${r.flags.length ? ': ' + r.flags.join('; ') : ''}`; r.issues = []; r.notes = []; r.anyway = false; }
+    const todo = list.filter(r => r.buildable && !r.checking);
+    for (const r of todo) Object.assign(r, { checking: true, status: 'Checking…', issues: [], notes: [], anyway: false, result: null, stale: false, b: null });  // a new check: Build all may build the row again
+    BATCH.checking += todo.length; render();
+    await Promise.all(todo.map(r => checkOne(r)
+      .catch(e => { r.status = 'Issues'; r.issues = [`The check failed: ${String(e && e.message || e).slice(0, 60)}`]; })
+      .finally(() => { r.checking = false; BATCH.checking--; render(); })));
+  }
+  async function checkOne(r) {
+    const f = await frameFor(r);
+    const R = await waitEngine(f);
+    if (!R) { r.status = 'Issues'; r.issues = [`the tool did not start in its frame${r.injectError ? ` (${r.injectError.slice(0, 60)})` : ''}`]; return; }
+    const res = await dryRunIn(r, R);
+    if (res.refused) { r.status = 'Issues'; r.issues = ['the frame was busy with another run']; return; }
+    const v = verdict(res);
+    r.result = res; r.status = v.status; r.notes = v.notes; r.issues = v.status === 'Issues' ? summarise(res.report, v.errs, res) : [];
+  }
+  // D-09: read that deck again, flag duplicates again over every row, then Dry run only that deck
+  async function recheck(r) {
+    if (r.checking || BATCH.reading || BATCH.building) return;
+    showBatchReport();
+    Object.assign(r, { flags: [], reading: true, draft: null, choice: null, buildable: false, status: '', issues: [], notes: [], anyway: false, checking: true });
+    BATCH.checking++; render();
+    try { await readRow(r).catch(e => { r.flags.push(`can't read the deck: ${e.message}`); }); }
+    finally { r.reading = false; r.checking = false; BATCH.checking--; }
+    for (const x of BATCH.rows) x.flags = x.flags.filter(f => f !== 'session ID used by another row');
+    markDuplicates(BATCH.rows);
+    for (const x of BATCH.rows) {
+      x.buildable = !x.flags.length && /^\d{12}$/.test(x.sid || '');
+      const ch = x.buildable && x.draft && draftChoices(x);
+      x.choice = ch ? (x.choice && ch.includes(x.choice) ? x.choice : 'skip') : null;
+    }
+    render();
+    await checkRows([r]);
+  }
+  // D-02: one deck's own panel and full log on screen (one at a time); the frame only changes style, it is never moved
+  function showFrame(r) {
+    const f = r.frame; if (!f || !f.isConnected) return;
+    if (BATCH.shown === r) { f.style.cssText = FRAME_OFF; BATCH.shown = null; }
+    else { if (BATCH.shown && BATCH.shown.frame) BATCH.shown.frame.style.cssText = FRAME_OFF; f.style.cssText = FRAME_ON; BATCH.shown = r; }
+    render();
+  }
+
+  /* ---------- Build all (Phase 3) ---------- */
+  // Every selected row (buildable, not on Skip) builds at once, each in its own deck frame running the unchanged engine
+  // (BUILD-01). The batch page clicks the frame's hidden Build and answers its prompts from outside, by the label of the primary
+  // button the frame shows (PROMPTS): the building steps are answered (D-01, D-11, D-12); each live step parks the deck until one
+  // OK per step type releases every deck waiting there (BUILD-02, D-02, D-05); a Retry or a label it doesn't know Stops only that
+  // deck (D-13, D-14). A deck's status is read from its frame (log lines, prompt, steps), never from the engine's run outcome.
+  // One row per prompt label: [label, class, what]. auto = answered Continue; ok = waits for the OK of its type (send, publish,
+  // graphic, export); wait = waits for Mohamed to publish in QMS; stop = Stops the deck (what = the reason); retry = an attempt()
+  // failure. Anchored and case-sensitive: a label not in the table (a newer engine) Stops the deck (D-13).
+  const PROMPTS = [
+    [/^Continue: build anyway$/, 'auto', 'anyway'], [/^Continue: start$/, 'auto', 'start'], [/^Continue: continue this session$/, 'auto', 'continue'],
+    [/^Continue: generate audio$/, 'auto'], [/^Continue: add sections$/, 'auto', 'sections'], [/^Continue: retry with session details$/, 'auto'],
+    [/^Continue: build slides$/, 'auto'], [/^Continue: add questions$/, 'auto'], [/^Continue: save order & notes$/, 'auto'],
+    [/^Continue: set the title$/, 'auto'], [/^Continue: write IDs into the deck$/, 'auto', 'needs:send'],
+    [/^Continue: reserve IDs$/, 'ok', 'send'], [/^Continue: send \d+ to QMS$/, 'ok', 'send'],
+    [/^Continue: move \d+ question\(s\)$/, 'ok', 'send'], [/^Continue: send \d+ update\(s\)$/, 'ok', 'send'],
+    [/^Continue: publish it for me$/, 'ok', 'publish'], [/^Continue: send to Graphic$/, 'ok', 'graphic'], [/^Continue: export MT package$/, 'ok', 'export'],
+    [/^I published them, continue$/, 'wait', 'new'], [/^Check again$/, 'wait', 'new-again'],
+    [/^I published the move, continue$/, 'wait', 'move'], [/^I published the updates, continue$/, 'wait', 'updates'],
+    [/^Continue: fetch images$/, 'stop', 'sent to Graphic earlier: finish it with Continue batch.'],
+    [/^Retry: (.+)$/, 'retry'],
+  ];
+  function classify(label) {
+    for (const [re, cls, x] of PROMPTS) { const m = re.exec(label); if (m) return { cls, x, m, label }; }
+    return { cls: 'unknown', label };
+  }
+  const OK_TYPES = ['send', 'publish', 'graphic', 'export'];  // pipeline order
+  const OK_NAME = { send: 'Send to QMS', publish: 'Publish', graphic: 'Send to Graphic', export: 'Export' };
+  const OK_BTN = { send: 'Send to QMS', publish: 'Publish the jobs', graphic: 'Send to Graphic', export: 'Export MT packages' };
+  const DONE_LINE = 'Export finished and published.';
+  const GFX_LINE = /^Stopped before Export because some (images|questions) are waiting for Graphic\.$/;
+  const BACK_TIP = 'Close the batch page and go back to the single-deck panel (the rows are kept)';
+  // D-15: Build all needs every row to build to have a Check all / Re-check result: Ready, Ready – n notes, or Issues with build
+  // anyway ticked. A row built in an earlier batch needs a new check first (its draft no longer matches its check).
+  const checkedOk = r => !r.stale && (/^Ready/.test(r.status || '') || (r.status === 'Issues' && !!r.anyway));
+  function buildGate() {
+    if (BATCH.contTable) return {ok:false, why:BATCH.building ? 'The batch is running.' : CONT_TABLE};
+    if (BATCH.building) return { ok: false, why: 'The batch is building.' };
+    if (BATCH.checking || BATCH.reading) return { ok: false, why: 'Wait until the check ends.' };
+    const sel = selection().filter(e => e.buildable && e.choice !== 'skip');
+    if (!sel.length) return { ok: false, why: 'No deck to build: every row is on Skip or can\'t be built.' };
+    if (!sel.every(e => checkedOk(BATCH.rows.find(r => r.k === e.k)))) return { ok: false, why: 'Check all first: every deck to build needs a Ready result, or Issues with build anyway ticked.' };
+    return { ok: true, why: 'Build every deck that is not on Skip, all at once, each on its own session. Live steps wait for one OK per step type.' };
+  }
+  const nDecks = n => `${n} deck${n === 1 ? '' : 's'}`;
+  // D-16 / D-18 / Pitfall 6 copy (UI-SPEC Row States, Copywriting)
+  const DRIFT = 'draft changed since the check – Re-check';
+  const CAME_BACK = 'draft came back after Clear. Clear it again with Clear draft…, then rebuild.';
+  const CLEAR_SETTLE_MS = 5000;  // D-18: the short wait after the clears, before each cleared session is checked again
+  const REPORT_KEY = 'd2m-batch-report';
+  const REPORT_FIELDS = 'deck deck_link session_id grade_term status stopped_at reason graphic_done package_validation issues issue_text date_time'.split(' ');
+  const REPORT_STATES = ['Exported', 'Waiting for Graphic', 'Stopped', 'Skipped'];
+  function localMinute(time) {
+    const d = new Date(time), pad = x => String(x).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function reportRow(r) {
+    const b = r.b, grade = /^([^?]+) \/ ([^?]+)$/.exec(r.gradeTerm);
+    const status = ({done:'Exported', graphic:'Waiting for Graphic', skipped:'Skipped'})[b.end] || 'Stopped';
+    return {
+      deck:r.name || '', deck_link:r.url, session_id:/^\d{12}$/.test(r.sid) ? r.sid : '',
+      grade_term:grade ? 'Grade ' + grade[1] + ', Term ' + grade[2] : 'unknown', status,
+      stopped_at:status === 'Stopped' ? b.status.replace(/^Stopped(?: at |: )/, '') : '',
+      reason:b.reason || (status === 'Exported' ? '' : b.detail || ''), graphic_done:b.graphicDone || '',
+      package_validation:b.validation || 'not exported', issues:b.count || '', issue_text:(b.issues || []).join(' | '),
+      date_time:localMinute(b.endedAt)
+    };
+  }
+  function readBatchReport() {
+    try {
+      const p = JSON.parse(localStorage.getItem(REPORT_KEY));
+      if (p?.version !== 1 || !['build','continue'].includes(p.kind) || !Number.isSafeInteger(p.endedAt) ||
+          !Number.isFinite(new Date(p.endedAt).getTime()) || !Array.isArray(p.rows) || !p.rows.length) return;
+      if (p.rows.every(r => r && REPORT_FIELDS.every(k => typeof r[k] === 'string') && REPORT_STATES.includes(r.status) &&
+          /^(\d{12})?$/.test(r.session_id) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(r.date_time) &&
+          (r.status === 'Exported' ? ['VALID','VALID, API checks not run','INVALID','not checked'].includes(r.package_validation) :
+           r.package_validation === 'not exported') &&
+          (r.package_validation === 'INVALID' ? /^\d+$/.test(r.issues) : r.issues === (r.package_validation.startsWith('VALID') ? '0' : '')))) return p;
+    } catch (_) { /* Storage may be unavailable. */ }
+  }
+  function reportSummary(rows) {
+    const notes = [['INVALID','package INVALID'],['not checked','package not checked'],['VALID, API checks not run','with API checks not run']]
+      .map(([value,label]) => [rows.filter(r => r.package_validation === value).length,label])
+      .filter(([n]) => n).map(([n,label]) => n + ' ' + label);
+    return REPORT_STATES.map(status => {
+      const n = rows.filter(r => r.status === status).length;
+      const name = status[0].toLowerCase() + status.slice(1);
+      return n ? n + ' ' + name + (status === 'Exported' && notes.length ? ' (' + notes.join(', ') + ')' : '') : '';
+    }).filter(Boolean).join(', ') + '.';
+  }
+  function reportCsv(rows) {
+    const quote = value => '"' + value.replace(/^(?=\s*[=+@-])/, "'").replace(/"/g,'""') + '"';
+    return '\uFEFF' + [REPORT_FIELDS, ...rows.map(r => REPORT_FIELDS.map(k => r[k]))].map(row => row.map(quote).join(',')).join('\r\n');
+  }
+  function showBatchReport(current = false) {
+    const bar = BATCH.el?.querySelector('#bt-report');
+    if (!bar) return;
+    if (!current && !BATCH.unsaved) BATCH.report = readBatchReport() || BATCH.report;
+    const p = BATCH.report;
+    if (!p) return;
+    const date = new Date(p.endedAt), minute = localMinute(p.endedAt);
+    const stamp = date.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}) + ' ' + minute.slice(-5);
+    bar.hidden = false;
+    bar.textContent = (current ? '' : 'Last batch report, ' + stamp + ': ') + reportSummary(p.rows)
+      + (BATCH.unsaved ? " This report couldn't be kept in this browser. Download it now." : '');
+    const link = document.createElement('a');
+    link.download = 'batch_report_' + minute.replace(' ','_').replace(':','') + '.csv';
+    link.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(reportCsv(p.rows));
+    link.textContent = 'Download report (CSV)';
+    bar.append(link);
+  }
+  function completeReport(kind, rows) {
+    BATCH.report = {version:1, kind, endedAt:Date.now(), rows:rows.map(reportRow)};
+    BATCH.unsaved = false;
+    try { localStorage.setItem(REPORT_KEY, JSON.stringify(BATCH.report)); }
+    catch (_) { BATCH.unsaved = true; }
+    showBatchReport(true);
+  }
+  const notStarted = (r, detail) => { r.b = { state: 'ended', end: 'not-started', endedAt:Date.now(), status: 'Stopped: not started', cls: 'stopped', detail }; };
+  // Press Build all (UI-SPEC Interaction Contract): D-15 gate → D-16 re-read of every selected draft → Pitfall 6 guard → the one
+  // Clear confirm (Cancel: nothing starts) → the Clear rows cleared one after another (D-17) → a short wait and the 404 check of
+  // every cleared session (D-18) → every remaining deck starts together. The page's only POST is the confirmed delete.
+  async function buildAll(continuing = false) {
+    if (!BATCH.el || BATCH.building || (!continuing && !buildGate().ok)) return;
+    RUN.stop = false;  // as openBatch: a Stop pressed earlier in this tab would make the page's reads fail
+    const todo = BATCH.rows.filter(r => r.buildable && r.choice !== 'skip'), skipped = BATCH.rows.filter(r => r.buildable && r.choice === 'skip');
+    showBatchReport();
+    BATCH.building = true; BATCH.build = { kind: continuing ? 'continue' : 'build', grants: new Map(), okd: {}, open: {}, releasing: {}, titleWas: document.title, alerts: [], waitList: [] };
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    try { if (Audio) BATCH.build.audio = new Audio(); } catch (_) { /* sound is optional */ }
+    for (const r of BATCH.rows) r.b = null;
+    for (const r of skipped) r.b = { state: 'ended', end: 'skipped', endedAt:Date.now(), status: 'Skipped', cls: 'off', detail: '' };
+    for (const r of todo) r.b = { facts: checkFacts(r), state: 'starting', status: 'Starting…', cls: 'run', detail: '' };
+    BATCH.el.querySelector('#bt-msg').textContent = 'Checking the drafts again…';
+    render();
+    let cancelled = false;
+    try {
+      if (continuing) {
+        await Promise.all(todo.map(r => {
+          const stopped = new Promise(resolve => { r.b.cancelCheck = resolve; });
+          return Promise.race([continueOne(r), stopped]);
+        }));
+        return;
+      }
+      // D-16: GETs only; a row whose draft is not the one its check saw is not started (the others go ahead)
+      await Promise.all(todo.map(async r => {
+        const d = await draftMatch(r.sid, r.pl, r.url).catch(e => ({ kind: 'unknown', error: e.message }));
+        if (!canStop(r.b)) return;
+        const was = r.draft || {};
+        if (d.kind === 'unknown' || ['kind', 'slidesIn', 'qIn', 'items'].some(k => d[k] !== was[k])) notStarted(r, DRIFT);
+      }));
+      // Pitfall 6: this tab's own Session tool app may save its copy of the session it has open
+      const open = openSessionId();
+      for (const r of todo) if (open && canStop(r.b) && r.sid === open)
+        notStarted(r, `this tab has session …${r.sid.slice(-4)} open in the Session tool: open another session, reload, then Build all`);
+      render();
+      const clears = todo.filter(r => canStop(r.b) && r.choice === 'clear');
+      if (clears.length) {
+        const sel = selection();
+        if (!await confirmClears(clears.map(r => sel.find(e => e.k === r.k)))) { cancelled = true; return; }
+        // D-17: one after another, never at once; a failed clear Stops only its deck
+        for (const r of clears) {
+          if (!canStop(r.b)) continue;
+          Object.assign(r.b, { state: 'clearing', status: 'Clearing…', cls: 'run', detail: '', step: 'Clear' });
+          render();
+          try { await clearOne(r); r.b.cleared = true; }
+          catch (e) {
+            if (r.b.state === 'clearing') endDeck(r, { end: 'stopped', status: 'Stopped at Clear', cls: 'stopped', detail: `${String((e && e.message) || e).replace(/[.\s]+$/, '')}. The other decks still start.` });
+            continue;
+          }
+          if (r.b.state === 'clearing') Object.assign(r.b, { state: 'starting', status: 'Starting…', cls: 'run', step: null });
+          render();
+        }
+        // D-18 (no reload): after a short wait every cleared session must still answer 404 before its deck starts
+        const cleared = clears.filter(r => r.b.cleared && canStop(r.b));
+        if (cleared.length) {
+          await btWait(CLEAR_SETTLE_MS);
+          for (const r of cleared) {
+            if (!canStop(r.b)) continue;
+            const gone = await goneNow(r.sid).catch(e => e);
+            if (gone !== true && canStop(r.b)) endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: gone === false ? CAME_BACK : String((gone && gone.message) || gone) });
+          }
+        }
+      }
+      const go = todo.filter(r => canStop(r.b));
+      barrier();
+      await Promise.all(go.map(r => driveDeck(r).catch(e => endDeck(r, { end: 'stopped', status: `Stopped at ${r.b.step || 'start'}`, cls: 'stopped', detail: String((e && e.message) || e) }))));
+    } catch (e) {
+      for (const r of todo) if (canStop(r.b)) endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: String((e && e.message) || e) });
+    } finally {
+      BATCH.building = false;
+      document.title = BATCH.build.titleWas;
+      try { BATCH.build.audio?.close?.()?.catch?.(() => {}); } catch (_) { /* already closed */ }
+      BATCH.build.audio = null;
+      if (cancelled) {
+        // Cancel: nothing was cleared or started. The Not started rows keep their reason; a drifted one needs a Re-check.
+        for (const r of BATCH.rows) if (!(r.b && r.b.end === 'not-started')) r.b = null; else if (r.b.detail === DRIFT) r.stale = true;
+        if (BATCH.el) BATCH.el.querySelector('#bt-msg').textContent = 'Nothing was cleared or started.';
+        render();
+      } else {
+        for (const r of todo) r.stale = true;  // UI-SPEC Open Item 6: Build all again needs a new Check all / Re-check
+        for (const r of BATCH.rows) if (!r.b) notStarted(r, "can't be built: " + r.flags.join('; '));
+        completeReport(BATCH.build.kind, BATCH.rows);
+        refreshWaiting(true);
+        if (BATCH.el) BATCH.el.querySelector('#bt-msg').textContent = 'Batch ended.';
+        barrier();
+      }
+    }
+  }
+  // D-17: the first half of single-deck Clear draft (doClear): delete, the 404 check, the cleared run record. Not the after-clear
+  // note and not the reload (D-18); the question IDs this browser remembers are kept.
+  async function clearOne(r) {
+    await api('/new-session/delete', { sessionId: r.sid });
+    if (!await goneNow(r.sid)) throw new Error(`the Session tool still has a draft for ${r.sid} after Clear`);
+    runSave(r.sid, { cleared: true, exported: false, stage: null, outcome: 'cleared', graphicSent: null, graphicFetched: null, graphicSlides: null, deck: r.url });
+  }
+  async function goneNow(sid) {
+    try { await getSession(sid); return false; } catch (e) { if (e.status === 404) return true; throw e; }
+  }
+  // D-18 in a deck cleared by this batch: before 'start' the session must still answer 404; before 'add sections' (run() has
+  // opened it by then: RESEARCH Pitfall 4) it must hold no item and no section the deck doesn't add. Else the deck Stops.
+  async function clearedCheck(r, x, p) {
+    const b = r.b, step = x === 'start' ? 'start' : 'add sections';
+    let fine = false, why = CAME_BACK;
+    try {
+      if (x === 'start') fine = await goneNow(r.sid);
+      else {
+        const s = await getSession(r.sid), mine = new Set(((r.pl && r.pl.sections) || []).map(t => String(t.sectionId)));
+        fine = !((s && s.items) || []).length && ((s && s.sections) || []).every(t => mine.has(String(t.sectionId)));
+      }
+    } catch (e) { why = `couldn't check that the draft stayed cleared: ${String((e && e.message) || e).replace(/[.\s]+$/, '')}.`; }
+    if (!canStop(b) || b.seen !== p) return;  // stopped meanwhile, or the frame moved on
+    if (!fine) return stopDeck(r, step, why);
+    if (primaryOf(b.R) === p) p.click();
+  }
+  const hasGrant = (r, t) => { const g = BATCH.build && BATCH.build.grants.get(r.k); return !!(g && g.has(t)); };
+  const primaryOf = R => [...R.querySelectorAll('#d2m-actions .d2m-btn.primary')].pop() || null;  // ask() appends it last
+  // one deck: its frame's Build, then every prompt answered, parked or stopped until the frame's run ends
+  async function driveDeck(r) {
+    const b = r.b;
+    const f = await frameFor(r);
+    if (!canStop(b)) return;
+    const R = await waitEngine(f);
+    if (!canStop(b)) return;
+    if (!R) return endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: `the tool did not start in its frame${r.injectError ? ` (${r.injectError})` : ''}` });
+    const go = R.getElementById('d2m-build'), stop = R.getElementById('d2m-stop');
+    if (go.disabled || !stop.disabled) return endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: 'the frame was busy with another run' });
+    // UI-SPEC safety rule: while the batch drives the frame, its own action row is hidden, so Show is read-only
+    const st = f.contentDocument.createElement('style'); st.id = 'd2m-batch-drive'; st.textContent = '#d2m-actions{display:none!important}'; R.appendChild(st);
+    Object.assign(b, { f, R, stop, seen: null, at: null, ran: false });
+    R.getElementById('d2m-url').value = r.url;
+    b.previousValidation = f.contentWindow.__d2m?.validation;
+    b.onStop = () => { b.frameStopped = true; snapshotStop(r); };
+    stop.addEventListener('click', b.onStop, true);
+    return new Promise(resolve => {
+      b.resolve = resolve;
+      const tick = () => driveTick(r);
+      b.mo = new f.contentWindow.MutationObserver(tick);  // the frame's DOM changes drive the batch (timers are throttled in hidden tabs)
+      b.mo.observe(R, { childList: true, subtree: true, characterData: true });
+      b.poll = setInterval(tick, 2000);  // safety net only
+      go.click();
+      tick();
+    });
+  }
+  function driveTick(r) {
+    const b = r.b; if (!b || b.state === 'ended' || !b.R) return;
+    const R = b.R;
+    if (!b.f.isConnected) return finishDeck(r);
+    if (!b.stop.disabled) b.ran = true; else if (b.ran) return finishDeck(r);  // the run has ended
+    const p = primaryOf(R);
+    if (b.stopping) { if (p && p !== b.seen) { b.seen = p; clickStop(R); } return; }
+    const stage = R.querySelector('#d2m-steps .step.on')?.dataset.k;
+    if (stage !== b.stage) { b.stage = stage; barrier(); }
+    // the frame's current prompt decides the state: a prompt answered elsewhere un-parks the deck
+    if ((b.state === 'parked' || b.state === 'wait') && p !== b.at) { Object.assign(b, { state: 'building', at: null, type: null }); barrier(); }
+    if (p && p !== b.seen) { b.seen = p; onPrompt(r, classify(p.textContent.trim()), p); }  // once per prompt element, never per label
+    if ((b.state === 'starting' || b.state === 'building') && b.ran) {
+      const cap = `${R.getElementById('d2m-cap1').textContent} ${R.getElementById('d2m-cap2').textContent}`.trim(), on = R.querySelector('#d2m-steps .step.on');
+      Object.assign(b, { state: 'building', status: 'Building', cls: 'run', detail: cap || (on ? STAGE_NAME(on.dataset.k) : '') });
+    }
+    showRow(r);
+  }
+  function onPrompt(r, c, p) {
+    const b = r.b, name = c.cls === 'ok' ? OK_NAME[c.x] : c.label.replace(/^(Continue|Retry): /, '');
+    if (r.continuing) {
+      if (c.x === 'anyway') return stopDeck(r, 'build anyway', 'MMT issues found. Finish it with Continue…, where you can choose build anyway.');
+      if (c.x === 'graphic') return stopDeck(r, 'send to Graphic', 'this browser has no record that it was sent to Graphic. Nothing was sent.');
+      if (c.label === 'Continue: fetch images') { b.step = 'fetch images'; p.click(); return; }
+      if (c.x === 'start' && openSessionId() === r.sid) return stopDeck(r, 'start', continueRefusal(r));
+    }
+    if (c.cls === 'auto') {
+      // D-10: the MMT checkpoint goes on for a Ready row or an Issues row with build anyway ticked
+      if (c.x === 'anyway' && !(/^Ready/.test(r.status || '') || (r.status === 'Issues' && r.anyway))) return stopDeck(r, 'build anyway', 'MMT issues found: Re-check and tick build anyway.');
+      if (c.x === 'start' || c.x === 'continue') {
+        // WR-04: the frame reads the session from the deck at build time; it must be the row's session (the one Check all read,
+        // cleared, checked for duplicates and D-18), else the deck Stops before it opens anything
+        const box = [...b.R.querySelectorAll('#d2m-log .d2m-cp')].pop()?.textContent || '';
+        const m = (c.x === 'start' ? /open session (\d{12})\b/ : /found session (\d{12})\b/).exec(box);
+        if (!m || m[1] !== r.sid) return stopDeck(r, name, `the deck now names session ${m ? '…' + m[1].slice(-4) : '?'}, not …${String(r.sid).slice(-4)} from the check – Re-check`);
+      }
+      if (b.cleared && (c.x === 'start' || c.x === 'sections')) { b.step = name; clearedCheck(r, c.x, p); return; }  // D-18
+      if (c.x === 'continue' && b.cleared) return stopDeck(r, 'continue this session', CAME_BACK);
+      if (c.x === 'continue' && !r.continuing && r.choice !== 'continue') return stopDeck(r, 'continue this session', DRIFT);
+      if (c.x === 'needs:send' && !hasGrant(r, 'send')) return stopDeck(r, 'write IDs into the deck', 'the new IDs came back without a Send to QMS OK: finish it with Continue….');  // D-04
+      b.step = name; p.click(); return;
+    }
+    if (c.cls === 'ok') {
+      b.step = name;
+      if (c.x === 'send') {
+        const live = sendPrompt(b, c.label);
+        if (!live || !live.n) return stopDeck(r, name, 'Cannot verify the Send count. Re-check the deck.');
+        // A later prompt means the previous job finished. Reservation alone is not a send.
+        if (b.send && !b.send.reserve) (b.sent ||= new Set()).add(b.send.section || b.send.kind);
+        b.send = live;
+        if (live.section) b.sendSection = live.section;
+        if (b.approvedSends?.get(live.section || live.kind) !== live.n) BATCH.build.grants.get(r.k)?.delete('send');
+      }
+      if (hasGrant(r, c.x)) {
+        const q = BATCH.build.releasing[c.x];
+        if (!serialOK(c.x) || q?.active === r) { p.click(); return; }
+        const pending = q || (BATCH.build.releasing[c.x] = { rows: [], lines: new Map() });
+        pending.rows.push(r);
+        pending.lines.set(r.k, `${shortName(r)}: ${sendOffer(b).text}`);
+      }
+      Object.assign(b, { state: 'parked', type: c.x, at: p }); barrier(); return;
+    }
+    if (c.cls === 'wait') return publishWait(r, c.x, p);
+    if (c.cls === 'stop') return stopDeck(r, name, c.x);
+    if (c.cls === 'retry') {  // D-14: no Retry in a batch
+      // attempt() places optional single-deck instructions after the first line break.
+      const err = [...b.R.querySelectorAll('#d2m-log .d2m-line.err')].pop()?.cloneNode(true);
+      if (err) {
+        const br = err.querySelector('br');
+        if (br) { while (br.nextSibling) br.nextSibling.remove(); br.remove(); }
+      }
+      const why = (err?.textContent.trim() || `${c.m[1]} failed`).replace(/[.:]$/, '');
+      if (c.m[1].startsWith('Preview the new questions')) return stopDeck(r, 'Preview', `${why}. Fix the questions in the deck, then Re-check.`);
+      return stopDeck(r, c.m[1], `${why}. Finish it with Continue… after fixing the cause.`);
+    }
+    return stopDeck(r, 'an unknown checkpoint', `${c.label}. This version of the batch doesn't know this step; finish the deck with Continue….`, `stopped at an unknown checkpoint: ${c.label}`);  // D-13
+  }
+  const canStop = b => !!b && !['ended', 'stopping'].includes(b.state);
+  function currentStep(r) {
+    const b = r.b;
+    if (b.state === 'wait') return 'Publish in QMS';
+    if (b.type) return b.type === 'graphic' ? 'Graphic' : OK_NAME[b.type];
+    if (b.stage === 'qms') {
+      if (/^Preparing .*new question/.test(b.detail || '')) return 'Preview';
+      return b.step === 'Publish' ? 'Publish' : 'Send to QMS';
+    }
+    return ({ sections: 'add sections', slides: 'build slides', questions: 'add questions',
+      order: 'save order & notes', export: 'Export', validate: 'Export' })[b.stage] || b.step || 'start';
+  }
+  // RESEARCH Pattern 5: the frame's own Stop, then Stop on every prompt until its run ends (ask() doesn't follow a Stop, and
+  // writing IDs into the deck goes on to the next prompt after one). Nothing but Stop is clicked in that frame from now on.
+  function stopDeck(r, step, detail, reason) {
+    const b = r.b; if (!b || b.state === 'ended' || b.stopping) return;
+    snapshotStop(r);
+    b.stopping = { step, detail, reason: reason || detail };
+    for (const q of Object.values(BATCH.build.releasing)) {
+      q.rows = q.rows.filter(x => x !== r);
+      q.lines.delete(r.k);
+    }
+    Object.assign(b, { state: 'stopping', status: 'Stopping…', cls: 'stopped', detail, at: null, type: null });
+    barrier();
+    if (!b.stop || b.stop.disabled) return finishDeck(r);
+    b.stop.click();
+    clickStop(b.R);
+  }
+  function clickStop(R) {
+    const s = [...R.querySelectorAll('#d2m-actions button.d2m-btn')].find(x => !x.classList.contains('primary') && x.textContent.trim() === 'Stop');
+    if (s) s.click();
+  }
+  function packageVerdict(r, text) {
+    return text.map(t => /^Validation of (\d{12}|package): (VALID|INVALID, (\d+) issue\(s\)) · PDF pages /.exec(t))
+      .find(m => m && (m[1] === r.sid || m[1] === 'package'));
+  }
+  function packageEvidence(r, lines) {
+    const b = r.b, text = lines.map(l => l.text), start = text.lastIndexOf(DONE_LINE);
+    if (start < 0) return null;
+    const after = text.slice(start + 1);
+    const verdict = packageVerdict(r, after);
+    const offline = after.some(t => /^API checks not run \(/.test(t));
+    let validation = 'not checked', count = '', issues = [], reason = '', detail = '', cls = 'wait';
+    if (verdict && !b.interrupted) {
+      if (verdict[2] === 'VALID') {
+        validation = offline ? 'VALID, API checks not run' : 'VALID';
+        count = '0';
+        if (offline) detail = 'Only the offline checks ran. Details under Show.';
+        else cls = 'done';
+      } else {
+        validation = 'INVALID'; count = verdict[3]; cls = 'invalid';
+        const w = b.f.contentWindow, result = w?.__d2m?.validation;
+        if (result && result !== b.previousValidation && result.status === 'invalid' && (!result.session_id || result.session_id === r.sid)) {
+          const rows = w.MTValidate ? w.MTValidate.issueRows(result) : result.errors.map(message => ({ message }));
+          issues = rows.map(x => x.stage ? x.stage + ': ' + x.message : String(x.message));
+        }
+      }
+    } else {
+      const failure = after.map(t => /^Could not download the MT package to validate it \((.*)\)\. Download/.exec(t)).find(Boolean);
+      reason = b.interrupted ? 'stopped before the check ended' : failure ? "the package couldn't be downloaded (" + failure[1] + ')' :
+        after.some(t => /^The validator is not loaded\./.test(t)) ? 'the validator is not loaded' : 'no result from the check';
+      detail = reason + '. Download the package and use “Validate an MT zip…”.';
+    }
+    if (b.stopping || b.frameStopped) {
+      const note = 'Stopped after the Export: ' + (b.stopping?.detail || 'stopped by you');
+      reason = [reason, note].filter(Boolean).join('. ');
+      detail = [detail, note].filter(Boolean).join(' ');
+    }
+    const suffix = cls === 'invalid' ? ', ' + count + (count === '1' ? ' issue' : ' issues') : '';
+    return { end:'done', status:'Exported – package ' + validation + suffix, cls, detail, validation, count, issues, reason };
+  }
+  function snapshotStop(r) {
+    const b = r.b;
+    if (!b.R || b.interrupted != null) return;
+    const lines = readResult(r, b.R).lines, i = lines.findIndex(l => l.text === DONE_LINE);
+    b.interrupted = i < 0 || !packageVerdict(r, lines.slice(i + 1).map(l => l.text));
+  }
+  function finishDeck(r) {
+    const b = r.b; if (!b || b.state === 'ended') return;
+    const lines = b.R ? readResult(r, b.R).lines : [], s = b.stopping;
+    const exported = packageEvidence(r, lines);
+    if (exported) return endDeck(r, exported);
+    if (lines.some(l => GFX_LINE.test(l.text))) return endDeck(r, { end:'graphic', status:'Waiting for Graphic', cls:'wait', detail:'Finish it later with Continue batch.' });
+    const fetch = lines.find(l => /^Stopped before Export: /.test(l.text));
+    if (fetch) {
+      const why = fetch.text.slice('Stopped before Export: '.length).replace(/\. Press Continue again later\.$/, '');
+      if (/picture\(s\) are still waiting for Graphic|template slides have no picture yet/.test(why))
+        return endDeck(r, { end:'graphic', status:'Waiting for Graphic', cls:'wait', detail:why });
+      return endDeck(r, { end:'stopped', status:'Stopped at fetch images', cls:'stopped', detail:why + '. Finish it with Continue… after fixing the cause.' });
+    }
+    if (lines.some(l => /^Exporting…/.test(l.text))) {
+      const why = s?.detail || lines.filter(l => !l.box && /^(err|warn)$/.test(l.kind)).pop()?.text || 'Export did not finish';
+      return endDeck(r, { end:'stopped', status:'Stopped at Export', cls:'stopped', detail:why.replace(/\.$/,'') + '. The Export had already started: look at the session in the Session tool before exporting again.' });
+    }
+    // WR-03: the run's last error or warning line (a Stopped error, e.g. “Send to QMS stopped: … may already be in QMS …”,
+    // is logged as a warning); checkpoint boxes are not reasons
+    const why = lines.filter(l => (l.kind === 'err' || l.kind === 'warn') && !l.box).pop(), on = b.R && b.R.querySelector('#d2m-steps .step.on');
+    endDeck(r, { end: 'stopped', status: `Stopped at ${s ? s.step : b.step || (on ? STAGE_NAME(on.dataset.k) : 'start')}`, cls: 'stopped', detail: s ? s.detail : why ? why.text : 'the run ended before Export', reason: s ? s.reason : '' });
+  }
+  // the batch lets go of the frame: no more watching, and its own action row shows again
+  function undrive(b) {
+    if (b.onStop) b.stop.removeEventListener('click', b.onStop, true);
+    if (b.mo) b.mo.disconnect();
+    clearInterval(b.poll);
+    const st = b.R && b.R.getElementById('d2m-batch-drive'); if (st) st.remove();
+  }
+  function endDeck(r, o) {
+    const b = r.b; if (!b || b.state === 'ended') return;
+    undrive(b);
+    Object.assign(b, o, { endedAt: Date.now(), state: 'ended', at: null, type: null });
+    barrier();
+    if (b.resolve) b.resolve();
+    if (b.resume) b.resume();
+    if (b.cancelCheck) b.cancelCheck();
+  }
+  // A Send approval covers the counts on its line. Reserve and Send are two prompts for one section.
+  function sendPrompt(b, label) {
+    if (label === 'Continue: reserve IDs') {
+      const box = [...b.R.querySelectorAll('#d2m-log .d2m-cp')].pop();
+      const m = /previewed \d+ of (\d+) new question\(s\) for section (\d{12})\b/.exec(box?.textContent || '');
+      if (m) return { kind: 'new', n: +m[1], section: m[2], reserve: true };
+    }
+    const m = /^Continue: (?:send (\d+) to QMS|move (\d+) question\(s\)|send (\d+) update\(s\))$/.exec(label);
+    if (!m) return null;
+    if (m[1]) return b.sendSection ? { kind: 'new', n: +m[1], section: b.sendSection } : null;
+    return { kind: m[2] ? 'move' : 'update', n: +(m[2] || m[3]) };
+  }
+  function sendOffer(b) {
+    const f = b.facts, live = b.send, counts = new Map(f.newBySection);
+    counts.set('move', f.moves);
+    counts.set('update', f.updates);
+    const key = live.section || live.kind, checked = counts.get(key) || 0;
+    for (const done of b.sent || []) counts.delete(done);
+    counts.set(key, live.n);
+    const part = (kind, text) => text + (f.hasCheck && live.kind === kind && live.n !== checked ? ` (the check counted ${checked})` : '');
+    const parts = [];
+    const sections = [...counts].filter(([k]) => /^\d{12}$/.test(k));
+    const fresh = live.kind === 'new' ? live.n : sections.reduce((sum, [,n]) => sum + n, 0);
+    if (fresh) {
+      parts.push(part('new', `send ${fresh} new questions to QMS`));
+      if (sections.length > 1) parts[0] += ` (${sections.length} sections: ${sections.length} jobs, ${sections.map(([id,n]) => `${id}: ${n}`).join(', ')})`;
+    }
+    if (counts.get('move')) parts.push(part('move', `move ${counts.get('move')}`));
+    if (counts.get('update')) parts.push(part('update', `send ${counts.get('update')} updates`));
+    return { counts, text: parts.join(' + ') };
+  }
+  function checkFacts(r) {
+    const lines = (r.result?.lines || []).map(l => l.text);
+    const count = re => Number(re.exec(lines.find(s => re.test(s)) || '')?.[1] || 0);
+    const checked = lines.map(l => /^Section (\d{12}): Preview found \d+ of (\d+) question/.exec(l)).filter(Boolean);
+    return {
+      hasCheck: !!r.result,
+      newBySection: new Map(checked.map(m => [m[1], +m[2]])),
+      fresh: count(/question\(s\): (\d+) new,/),
+      moves: count(/Full Curriculum session: (\d+) question\(s\) from other sections will be moved/),
+      updates: count(/^(\d+) published question\(s\) will be updated/),
+      sections: checked.length,
+      graphic: lines.some(s => s.startsWith('This session must be sent to Graphic after building')),
+      pending: lines.some(s => /new question\(s\) have pictures that need the graphics team/.test(s))
+    };
+  }
+  function mayReach(r, t) {
+    const b = r.b, i = STAGES.findIndex(([k]) => k === b.stage);
+    if (b.preflight) return t === 'export';
+    if (i < 0) return true;
+    const f = b.facts;
+    if (t === 'graphic') return f.graphic;
+    if (t === 'export') return !f.graphic && !f.pending;
+    if (i >= STAGES.findIndex(([k]) => k === 'sections')) return false;
+    return t === 'send' ? !!(f.fresh || f.moves || f.updates) :
+      !!(b.f.contentDocument.documentElement.dataset.d2mPublish && (f.moves || f.updates));
+  }
+  const serialOK = t => t === 'send' || t === 'publish';
+  function blocksOK(r, t) {
+    const b = r.b;
+    if (hasGrant(r, t) || (t === 'publish' && b.publishReleased)) return false;
+    // Send and Publish may occur in either order. Graphic and Export are terminal choices.
+    if (b.state === 'parked' && (!serialOK(b.type) || serialOK(t))) return false;
+    return mayReach(r, t);
+  }
+  function releasePrompt(r, t) {
+    const b = r.b, p = primaryOf(b.R);
+    if (!p || p !== b.at || classify(p.textContent.trim()).x !== t) return false;
+    Object.assign(b, { state: 'building', at: null, type: null, status: 'Building', cls: 'run', detail: '' });
+    p.click();
+    return true;
+  }
+  // Keep the turn across automatic prompts. A later section can rejoin the queue on its existing Send grant.
+  // CR-01: a Publish grant covers the one prompt its OK line listed (the job(s) in that checkpoint): it is spent when the deck
+  // leaves the queue, so a later publish prompt of the same deck (e.g. its move job after its update job) parks it again and
+  // needs a new Publish OK that names that job.
+  function advanceQueue(B, t) {
+    const q = B.releasing[t];
+    if (!q) return;
+    // Once add sections starts, the deck no longer uses either serial tool.
+    if (q.active && ['building', 'stopping'].includes(q.active.b.state) &&
+        STAGES.findIndex(([k]) => k === q.active.b.stage) < STAGES.findIndex(([k]) => k === 'sections')) return;
+    while (q.rows.length) {
+      const r = q.rows.shift();
+      if (t === 'publish') B.grants.get(r.k)?.delete(t);
+      if (r.b.state !== 'parked' || r.b.type !== t) continue;
+      q.active = r;
+      if (releasePrompt(r, t)) {
+        if (t === 'publish') r.b.publishReleased = true;  // Only affects blocking. The next Publish needs a fresh OK.
+        return;
+      }
+    }
+    delete B.releasing[t];
+  }
+  function barrier() {
+    const B = BATCH.build;
+    if (B) {
+      const live = BATCH.rows.filter(r => canStop(r.b));
+      if (BATCH.building && BATCH.el) {
+        const skipped = BATCH.rows.filter(r => r.b?.end === 'skipped').length;
+        const stopped = BATCH.rows.filter(r => r.b?.stopping || ['stopped','not-started'].includes(r.b?.end)).length;
+        BATCH.el.querySelector('#bt-msg').textContent = (live.length ? `Building ${nDecks(live.length)}.` : 'Finishing…') +
+          (skipped ? ` Skipped: ${skipped}.` : '') + (stopped ? ` Stopped: ${stopped}.` : '');
+      }
+      const open = {};
+      for (const t of OK_TYPES) {
+        advanceQueue(B, t);
+        const ks = live.filter(r => r.b.state === 'parked' && r.b.type === t && !hasGrant(r, t)).map(r => r.k);
+        if (ks.length && !B.releasing[t] && !live.some(r => blocksOK(r, t))) open[t] = ks;
+      }
+      B.open = open;
+      B.waitList = live.filter(r => r.b.state === 'wait').map(r => r.b.wait);
+      for (const r of live) if (r.b.state === 'parked') {
+        const t = r.b.type;
+        Object.assign(r.b, { status: `Waiting at ${OK_NAME[t]}`, cls: 'wait',
+          detail: hasGrant(r, t) ? 'Next in line' : open[t] ? 'Waiting for your OK' : 'Waiting for the other decks' });
+      }
+    }
+    render();
+  }
+  function okClick(t) {
+    const B = BATCH.build; if (!B || !B.open[t] || B.releasing[t]) return;
+    const rows = BATCH.rows.filter(r => B.open[t].includes(r.k) && r.b.state === 'parked' && r.b.type === t);
+    for (const r of rows) {
+      if (!B.grants.has(r.k)) B.grants.set(r.k, new Set());
+      B.grants.get(r.k).add(t);
+      if (t === 'send') r.b.approvedSends = sendOffer(r.b).counts;
+    }
+    B.okd[t] = new Set([...(B.okd[t] || []), ...rows.map(r => r.k)]);
+    if (serialOK(t)) B.releasing[t] = { rows, lines: new Map(rows.map(r => [r.k, okLine(r)])) };
+    else for (const r of rows) releasePrompt(r, t);
+    barrier();
+  }
+  // the deck's short name for the OK lines: S + two digits from its name, else Deck <k> (also when two rows would share one)
+  const SNUM = /(?:^|[^a-z0-9])S(\d{1,2})(?![a-z0-9])/i;
+  function shortName(r) {
+    const s = x => { const m = SNUM.exec(x.name || ''); return m ? 'S' + m[1].padStart(2, '0') : ''; };
+    const mine = s(r);
+    return !mine || BATCH.rows.some(x => x !== r && s(x) === mine) ? `Deck ${r.k}` : mine;
+  }
+  function okLine(r) {
+    const t = r.b.type;
+    let what = 'export MT package' + (r.b.noRecord ? ' (no Graphic record in this browser: check its pictures first)' : '');
+    if (t === 'send') {
+      what = sendOffer(r.b).text;
+    } else if (t === 'publish') {
+      // The current checkpoint includes earlier pending jobs too. A send log only covers this run.
+      const box = [...r.b.R.querySelectorAll('#d2m-log .d2m-cp')].pop();
+      const done = box?.querySelector('div')?.textContent || '';
+      const m = /^✔ Done: (move|update) jobs? (.+?) (?:is|are) in QMS\b/.exec(done);
+      const ids = m ? m[2].split(', ') : [];
+      what = ids.map(id => JOB_UUID.test(id) ? `publish ${m[1]} job ${id}` : 'publish in QMS (unrecognized job ID)').join(', ') || 'publish in QMS';
+    } else if (t === 'graphic') {
+      const n = readResult(r, r.b.R).lines.map(l => /^(\d+) Image Placeholder\(s\)/.exec(l.text)).find(Boolean);
+      what = 'send to Graphic' + (n ? ` (${n[1]} placeholders)` : '');
+    }
+    return `${shortName(r)}: ${what}`;
+  }
+  const JOB_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function publishWait(r, kind, prompt) {
+    const b = r.b, again = kind === 'new-again', fresh = again || kind === 'new';
+    const label = fresh ? 'QMS' : kind === 'move' ? 'move' : 'update';
+    const lines = readResult(r, b.R).lines.map(l => l.text);
+    const jobs = new Set();
+    if (fresh) {
+      const last = lines.map(l => /^QMS job (.+): \d+ passed/.exec(l)).filter(Boolean).pop();
+      if (last) jobs.add(last[1]);
+      if (!again) b.round = (b.round || 0) + 1;
+    } else {
+      // Resumed sessions may have pending jobs from a previous run as well as a new send.
+      for (const line of lines) {
+        const sent = /^(Move|Update) job (.+?) sent to QMS\b/.exec(line);
+        if (sent && sent[1].toLowerCase() === label) jobs.add(sent[2]);
+        if (label === 'move' && line.startsWith('Full Curriculum session:'))
+          for (const m of line.matchAll(/already sent, job (.+?): waiting to be published/g)) jobs.add(m[1]);
+        if (label === 'update' && /^\d+ update\(s\) were already sent/.test(line))
+          for (const m of line.matchAll(/\(job ([^)]+)\)/g)) jobs.add(m[1]);
+        const done = /^(Move|Update) job (.+?) published in QMS\./.exec(line);
+        if (done && done[1].toLowerCase() === label) jobs.delete(done[2]);
+      }
+    }
+    const ids = [...jobs], sections = b.facts.sections;
+    const suffix = !fresh || sections < 2 ? '' : b.round > 1 ? ` (section ${b.round} of ${sections})` : ` (${sections} sections: ${sections} jobs)`;
+    const wait = { k: r.k, name: shortName(r), label, ids, suffix, again };
+    Object.assign(b, { state: 'wait', type: null, at: prompt, step: 'Publish in QMS', wait,
+      status: 'Waiting for you to publish in QMS', cls: 'wait', detail: `${label} job ${ids.join(', ') || 'ID unavailable'}` });
+    barrier();
+  }
+  function publishedContinue(list) {
+    // Take only the prompts represented by this click. A subsequent Check again needs another user gesture.
+    for (const item of list) {
+      const b = BATCH.rows.find(r => r.k === item.k)?.b;
+      if (b?.state !== 'wait' || b.wait !== item) continue;
+      if (item.groups) {
+        const resume = b.resume;
+        Object.assign(b,{state:'starting', wait:null, resume:null, status:'Checking QMS…', cls:'run', detail:''});
+        resume();
+        continue;
+      }
+      const p = primaryOf(b.R);
+      if (!p || p !== b.at || classify(p.textContent.trim()).cls !== 'wait') continue;
+      Object.assign(b, { state: 'building', at: null, wait: null, status: 'Building', cls: 'run', detail: '' });
+      p.click();
+    }
+    barrier();
+  }
+  function jobLink(label, id) {
+    const fresh = label === 'QMS';
+    if (!JOB_UUID.test(id) && !(fresh && /^\d{12}$/.test(id))) return esc(id);
+    const path = fresh ? 'questions' : 'questions/update/questions';
+    return `<a target="_blank" rel="noopener" href="https://qms.nagwa.com/${path}/${id}">${esc(id)}</a>`;
+  }
+  function renderWait(at, list, sending) {
+    const box = document.createElement('div'); box.className = 'cf bt-wait';
+    box.innerHTML = `<div class="bt-okt">Publish in QMS</div>
+      <div class="bt-okline">Open each job and publish them in QMS. Wait until QMS shows them published, then press Continue here.</div>
+      ${list.map(w => w.groups ? questionWaitLines(w) : `<div class="bt-okline">${esc(w.name)}: ${esc(w.label)} job ${w.ids.map(id => jobLink(w.label, id)).join(', ') || 'ID unavailable'}${esc(w.suffix)}
+        ${w.again ? '<div class="bt-oknote">QMS doesn\'t show them published yet.</div>' : ''}</div>`).join('')}
+      ${sending.length ? `<div class="bt-oknote">Still sending: ${esc(sending.join(', '))}</div>` : ''}
+      <div class="acts"><button class="b build">I published them, continue</button></div>`;
+    box.querySelector('button').onclick = () => publishedContinue(list);
+    at.appendChild(box);
+  }
+  function attention(B, names) {
+    document.title = names.length ? `⏸ OK needed: ${names[0]} – Deck → MT` : B.titleWas;
+    const gained = names.some(n => !B.alerts.includes(n));
+    B.alerts = names;
+    const a = B.audio;
+    if (!gained || !a) return;
+    try {
+      const osc = a.createOscillator(), gain = a.createGain(), now = a.currentTime;
+      osc.frequency.value = 880; gain.gain.value = 0.08;
+      gain.gain.linearRampToValueAtTime(0, now + 0.2);
+      osc.connect(gain); gain.connect(a.destination); osc.start(now); osc.stop(now + 0.2);
+    } catch (_) { /* The title and controls still work without sound. */ }
+  }
+  // the attention area above the links box: one block per open OK type, in pipeline order
+  function renderAttn() {
+    const el = BATCH.el; if (!el) return;
+    let at = el.querySelector('#bt-attn');
+    if (!at) { at = document.createElement('div'); at.id = 'bt-attn'; at.hidden = true; el.querySelector('.main').insertBefore(at, el.querySelector('#bt-gfx')); }
+    const B = BATCH.build, open = B && BATCH.building ? B.open : {};
+    const blocks = [];
+    for (const t of OK_TYPES) {
+      const q = BATCH.building && B?.releasing[t];
+      if (q && q.rows.length) {
+        const lines = [q.active, ...q.rows].filter(Boolean).map(r => q.lines.get(r.k)).filter(Boolean);
+        blocks.push({ t, lines, releasing: true });
+      }
+      else if (open[t]) {
+        // after an earlier OK of this type: “Another deck reached …”, or (CR-01) the deck(s) of that OK reached another one
+        const again = B.okd[t] && open[t].every(k => B.okd[t].has(k));
+        blocks.push({ t, lines: open[t].map(k => okLine(BATCH.rows.find(x => x.k === k))),
+          late: !B.okd[t] || !B.okd[t].size ? '' : again ? `${open[t].map(k => shortName(BATCH.rows.find(x => x.k === k))).join(', ')} reached another ${OK_NAME[t]} after your last OK.` : `Another deck reached ${OK_NAME[t]} after your last OK.` });
+      }
+    }
+    const list = BATCH.building ? B.waitList : [];
+    const sending = list.length ? BATCH.rows.filter(r => r.b && ['starting', 'building', 'parked'].includes(r.b.state) &&
+      !(r.b.state === 'parked' && !serialOK(r.b.type)) && mayReach(r, 'send')).map(shortName) : [];
+    if (BATCH.building) {
+      const names = OK_TYPES.filter(t => open[t]).map(t => OK_NAME[t]);
+      if (list.length) names.push('Publish in QMS');
+      attention(B, names);
+    }
+    const sig = JSON.stringify([blocks, list, sending]);
+    if (at.dataset.sig === sig) return;
+    at.dataset.sig = sig; at.innerHTML = '';
+    for (const x of blocks) {
+      const box = document.createElement('div'); box.className = 'cf bt-ok'; box.dataset.type = x.t;
+      box.innerHTML = `<div class="bt-okt">OK needed: ${esc(OK_NAME[x.t])}</div>${serialOK(x.t) ? '<div class="bt-oknote">Released one deck at a time; the next starts when the previous one is past this step.</div>' : ''}${x.lines.map(l => `<div class="bt-okline">${esc(l)}</div>`).join('')}`;
+      if (x.late) box.insertAdjacentHTML('beforeend', `<div class="bt-oknote">${esc(x.late)}</div>`);
+      const acts = document.createElement('div'); acts.className = 'acts';
+      const go = document.createElement('button'); go.className = 'b build'; go.id = 'bt-ok-' + x.t;
+      go.textContent = x.releasing ? 'Releasing…' : OK_BTN[x.t]; go.disabled = x.releasing;
+      go.onclick = () => { if (go.disabled) return; go.disabled = true; go.textContent = 'Releasing…'; okClick(x.t); };
+      acts.appendChild(go); box.appendChild(acts); at.appendChild(box);
+    }
+    if (list.length) renderWait(at, list, sending);
+    at.hidden = !blocks.length && !list.length;
+  }
+  // BUILD-07: the Build cell; deck-derived text goes through esc()
+  const cutDetail = d => d.length > 120 ? d.slice(0, 119) + '…' : d;
+  const hasRowStop = b => canStop(b) && b.state !== 'clearing';
+  function buildCell(r) {
+    const b = r.b; if (!b) return '';
+    const d = String(b.detail || ''), cut = cutDetail(d);
+    const stop = hasRowStop(b) ? '<button class="bt-stop" title="Stop this deck. The others carry on. Finish it later with Continue….">Stop</button>' : '';
+    const all = BATCH.shown === r, issues = b.issues || [];
+    const preview = issues.slice(0, all ? issues.length : 3).map(t =>
+      '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(all ? t : cutDetail(t)) + '</div>').join('');
+    const more = !all && issues.length > 3 ? '<div class="bt-bd">' + (issues.length - 3) + ' more under Show.</div>' : '';
+    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${stop}`;
+  }
+  // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
+  // the row's Build cell in place, so the row's buttons (Stop, Show, Re-check) stay the same elements under the pointer; a
+  // change of status, colour or the Stop button re-renders the table.
+  function showRow(r) {
+    const b = r.b; if (!b) return;
+    const sig = `${b.status}|${b.cls}|${b.detail}`;
+    if (b.sig === sig) return;
+    b.sig = sig;
+    const td = BATCH.el && BATCH.el.querySelector(`#bt-table tr[data-k="${r.k}"] td.bt-build`), bs = td && td.querySelector('.bt-bs');
+    if (!bs || bs.textContent !== String(b.status || '') || bs.className !== `bt-bs ${b.cls || 'off'}` || !!td.querySelector('.bt-stop') !== hasRowStop(b)) return render();
+    const d = String(b.detail || '');
+    let bd = td.querySelector('.bt-bd');
+    if (!d) { if (bd) bd.remove(); return; }
+    if (!bd) { bd = document.createElement('div'); bd.className = 'bt-bd'; bs.after(bd); }
+    bd.title = d; bd.textContent = cutDetail(d);
+  }
 
   async function run(dry) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0; REPORT.length = 0; window.__d2mReport = null;

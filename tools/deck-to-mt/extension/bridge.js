@@ -37,6 +37,14 @@
     try { res = await send({ type: 'graphics-fetch', tag: String(e.data.tag || '') }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
     window.postMessage({ __d2m: 'graphics-fetch-result', id: e.data.id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
   });
+  // Batch mode (Phase 2): the batch page asks for the engine in one of its own deck frames (by the frame's name). Only from the
+  // tab's top frame: this file is itself put into the deck frames, and a copy there relays nothing (the background checks too).
+  window.addEventListener('message', async e => {
+    if (window !== window.top || e.source !== window || !e.data || e.data.__d2m !== 'frame-inject') return;
+    let res;
+    try { res = await send({ type: 'frame-inject', name: String(e.data.name || '') }); } catch (err) { res = { ok: false, error: String(err && err.message || err) }; }
+    window.postMessage({ __d2m: 'frame-inject-result', id: e.data.id, ...(res || { ok: false, error: 'no answer' }) }, location.origin);
+  });
   window.addEventListener('message', async e => {
     if (e.source !== window || !e.data || e.data.__d2m !== 'deck-fetch') return;
     const { id, url } = e.data;

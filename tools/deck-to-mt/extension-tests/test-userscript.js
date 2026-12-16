@@ -2,7 +2,7 @@
 // deck download with each signed-in Google account, errors, Deck writer limits, the QMS button, the update check.
 //   node test-userscript.js ../userscript/deck-to-mt.user.js
 const fs = require('fs'), path = require('path');
-const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
+const { JSDOM, requestInterceptor } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const file = path.resolve(process.argv[2] || path.join(__dirname, '../userscript/deck-to-mt.user.js'));
 const src = fs.readFileSync(file, 'utf8');
 const DECK = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/export/pptx';
@@ -15,7 +15,11 @@ const PPTX_H = 'content-type: application/vnd.openxmlformats-officedocument.pres
 const store = {}, listeners = new Map(); let lid = 0; const tabs = [];
 function page(url, google, version = '0.1', body = '', before = null) {
   const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>${body}</body></html>`, { url, runScripts: 'outside-only' });
-  const w = dom.window, seen = [];
+  return install(dom.window, google, version, before);
+}
+// the simulated Tampermonkey in one window (a tab, or a frame inside a tab), then the built script
+function install(w, google, version = '0.1', before = null) {
+  const seen = [];
   w.unsafeWindow = w; w.GM_info = { script: {} };
   w.GM_getValue = k => store[k]; w.GM_deleteValue = k => { delete store[k]; };
   w.GM_setValue = (k, v) => { const o = store[k]; store[k] = v; for (const [, l] of listeners) if (l.k === k) setTimeout(() => l.f(k, o, v, true), 0); };
@@ -41,6 +45,36 @@ const html = () => ({ status: 200, responseHeaders: 'content-type: text/html\r\n
 const pptx = () => ({ status: 200, responseHeaders: PPTX_H, response: bytes.buffer });
 const SAT = 'https://content-tools.nagwa.com/session-authoring-tool/';
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const FRAME_SRC = 'https://content-tools.nagwa.com/session-authoring-tool/api/auth/session';  // the batch page's frame address (engine.js FRAME_SRC)
+// A Session tool tab holding one frame (name, url); the simulated Tampermonkey and the built script run in the frame's window.
+// jsdom ignores @noframes, so without the loader's own frame guard the script would run in every frame here.
+function framePage(url, name, google, version = '0.1', nested = false) {
+  const answer = req => {
+    const u = new URL(req.url);
+    if (u.href === FRAME_SRC) return new Response(JSON.stringify({ ok: true, user: { email: 'tester@nagwa.com' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response('<!DOCTYPE html><html><head></head><body></body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  };
+  const top = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: SAT, runScripts: 'outside-only', resources: { interceptors: [requestInterceptor(answer)] } });
+  // nested: the frame sits inside another Session tool frame (its parent is not the top frame)
+  let holderLoaded = Promise.resolve(top.window);
+  if (nested) { const h = top.window.document.createElement('iframe'); h.src = SAT; holderLoaded = new Promise(r => h.addEventListener('load', () => r(h.contentWindow), { once: true })); top.window.document.body.appendChild(h); }
+  return holderLoaded.then(hw => new Promise((resolve, reject) => {
+    const f = hw.document.createElement('iframe');
+    if (name) f.name = name;
+    f.src = url;
+    const t = setTimeout(() => reject(new Error('frame did not load: ' + url)), 10000);
+    f.addEventListener('load', () => {
+      clearTimeout(t);
+      const fw = f.contentWindow, scripts = [];
+      fw.name = name;  // jsdom doesn't copy the iframe's name into the frame's window.name; Chrome does
+      const before = w => new w.MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.tagName === 'SCRIPT') scripts.push(n.textContent); })
+        .observe(w.document, { childList: true, subtree: true });
+      const p = install(fw, google, version, before);
+      resolve({ ...p, scripts, top: top.window, frame: f });
+    }, { once: true });
+    hw.document.body.appendChild(f);
+  }));
+}
 
 (async () => {
   { const p = page(SAT, o => (/authuser=1$/.test(o.url) ? pptx() : html()));
@@ -151,5 +185,35 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N5', at: Date.now() - 16 * 60000 }; delete store['d2m-publish-result'];
     let n = 0; page(JOBURL, pptx, '0.1', tabsBar(1, 0) + card('974159753023'), w => w.document.querySelector('.question-card__publish-btn').addEventListener('click', () => n++));
     await wait(1500); ok('QMS: an old request (over 15 min) is ignored', n === 0 && !store['d2m-publish-result']); }
+  /* ---------- batch mode (Phase 2): the script in a frame of a Session tool tab ---------- */
+  // Only the batch page's deck frames (named d2m-deck-<k>, on the Session tool) get the engine; any other frame gets nothing
+  // (Pitfall 7: the Session tool's own frames, e.g. the hidden Questions tool frames). The deck frames load FRAME_SRC, a small
+  // JSON answer under the Session tool path (02-GATE-RESULT.md), served here as application/json as the Session tool does.
+  for (const c of [
+    { name: '', url: FRAME_SRC, deck: false, what: 'unnamed frame at the frame address' },
+    { name: '', url: SAT, deck: false, what: 'unnamed frame at a normal Session tool page' },
+    { name: 'evil', url: SAT, deck: false, what: 'frame named "evil" on the Session tool' },
+    { name: 'd2m-deck-x', url: FRAME_SRC, deck: false, what: 'frame named "d2m-deck-x" on the Session tool' },
+    { name: 'd2m-deck-1', url: 'https://qms.nagwa.com/login', deck: false, what: 'frame named d2m-deck-1 on QMS' },  // a tab here would answer "not signed in" at once
+    { name: 'd2m-deck-1', url: FRAME_SRC, deck: true, what: 'deck frame d2m-deck-1 at the frame address (JSON)' },
+    { name: 'd2m-deck-2', url: SAT, deck: true, what: 'deck frame d2m-deck-2 at a normal Session tool page' },
+    { name: 'd2m-deck-1', url: FRAME_SRC, deck: false, nested: true, what: 'frame named d2m-deck-1 at the frame address, inside another frame (not a direct child of the top)' }]) {
+    if (/qms/.test(c.url)) { store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'NF', at: Date.now() }; delete store['d2m-publish-result']; }
+    const p = await framePage(c.url, c.name, pptx, '0.1', !!c.nested);
+    const d = p.w.document, r = d.documentElement.dataset;
+    const fetched = await Promise.race([p.ask('deck-fetch', { url: DECK }).then(x => x.ok), wait(80).then(() => null)]);
+    await wait(30);
+    const gh = p.seen.some(u => /raw\.githubusercontent/.test(u)), engine = p.scripts.some(t => t.includes('d2m-host'));
+    if (c.deck) {
+      ok(`${c.what}: says it is the userscript bridge`, r.d2mHost === 'userscript' && r.d2mBridge === '1');
+      ok(`${c.what}: no launcher, no update check`, !d.querySelector('#d2m-launcher') && !gh);
+      ok(`${c.what}: the engine is put into the frame by itself`, engine && p.scripts.length === 1);
+      ok(`${c.what}: a deck download asked inside the frame is answered`, fetched === true);
+    } else {
+      ok(`${c.what}: does nothing (no dataset, no launcher, no update check, no engine, no answer)`, !r.d2mHost && !r.d2mBridge && !d.querySelector('#d2m-launcher') && !gh && !engine && fetched === null && !p.seen.length, { host: r.d2mHost, launcher: !!d.querySelector('#d2m-launcher'), gh, engine, fetched });
+      if (/qms/.test(c.url)) ok(`${c.what}: no QMS auto-publish in a frame`, !store['d2m-publish-result']);
+    }
+  }
+  delete store['d2m-publish']; delete store['d2m-publish-result'];
   process.exit(fail ? 1 : 0);
 })();

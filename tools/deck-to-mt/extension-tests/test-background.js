@@ -2,19 +2,23 @@
 // → bridge.js (in a headless page) → bytes and file name back in the page. No network.
 //   node test-background.js ../extension
 const fs = require('fs'), path = require('path'), vm = require('vm');
-const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
+const { JSDOM, requestInterceptor } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const ext = path.resolve(process.argv[2] || path.join(__dirname, '../extension'));
 const DECK = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/export/pptx';
 const bytes = new Uint8Array(9 * 1024 * 1024).map((_, i) => (i * 7) & 255);  // > 2 chunks of 4 MB
 let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
 
-function loadBackground(google) {  // google(url) → Response
-  let listener = null; const seen = [];
-  const chrome = { action: { onClicked: { addListener() {} } }, scripting: {}, tabs: {}, runtime: { onMessage: { addListener: f => { listener = f; } } } };
+// probe: the frames of the tab as chrome.scripting.executeScript's InjectionResult[] (frameId, result = the probe's answer)
+// (documentId: Chrome 106+; the background then targets that document, not the frame slot)
+const PROBE = [{ frameId: 0, result: '', documentId: 'DOC0' }, { frameId: 5, result: 'd2m-deck-1', documentId: 'DOC5' }, { frameId: 7, result: '', documentId: 'DOC7' }];
+function loadBackground(google, probe = PROBE) {  // google(url) → Response
+  let listener = null; const seen = [], injected = [];
+  const scripting = { executeScript: async o => { injected.push(o); return o.func ? probe.map(x => ({ ...x })) : []; } };
+  const chrome = { action: { onClicked: { addListener() {} } }, scripting, tabs: {}, runtime: { onMessage: { addListener: f => { listener = f; } } } };
   const ctx = vm.createContext({ chrome, fetch: async (u, o) => { seen.push(u); return google(u, o); }, crypto: globalThis.crypto, setTimeout, btoa, Uint8Array, String, Map, JSON, Response });
   vm.runInContext(fs.readFileSync(path.join(ext, 'background.js'), 'utf8'), ctx);
-  const send = msg => new Promise(res => listener(msg, {}, res));
-  return { send, seen };
+  const send = (msg, sender = {}) => new Promise(res => listener(msg, sender, res));
+  return { send, seen, injected };
 }
 const html = () => new Response('<html>sign in</html>', { status: 200, headers: { 'content-type': 'text/html' } });
 const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'content-disposition': `attachment; filename="EG_G04_T1_English_S21_Regular.pptx"; filename*=UTF-8''EG_G04_T1_English_S21_Regular.pptx` } });
@@ -98,5 +102,83 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     const res = await Promise.all([[N, "x' or 1", '589108539046'], [N, 'EG_G06', '58910853904'], ['https://evil.example/exec', 'EG_G06_T2_English_S02_Regular', '589108539046']]
       .map(([url, tag, session]) => bg.send({ type: 'writer-call', url, payload: { action: 'watch-graphics', tag, session } })));
     ok('Graphics notify: bad tag, bad session ID, other URL refused, nothing sent', res.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0); }
+  /* ---------- batch mode (Phase 2): frame-inject puts the engine into the batch page's own deck frames only ---------- */
+  const SATURL = 'https://content-tools.nagwa.com/session-authoring-tool/';
+  const TOP = { tab: { id: 1, url: SATURL }, frameId: 0, url: SATURL }, FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'];
+  const noAllFramesFiles = bg => bg.injected.every(o => !(o.target && o.target.allFrames && o.files));
+  { const bg = loadBackground(() => { throw new Error('no fetch'); });
+    const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP), [probe, br, eng] = bg.injected;
+    ok('frame-inject: probes the tab\'s frames with a function only (allFrames, no files)', !!probe && probe.target.tabId === 1 && probe.target.allFrames === true && typeof probe.func === 'function' && !probe.files);
+    ok('frame-inject: bridge.js into that frame\'s document only (documentIds [DOC5], isolated world)', !!br && JSON.stringify(br.target) === JSON.stringify({ tabId: 1, documentIds: ['DOC5'] }) && JSON.stringify(br.files) === '["bridge.js"]' && !br.world, br && br.target);
+    ok('frame-inject: the four engine files into that document only, in the page (MAIN)', !!eng && JSON.stringify(eng.target) === JSON.stringify({ tabId: 1, documentIds: ['DOC5'] }) && JSON.stringify(eng.files) === JSON.stringify(FILES) && eng.world === 'MAIN', eng && eng.target);
+    ok('frame-inject: answers ok with the frame IDs; 3 calls in all', r.ok === true && JSON.stringify(r.frameIds) === '[5]' && bg.injected.length === 3, r);
+    ok('frame-inject: no call has both allFrames and files', noAllFramesFiles(bg)); }
+  { // the probe's own answer: '' at top level, the window's name in a frame
+    // Chrome sends the function's source to the frame and runs it there: the same here, with a fake window
+    const bg = loadBackground(() => null); await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP); const f = (bg.injected[0] || {}).func;
+    const loc = (origin, pathname) => ({ origin, pathname, href: origin + pathname });
+    const SATO = 'https://content-tools.nagwa.com', FSRC = '/session-authoring-tool/api/auth/session';
+    const wTop = { name: 'd2m-deck-1', location: loc(SATO, '/session-authoring-tool/') }; wTop.top = wTop; wTop.parent = wTop;
+    const child = (o = {}) => ({ name: 'd2m-deck-1', top: wTop, parent: wTop, location: loc(SATO, FSRC), ...o });
+    const wIn = child(), wMid = child({ name: 'x' });
+    // Chrome runs the function in the frame, where window and location are that frame's own
+    const run = win => { try { return vm.runInNewContext('(' + String(f) + ')()', { window: win, location: win.location }); } catch (e) { return 'no probe'; } };
+    const a = run(wTop), b = run(wIn);
+    ok('frame-inject probe: the top frame never counts, even with the name; a direct child at the frame address gives its name', a === '' && b === 'd2m-deck-1', [a, b]);
+    const nested = run(child({ parent: wMid }));
+    ok('frame-inject probe: a nested frame (its parent is not the top frame) gives \'\'', nested === '', nested);
+    const other = [run(child({ location: loc('https://docs.google.com', FSRC) })), run(child({ location: loc('https://qms.nagwa.com', FSRC) })), run(child({ location: loc('https://script.googleusercontent.com', '/x') }))];
+    ok('frame-inject probe: a frame on another origin gives \'\' (Docs, QMS, Apps Script content)', other.every(x => x === ''), other);
+    const path2 = [run(child({ location: loc(SATO, '/session-authoring-tool/') })), run(child({ location: loc(SATO, '/questions-authoring-tool/') })), run(child({ location: loc(SATO, FSRC + '/x') }))];
+    ok('frame-inject probe: a Session tool frame at another path (the app, the Questions tool, a longer path) gives \'\'', path2.every(x => x === ''), path2); }
+  { const bg = loadBackground(() => null, [{ frameId: 0, result: '' }, { frameId: 5, result: 'd2m-deck-1', documentId: 'DOC5' }, { frameId: 6, result: 'd2m-deck-1', documentId: 'DOC6' }]);
+    const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP);
+    ok('frame-inject: two frames with that name → refused ("more than one frame"), nothing injected', !r.ok && /more than one frame/.test(r.error) && bg.injected.length === 1 && !bg.injected[0].files, r); }
+  { const bg = loadBackground(() => null, [{ frameId: 0, result: '' }, { frameId: 5, result: 'd2m-deck-1' }]);
+    const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP), [, br, eng] = bg.injected;
+    ok('frame-inject: no documentId in the probe answer (older Chrome) → that frame by frameIds [5]', r.ok && !!br && !!eng && [br, eng].every(o => JSON.stringify(o.target) === JSON.stringify({ tabId: 1, frameIds: [5] })), bg.injected.map(o => o.target)); }
+  { const bg = loadBackground(() => null);
+    const res = await Promise.all([
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, { tab: { id: 1, url: 'https://docs.google.com/presentation/d/x/edit' }, frameId: 0, url: 'https://docs.google.com/presentation/d/x/edit' }),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, { tab: { id: 1, url: 'https://content-tools.nagwa.com/questions-authoring-tool/' }, frameId: 0, url: 'https://content-tools.nagwa.com/questions-authoring-tool/' }),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, { tab: { id: 1, url: 'https://content-tools.nagwa.com.evil.example/session-authoring-tool/' }, frameId: 0, url: 'https://content-tools.nagwa.com.evil.example/session-authoring-tool/' }),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, { tab: { id: 1 }, frameId: 0 })]);
+    ok('frame-inject refused (not allowed): sender not on the Session tool (Docs, Questions tool, look-alike host, no URL); no executeScript call', res.every(r => !r.ok && /not allowed/.test(r.error)) && bg.injected.length === 0, res); }
+  { const bg = loadBackground(() => null, [{ frameId: 0, result: '' }, { frameId: 9, result: 'd2m-deck-2' }]);
+    const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP);
+    ok('frame-inject: no frame with that name → "frame not found", nothing injected', !r.ok && /frame not found/.test(r.error) && bg.injected.length === 1 && !bg.injected[0].files, r); }
+  { const bg = loadBackground(() => null, [{ frameId: 0, result: 'd2m-deck-1' }]);
+    const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP);
+    ok('frame-inject: the top frame (frameId 0) is never a target', !r.ok && bg.injected.length === 1, r); }
+  { const bg = loadBackground(() => null);
+    const res = await Promise.all([
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, { tab: { id: 1 }, frameId: 3 }),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, { frameId: 0 }),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }),
+      bg.send({ type: 'frame-inject', name: 'evil' }, TOP),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-x' }, TOP),
+      bg.send({ type: 'frame-inject', name: 'd2m-deck-1 ' }, TOP),
+      bg.send({ type: 'frame-inject' }, TOP)]);
+    ok('frame-inject refused (not allowed): from a frame, without a tab, a name not d2m-deck-<n>; no executeScript call at all', res.every(r => !r.ok && /not allowed/.test(r.error)) && bg.injected.length === 0, res); }
+  { const bg = loadBackground(() => null); bg.injected.push = () => { throw new Error('the frame is gone'); };
+    const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP);
+    ok('frame-inject: an executeScript error comes back as an answer (not left waiting)', !r.ok && /the frame is gone/.test(r.error), r); }
+  { // bridge.js relays frame-inject only from the tab's top frame; a copy of it inside a deck frame relays nothing
+    const FRAME_SRC = 'https://content-tools.nagwa.com/session-authoring-tool/api/auth/session';
+    const sent = [];
+    const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only',
+      resources: { interceptors: [requestInterceptor(req => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }))] } });
+    const w = dom.window; w.chrome = { runtime: { sendMessage: (m, cb) => { sent.push(m); cb({ ok: true, frameIds: [5] }); } } };
+    w.eval(fs.readFileSync(path.join(ext, 'bridge.js'), 'utf8'));
+    const res = await new Promise(r => { setTimeout(() => r({}), 500); w.addEventListener('message', e => { if (e.data && e.data.__d2m === 'frame-inject-result') r(e.data); }); w.dispatchEvent(new w.MessageEvent('message', { data: { __d2m: 'frame-inject', id: 'F', name: 'd2m-deck-1', extra: 'x' }, source: w })); });
+    ok('bridge (top frame): relays frame-inject with the name only, answers with the same id', res.ok && res.id === 'F' && JSON.stringify(sent) === JSON.stringify([{ type: 'frame-inject', name: 'd2m-deck-1' }]), sent);
+    const f = w.document.createElement('iframe'); f.name = 'd2m-deck-1'; f.src = FRAME_SRC;
+    await new Promise(r => { f.addEventListener('load', r, { once: true }); w.document.body.appendChild(f); });
+    const fw = f.contentWindow, fsent = []; fw.chrome = { runtime: { sendMessage: (m, cb) => { fsent.push(m); cb({ ok: true }); } } };
+    fw.eval(fs.readFileSync(path.join(ext, 'bridge.js'), 'utf8'));
+    let answered = false; fw.addEventListener('message', e => { if (e.data && e.data.__d2m === 'frame-inject-result') answered = true; });
+    fw.dispatchEvent(new fw.MessageEvent('message', { data: { __d2m: 'frame-inject', id: 'G', name: 'd2m-deck-1' }, source: fw }));
+    await new Promise(r => setTimeout(r, 30));
+    ok('bridge in a deck frame (JSON frame address): sets its own d2mBridge, relays no frame-inject', fw.document.documentElement.dataset.d2mBridge === '1' && !fsent.length && !answered, fsent); }
   process.exit(fail ? 1 : 0);
 })();

@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.17)
+# Deck → MT — Chrome extension (v1.35.0)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -12,7 +12,7 @@ Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey v
 
 ## Use
 Since v1.24 the extension works on the **live** tools only: https://content-tools.nagwa.com/session-authoring-tool/ and https://content-tools.nagwa.com/questions-authoring-tool/ (sign in to both). Sessions built on beta stay on beta (each site keeps its own drafts); build them again on live to have them there. After updating, reload the extension (↻) in `chrome://extensions`: it now asks for the live site instead of beta.
-- **Session Authoring Tool** tab → click the extension icon → the panel opens. Paste the deck link (shared inside Nagwa or with you is enough) → **Dry run** to check without changing anything, or **Build** to make the package (it stops for your OK before every step that changes something). **■ Stop** stops at any time.
+- **Session Authoring Tool** tab → click the extension icon → the panel opens. Paste the deck link (shared inside Nagwa or with you is enough) → **Check deck** to check without changing anything, or **Build** to make the package (it stops for your OK before every step that changes something). **■ Stop** stops at any time.
 - **Continue…** (v1.25) → the sessions you built in this browser and didn't export, with where each stopped → pick one: it goes on with the same deck and does only what is missing (you still OK every step). A session that stopped waiting for Graphic (v1.28): when Graphic is done, Continue fetches the pictures, recompiles their slides and goes on to Export. A Build of the same deck does the same on any computer.
 - **Text with one picture beside it** (v1.34), on either side: built beside it in the Session tool's columns layout (still editable there), the two columns as wide as in the deck; no `layout:` tag needed. With 2 or more pictures beside the text the slide is drawn as in the deck (free layout); a picture under the text stays under it.
 - **Graphics status…** (v1.34) → the session tag (the deck's name, filled in from your last Build with this deck) → **Show** lists the session's rows in the Graphics team's sheets (slide pictures from Original and Edited, questions from the subject tabs of the questions sheet) with each one's status and “N of M done” (Done and Pictogram Done count as done). Read with your own Google sign-in; only that tag's rows are asked for. A run that stops waiting for Graphic shows the same. Once the team's **Graphics notify** script is set up (`../graphics-notify/README.md`), each Build also registers its session there, and the team's Chat space gets a message, naming who built it, when the Graphics team finishes its items.
@@ -21,6 +21,13 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - **Validate an MT zip…** (in the panel) → choose any exported `{id}_mt.zip` → shows the issues with the quality team's rules, marks the auto-fixable ones, and offers a CSV.
 - Clicking the icon anywhere else opens the Session Authoring Tool.
 - **“This Question is not part of the source QMS Section”** (v1.33.5): the session keeps its own copy of each section's question list. The run refreshes that copy from QMS and tries again by itself; if the question is still refused, the log names it (QMS ID, slide, deck ID) and says why: not published yet, its move not published yet, or which section QMS has it in. After you publish new questions, the run also checks that QMS lists them in their section before building, and waits (**Check again**) if not.
+
+## Build several decks
+
+1. Open **Batch** and paste two to five Google Slides links under **Start a new batch** for distinct sessions. Use **Check all** to dry-run the eligible decks. Review the session ID, findings and existing draft on each row.
+2. Select the decks to build and choose what to do with each draft. **Clear and rebuild** deletes the existing draft after confirmation. Use **Build all** when the selected rows are ready. Review the deck names and counts at each approval. Complete manual publication in QMS when prompted.
+3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile.
+4. When Graphic finishes, reopen **Batch** in that profile. Select the waiting decks and use **Continue batch**. Review the fresh status checks and approve Export when prompted. Choose **Read decks again** to start another build.
 
 ## Deck formats added in v1.33
 - **Slides built in the Session tool's own layouts, with no TeX override**, so they can be changed in the Session tool's editor (blocks moved, swapped, resized) and those changes show after compiling:
@@ -57,7 +64,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 
 ## What's new in v1.12
 - **New panel** (same layout as the science team's Session Builder): Data source / Run / Progress / Log, a status pill (Ready · Building · Waiting for you · Done · Stopped · Error), a step tracker (Read → Check → QMS → Sections → Slides → Questions → Order → Export → Validate) with a progress bar, a dark log, and a header you can drag. The panel is in its own shadow root, so the page and the panel never affect each other.
-- **Dry run** and **Build** are separate buttons (no tick box).
+- **Check deck** and **Build** are separate buttons (no tick box).
 - **■ Stop at any time**, not only at checkpoints. Sending to QMS, starting the Export and writing IDs into the deck always finish first, so nothing is left half-sent.
 - **"Still waiting…"** in the log when the tool hasn't answered for 90 s.
 - **Before/after counts**: after adding sections, slides and questions the session is counted again (e.g. `Slides in the session: 0 → 12 ✓`, or `⚠ expected +12, got +11`); the QMS job's size is checked against what was sent.
