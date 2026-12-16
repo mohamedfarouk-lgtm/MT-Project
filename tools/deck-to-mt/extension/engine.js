@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.35.2, single sessions and batches)
+/* Deck → MT  (v1.35.3, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -221,7 +221,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.35.2';
+  const VERSION = 'v1.35.3';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -605,9 +605,11 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const pres = xml(await z['ppt/presentation.xml']()), rels = xml(await z['ppt/_rels/presentation.xml.rels']());
     const target = {}; for (const rel of rels.getElementsByTagName('Relationship')) target[rel.getAttribute('Id')] = rel.getAttribute('Target');
     const order = [...pres.getElementsByTagNameNS(PNS, 'sldId')].map(s => 'ppt/' + target[s.getAttributeNS(R, 'id')]);
+    const size = pres.getElementsByTagNameNS(PNS, 'sldSz')[0];
+    const width = Number(size?.getAttribute('cx')), height = Number(size?.getAttribute('cy'));
     const slides = [];
     for (const [idx, path] of order.entries()) {
-      const doc = xml(await z[path]()); const shapes = []; let images = 0, tables = [], pics = [], blocks = [], frames = [];
+      const doc = xml(await z[path]()); const shapes = []; let offCanvasPictures = 0, images = 0, tables = [], pics = [], blocks = [], frames = [];
       const tree = doc.getElementsByTagNameNS(PNS, 'spTree')[0];
       const yOf = el => { const off = el.getElementsByTagNameNS(A, 'off')[0]; return off ? +off.getAttribute('y') || 0 : 0; };
       const geo = el => { const off = el.getElementsByTagNameNS(A, 'off')[0], ext = el.getElementsByTagNameNS(A, 'ext')[0];
@@ -624,7 +626,12 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
           images++;
           const nv = el.getElementsByTagNameNS(PNS, 'cNvPr')[0];
           const src = [nv && nv.getAttribute('descr'), nv && nv.getAttribute('title')].filter(Boolean).join(' | ');
-          const pic = { src, ...geo(el) }; pics.push(pic); blocks.push({ type: 'image', pic, y: pic.y });
+          const pic = { src, ...geo(el) };
+          // Off-canvas reference screenshots are not visible images in the question.
+          const rotated = Number(el.getElementsByTagNameNS(A, 'xfrm')[0]?.getAttribute('rot'));
+          if (!rotated && width > 0 && height > 0 && pic.w > 0 && pic.h > 0 &&
+              (pic.x >= width || pic.y >= height || pic.x + pic.w <= 0 || pic.y + pic.h <= 0)) offCanvasPictures++;
+          pics.push(pic); blocks.push({ type: 'image', pic, y: pic.y });
         }
         else if (el.localName === 'graphicFrame' && el.getElementsByTagNameNS(A, 'tbl')[0]) {
           const tbl = el.getElementsByTagNameNS(A, 'tbl')[0];
@@ -647,7 +654,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         } }
       }
       notes = teacherNotes(notes);
-      slides.push({ n: idx + 1, shapes, tables, images, pics, blocks, frames, groups: images - pics.length, notes });
+      slides.push({ n: idx + 1, shapes, tables, images, questionImages: images - offCanvasPictures, pics, blocks, frames, groups: images - pics.length, notes });
     }
     // kept for the MMT deck validation: the file itself and the deck's title (MMT checks the name, e.g. EG_G04_T1_English_S21_Regular)
     slides.pptx = pptx;
@@ -868,10 +875,11 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         const isId = isUpdate || (part === null && /^\d{12}$/.test(qid));
         const q = { kind: 'q', n: s.n, base, slides: [s.n], id: isId ? base : null, tmp: isId ? null : base, role, text: body, notes: s.notes, sec,
           graphicNotes: notes.length, idImages: withId, toGraphic: notes.length - withId, images: 0, update: isUpdate, ...(audios.length ? { audios } : {}), ...(part !== null ? { partList: [{ part, role, notes: s.notes || '' }] } : {}) };
+        const questionImages = s.questionImages ?? s.images;
         // an update keeps its picture only through its @GRAPHIC_NOTE (the update replaces the whole question)
-        if (isUpdate && s.images && !notes.length) { q.images = s.images; out.warnings.push(`Slide ${s.n}: question ${base} (update) shows a picture but has no @GRAPHIC_NOTE, so the updated question would lose its image.`); }
+        if (isUpdate && questionImages && !notes.length) { q.images = questionImages; out.warnings.push(`Slide ${s.n}: question ${base} (update) shows a picture but has no @GRAPHIC_NOTE, so the updated question would lose its image.`); }
         // a picture on a question slide is only a preview; the question's image comes from its @GRAPHIC_NOTE
-        if (s.images && !notes.length && !q.id) { q.images = s.images; out.warnings.push(`Slide ${s.n}: new question ${qid} shows a picture but has no @GRAPHIC_NOTE, so its image would be lost.`); }
+        if (questionImages && !notes.length && !q.id) { q.images = questionImages; out.warnings.push(`Slide ${s.n}: new question ${qid} shows a picture but has no @GRAPHIC_NOTE, so its image would be lost.`); }
         out.items.push(q);
         continue;
       }
@@ -2373,6 +2381,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   function tagIssues(text) {
     const out = [], seen = new Set();
     for (const m of String(text || '').matchAll(/(^|\s)@([A-Za-z_]{2,})/g)) {
+      if (/^BLANK[a-z]+$/.test(m[2])) continue;  // @BLANKip is a blank followed by the letters ip
       const t = m[2].toUpperCase(); if (QAT_TAGS.includes(t) || seen.has(t)) continue; seen.add(t);
       const best = QAT_TAGS.map(k => [k, editDist(t, k)]).sort((x, y) => x[1] - y[1])[0];
       out.push({ what: `Unknown tag @${m[2]}`, fix: best && best[1] <= Math.max(2, Math.floor(t.length / 4)) ? `Did you mean @${best[0]}?` : `Use one of the Questions tool's tags (@STEM, @CHOICES, @ANSWER, …).` });
@@ -5200,7 +5209,16 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     if (slideImgs.length || qs.some(q => q.graphicNotes)) {
       log('Checking images…');
       const missing = [];
-      for (const { s, b } of slideImgs) if (b.source && b.source.kind !== 'link') { b.resolved = await resolveAsset(b.source); if (!b.resolved) missing.push(`slide ${s.n} (${b.source.id}${b.source.why ? `: ${esc(b.source.why)}` : ''})`); }
+      for (const { s, b } of slideImgs) {
+        if (!b.source || b.source.kind === 'link') continue;
+        b.resolved = await resolveAsset(b.source);
+        if (b.resolved) continue;
+        if (b.source.kind !== 'image' && /pictogram: .*could not be decoded as an image/i.test(b.source.why)) {
+          log(`Slide ${s.n}: the Session tool could not decode pictogram ${esc(b.source.id)}. Build will try direct placement, then PNG conversion. If both fail, it will send a placeholder to Graphic.`, 'warn');
+        } else {
+          missing.push(`slide ${s.n} (${b.source.id}${b.source.why ? `: ${esc(b.source.why)}` : ''})`);
+        }
+      }
       const byKind = k => slideImgs.filter(x => x.b.source && (k === 'link' ? x.b.source.kind === 'link' : x.b.source.kind !== 'link')).length;
       log(`Slide images: ${byKind('id')} by ID, ${byKind('link')} for Graphic (link or graphics_team note), ${pl.noSource.length} with no source. New questions with images: ${newQs.filter(q => q.idImages).length} by ID, ${newQs.filter(q => q.toGraphic).length} for Graphic.`);
       const gSlides = [...new Set(slideImgs.filter(x => x.b.source && x.b.source.kind === 'link').map(x => x.s.n))];
