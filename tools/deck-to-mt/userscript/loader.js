@@ -178,9 +178,18 @@
     return new Promise(resolve => {
       let lid = null;
       let fin = false;
-      const end = res => { if (fin) return; fin = true; clearTimeout(t); if (lid !== null) GM_removeValueChangeListener(lid); GM_deleteValue(PUB); try { if (tab && tab.close) tab.close(); } catch (e) {} resolve(res); };
+      const end = res => { if (fin) return; fin = true; clearTimeout(t); clearInterval(poll); if (lid !== null) GM_removeValueChangeListener(lid); if (GM_getValue(PUB)?.nonce === nonce) GM_deleteValue(PUB); try { if (tab && tab.close) tab.close(); } catch (e) {} resolve(res); };
       const t = setTimeout(() => end({ ok: false, error: 'QMS did not answer within 15 minutes (is the QMS tab still open, are you signed in to QMS?)' }), PUB_MAX);
-      lid = GM_addValueChangeListener(PUB_RES, (k, o, v) => { if (v && v.nonce === nonce) end({ ok: !!v.ok, error: v.error || '', published: v.published || 0 }); });
+      const receive = v => {
+        if (v && v.nonce === nonce) end({ ok: !!v.ok, error: v.error || '', published: v.published || 0 });
+      };
+      const check = () => {
+        receive(GM_getValue(PUB_RES));
+        if (!fin && tab?.closed) end({ ok: false, error: 'The QMS job tab closed before confirming publication. Check the job in QMS.' });
+      };
+      const poll = setInterval(check, 2000);
+      lid = GM_addValueChangeListener(PUB_RES, (k, o, v) => receive(v));
+      check();
     });
   }
 
@@ -208,7 +217,9 @@
       // counted as Unpublished (or Published).
       let cs = [];
       const ready = () => (tabCount('Unpublished') || 0) + (tabCount('Published') || 0) >= want.size;
-      for (let i = 0; i < 60; i++) { cs = cards(); if ([...want].every(id => cs.some(c => c.id === id)) && ready()) break; await wait(1000); }
+      for (let i = 0; i < 60; i++) {
+        if (tabCount('All') === want.size && tabCount('Published') === want.size) return say({ ok: true, published: want.size });
+        cs = cards(); if ([...want].every(id => cs.some(c => c.id === id)) && ready()) break; await wait(1000); }
       const missing = [...want].filter(id => !cs.some(c => c.id === id));
       if (missing.length || !ready()) {
         const all = tabCount('All'), pub = tabCount('Published');

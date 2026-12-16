@@ -1032,6 +1032,18 @@ function engineLabels(src) {
     b.w.close();
   });
 
+  await step('Already published in QMS', async () => {
+    const b = await pair('deck-update', 'deck', true);
+    b.buildBtn().click();
+    await b.until(() => b.okLines('send').length === 2); b.click('send');
+    await b.until(() => b.okLines('publish').length === 2);
+    for (const [job, qs] of Object.entries(b.sim.jetJobs)) b.sim.publishJet(job, qs.map(q => String(q.question_id)));
+    b.q('#bt-manual-publish').click();
+    await b.until(() => b.okLines('export').length === 2);
+    ok(!b.pub.calls.length, 'manually published update and move reach Export without auto-publishing');
+    b.w.close();
+  });
+
   await step('Publish one at a time', async () => {
     const b = await pair('deck', 'deck', true);
     let manual = 0;

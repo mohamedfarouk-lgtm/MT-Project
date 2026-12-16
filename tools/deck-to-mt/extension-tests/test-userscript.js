@@ -154,6 +154,15 @@ function framePage(url, name, google, version = '0.1', nested = false) {
     p.w.GM_setValue('d2m-publish-result', { nonce: req.nonce, ok: true, published: 1 });
     const r = await pr; ok('publish: the QMS answer comes back, the tab is closed, the request removed', r.ok && tabs[0].closed && !store['d2m-publish']);
   }
+  { const p = page(SAT, pptx);
+    const result = p.ask('qms-publish', {jobId: JOB, ids: ['974159753023']});
+    await wait(20);
+    store['d2m-publish-result'] = {nonce: store['d2m-publish'].nonce, ok:true, published:1};
+    ok('a stored confirmation is recovered after a missed notification', (await result).ok);
+    const closed = p.ask('qms-publish', {jobId: JOB, ids: ['974159753023']});
+    await wait(20); tabs.at(-1).close();
+    ok('closing the QMS job tab ends the wait', /tab closed/.test((await closed).error));
+  }
   { // QMS side, job page: only the requested question is published
     store['d2m-publish'] = { jobId: JOB, ids: ['974159753023'], nonce: 'N1', at: Date.now() };
     const clicked = [];

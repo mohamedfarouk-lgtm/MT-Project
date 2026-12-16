@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.35.4, single sessions and batches)
+/* Deck → MT  (v1.35.5, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -221,7 +221,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.35.4';
+  const VERSION = 'v1.35.5';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -407,9 +407,9 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   }
   // "still waiting" note when nothing has happened for 90 s during a run (not while waiting for the person)
   setInterval(() => {
-    if (RUN.active && !RUN.waiting && Date.now() - RUN.last > 90000) {
+    if (RUN.active && !RUN.waiting && Date.now() - RUN.last > 90000 && Date.now() - (RUN.lastWaitNote || 0) >= 60000) {
       log(`Still waiting${RUN.lastCall ? ` for the tool (${esc(RUN.lastCall)})` : ''}: ${Math.round((Date.now() - RUN.last) / 1000)} s with no answer. Press Stop to stop here.`, 'warn');
-      RUN.last = Date.now() - 45000;
+      RUN.lastWaitNote = Date.now();
     }
   }, 15000);
   const btn = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.className = 'd2m-btn'; b.onclick = fn; return b; };
@@ -537,15 +537,21 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   // the given questions only. Only with the Tampermonkey script (it can act on the QMS site); the extension leaves it to the person.
   const canPublish = () => VIA_US && !!document.documentElement.dataset.d2mPublish;
   async function qmsPublish(jobId, ids) {
+    RUN.last = Date.now(); RUN.lastCall = 'QMS confirmation for job ' + jobId;
     const r = await bridgeCall('qms-publish', { jobId, ids }, 16 * 60000).catch(e => ({ ok: false, error: e.message }));
+    RUN.last = Date.now(); RUN.lastCall = '';
     return r && r.ok ? r : { ok: false, error: (r && r.error) || 'no answer' };
   }
   // Ask before publishing: Continue = publish it for me; the other button = I'll publish it myself. Returns 'auto', 'self' or null (stopped).
   async function askPublish(done, what, ifStopped, extra = []) {
     let self = false;
     const sb = btn('I’ll publish it myself', () => { self = true; const p = $('d2m-actions').querySelector('.primary'); if (p) p.click(); });
+    if (BATCH_FRAME) {
+      sb.dataset.publishMode = 'manual';
+      sb.textContent = 'I published this job in QMS';
+    }
     const go = await checkpoint(done, `publish ${what} in QMS for you: a QMS tab opens in the background, presses Publish for these question(s) only, checks that they are published and closes. Or press “I’ll publish it myself”.`, 'publish it for me', ifStopped, [sb, ...extra]);
-    return !go ? null : self ? 'self' : 'auto';
+    return !go ? null : self ? (BATCH_FRAME ? 'confirmed' : 'self') : 'auto';
   }
   // "Deck writer": a small Apps Script web app that runs as the person using it (their own edit rights on the deck) and
   // only replaces question_id values (tools/deck-to-mt/deck-writer/). Set once per browser, or fill DECK_WRITER_URL.
@@ -4832,11 +4838,13 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     if (b.state === 'parked' && (!serialOK(b.type) || serialOK(t))) return false;
     return mayReach(r, t);
   }
-  function releasePrompt(r, t) {
+  function releasePrompt(r, t, manual = false) {
     const b = r.b, p = primaryOf(b.R);
     if (!p || p !== b.at || classify(p.textContent.trim()).x !== t) return false;
+    const action = manual ? b.R.querySelector('#d2m-actions [data-publish-mode=manual]') : p;
+    if (!action) return false;
     Object.assign(b, { state: 'building', at: null, type: null, status: 'Building', cls: 'run', detail: '' });
-    p.click();
+    action.click();
     return true;
   }
   // Keep the turn across automatic prompts. A later section can rejoin the queue on its existing Send grant.
@@ -4854,7 +4862,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       if (t === 'publish') B.grants.get(r.k)?.delete(t);
       if (r.b.state !== 'parked' || r.b.type !== t) continue;
       q.active = r;
-      if (releasePrompt(r, t)) {
+      if (releasePrompt(r, t, q.manual)) {
         if (t === 'publish') r.b.publishReleased = true;  // Only affects blocking. The next Publish needs a fresh OK.
         return;
       }
@@ -4887,7 +4895,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     }
     render();
   }
-  function okClick(t) {
+  function okClick(t, manual = false) {
     const B = BATCH.build; if (!B || !B.open[t] || B.releasing[t]) return;
     const rows = BATCH.rows.filter(r => B.open[t].includes(r.k) && r.b.state === 'parked' && r.b.type === t);
     for (const r of rows) {
@@ -4896,7 +4904,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       if (t === 'send') r.b.approvedSends = sendOffer(r.b).counts;
     }
     B.okd[t] = new Set([...(B.okd[t] || []), ...rows.map(r => r.k)]);
-    if (serialOK(t)) B.releasing[t] = { rows, lines: new Map(rows.map(r => [r.k, okLine(r)])) };
+    if (serialOK(t)) B.releasing[t] = { rows, manual, lines: new Map(rows.map(r => [r.k, okLine(r)])) };
     else for (const r of rows) releasePrompt(r, t);
     barrier();
   }
@@ -5042,7 +5050,15 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       const go = document.createElement('button'); go.className = 'b build'; go.id = 'bt-ok-' + x.t;
       go.textContent = x.releasing ? 'Releasing…' : OK_BTN[x.t]; go.disabled = x.releasing;
       go.onclick = () => { if (go.disabled) return; go.disabled = true; go.textContent = 'Releasing…'; okClick(x.t); };
-      acts.appendChild(go); box.appendChild(acts); at.appendChild(box);
+      acts.appendChild(go);
+      if (x.t === 'publish' && !x.releasing) {
+        const manual = document.createElement('button');
+        manual.className = 'b dry'; manual.id = 'bt-manual-publish';
+        manual.textContent = 'I published these jobs in QMS';
+        manual.onclick = () => okClick('publish', true);
+        acts.appendChild(manual);
+      }
+      box.appendChild(acts); at.appendChild(box);
     }
     if (list.length) renderWait(at, list, sending);
     at.hidden = !blocks.length && !list.length;
@@ -5474,6 +5490,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       if (canPublish()) {
         const how = await askPublish(`move job${jobs.length > 1 ? 's' : ''} ${jobs.map(esc).join(', ')} ${jobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the move (${moves.length} question(s))`, stopMsg.replace('Stopped before building the session. ', ''), opens);
         if (!how) return;
+        if (how === 'confirmed') published = true;  // section membership is verified below
         if (how === 'auto') {
           published = true;
           for (const j of jobs) {
@@ -6199,10 +6216,12 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       const pending = list.filter(q => !earlierDone.includes(q)), pendingJobs = [...new Set(pending.map(q => q.updJob))];
       list.autoPublished = false;
       if (!pending.length) { list.autoPublished = true; return jobs; }  // all published already: nothing to publish or ask
+      let confirmedByUser = false;
       if (canPublish()) {
         const opens = pendingJobs.map((j, k) => btn(pendingJobs.length > 1 ? `Open update job ${k + 1} in QMS` : 'Open the update job in QMS', () => window.open(`https://qms.nagwa.com/questions/update/questions/${j}`, '_blank')));
         const how = await askPublish(`update job${pendingJobs.length > 1 ? 's' : ''} ${pendingJobs.map(esc).join(', ')} ${pendingJobs.length > 1 ? 'are' : 'is'} in QMS (Update Published Questions), unpublished.`, `the update${pending.length > 1 ? 's' : ''} (${pending.length} question(s))`, 'The update job is in QMS, unpublished.', opens);
         if (!how) return null;
+        confirmedByUser = how === 'confirmed';
         if (how === 'auto') {
           list.autoPublished = true;
           for (const j of pendingJobs) {
@@ -6214,7 +6233,8 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
           }
         }
       }
-      if (!list.autoPublished) log(`Publish the update job${pendingJobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${pendingJobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
+      if (confirmedByUser) log('Manual publication confirmed. The updated questions will be checked before Export.');
+      else if (!list.autoPublished) log(`Publish the update job${pendingJobs.length > 1 ? 's' : ''} in QMS (Update Published Questions) while the session is built: the run will wait for ${pendingJobs.length > 1 ? 'them' : 'it'} before Export.`, 'warn');
       return jobs;
     }
     // before Export: every update must be published (QMS shows the new text, and the new section when it moved)
