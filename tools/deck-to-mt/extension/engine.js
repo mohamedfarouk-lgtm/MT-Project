@@ -219,7 +219,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.34.4';
+  const VERSION = 'v1.34.5';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -587,7 +587,8 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         return { x: off ? +off.getAttribute('x') || 0 : 0, y: off ? +off.getAttribute('y') || 0 : 0, w: ext ? +ext.getAttribute('cx') || 0 : 0, h: ext ? +ext.getAttribute('cy') || 0 : 0 }; };
       for (const el of tree.children) {
         if (el.localName === 'sp') {
-          const ps = [...el.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text);
+          // v1.34.5 empty lines between paragraphs are kept as p.gap (how many come before it); empty lines at the start or end of a box are dropped
+          const ps = [...el.getElementsByTagNameNS(A, 'p')].map(paraOf).reduce((a, p) => { if (!p.text) { a.gap++; return a; } if (a.ps.length && a.gap) p.gap = a.gap; a.gap = 0; a.ps.push(p); return a; }, { ps: [], gap: 0 }).ps;
           if (ps.length) { shapes.push(ps); const bp = el.getElementsByTagNameNS(A, 'bodyPr')[0]; const ins = (k, d) => bp && bp.getAttribute(k) !== null ? +bp.getAttribute(k) || 0 : d; // the text box's inner margins (Slides' defaults)
             blocks.push({ type: 'text', ps, y: yOf(el), geo: geo(el), anchor: (bp && bp.getAttribute('anchor')) || 't', ins: { l: ins('lIns', 91440), t: ins('tIns', 45720), r: ins('rIns', 91440), b: ins('bIns', 45720) } }); }
           else { const f = frameOf(el, geo(el)); if (f) frames.push(f); }
@@ -921,12 +922,16 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     })();
     for (const b of blocks) {
       if (b.type === 'text') {
-        let list = null, h = '', x = '';
+        let list = null, h = '', x = '', k = 0;
         const close = () => { if (list) { h += `</${list}>`; x += `\n\\end{${list === 'ul' ? 'itemize' : 'enumerate'}}`; list = null; } };
         for (const p of b.ps) {
-          if (p.bullet) { if (list !== p.bullet) { close(); list = p.bullet; h += `<${list}>`; x += `\n\\begin{${list === 'ul' ? 'itemize' : 'enumerate'}}`; }
+          // v1.34.5 an empty line in the deck: a blank line (a paragraph holding a non-breaking space, as the Session tool writes it: ~)
+          let cont = false;
+          if (p.gap && (h || list)) { cont = list === 'ol' && p.bullet === 'ol'; close(); for (let g = 0; g < p.gap; g++) { h += '<p>&nbsp;</p>'; x += '\n\n~'; } }
+          if (p.bullet) { if (list !== p.bullet) { close(); list = p.bullet; if (!cont) k = 0; h += list === 'ol' && k ? `<ol start="${k + 1}">` : `<${list}>`; x += `\n\\begin{${list === 'ul' ? 'itemize' : 'enumerate'}}${list === 'ol' && k ? `\\setcounter{enumi}{${k}}` : ''}`; }
+            if (list === 'ol') k++;
             h += `<li>${p.html}</li>`; x += `\n\\item${list === 'ul' ? '[\\bullet]' : ''} ${p.tex}`; }
-          else { close(); h += `<p>${p.html}</p>`; x += `\n\n${p.tex}`; }
+          else { close(); k = 0; h += `<p>${p.html}</p>`; x += `\n\n${p.tex}`; }
         }
         close(); html += h; txt.push(x.trim());
       } else if (b.type === 'table') {
@@ -1103,7 +1108,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
         const ins = [Math.min(i.l, g.w / 4), Math.min(i.t, g.h / 4), Math.min(i.r, g.w / 4), Math.min(i.b, g.h / 4)].map(v => n3(v * u * s)).join(',');
         // a line that fits on one line in the deck stays on one line (the tool's one text size is larger than a 13 pt label)
         const oneLine = p => !p.bullet && !/\n/.test(p.text) && p.text.length * (p.sz || 14) * 0.55 * 12700 <= g.w - i.l - i.r;
-        const html = bl.ps.map((p, k) => `<p${p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}${oneLine(p) ? ' data-d2m-nowrap="1"' : ''}${k === 0 ? ` data-d2m-anchor="${bl.anchor === 'ctr' ? 'c' : bl.anchor === 'b' ? 'b' : 't'}" data-d2m-ins="${ins}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
+        const html = bl.ps.map((p, k) => (k && p.gap ? '<p>&nbsp;</p>'.repeat(p.gap) : '') + `<p${p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}${oneLine(p) ? ' data-d2m-nowrap="1"' : ''}${k === 0 ? ` data-d2m-anchor="${bl.anchor === 'ctr' ? 'c' : bl.anchor === 'b' ? 'b' : 't'}" data-d2m-ins="${ins}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
         W('text', { kind: 'text', html }, g);
       } else if (bl.type === 'table') W('table', { kind: 'table', html: tableParts(bl.t).html }, box(bl));
     }
@@ -1130,7 +1135,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   // Card slides (drawn boxes) and pictures stacked beside a table stay free: the tool's columns pair the blocks row by row
   // across the columns, so a picture beside a tall table would drop below it. Layout-tagged slides (v1.32) are not changed.
   const byY = (a, b) => geoOf(a).y - geoOf(b).y;
-  const sParas = ps => ps.filter(p => p.text.trim()).map(p => `<p${p.align && p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
+  const sParas = ps => ps.filter(p => p.text.trim()).map((p, i) => (i && p.gap ? '<p>&nbsp;</p>'.repeat(p.gap) : '') + `<p${p.align && p.align !== 'left' ? ` style="text-align: ${p.align}"` : ''}>${p.bullet ? '• ' : ''}${p.html}</p>`).join('');
   const sFiller = () => ({ kind: 'text', html: '<p>&nbsp;</p>' }); // an empty row keeps the rows lined up (the tool's “gap” has no code yet)
   // picture width in % of its column for a deck width (EMU) and a column (% of the text width), the same for every picture of the slide
   const sWidth = (w, colPct) => Math.max(20, Math.min(100, Math.round(w / ABS_EMU_W * 100 / colPct * 100 / 5) * 5));
@@ -1350,6 +1355,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
       const al = { center: '\\centering', right: '\\raggedleft', left: '\\raggedright' };
       const lines = ps.map(x => {
         const a = (x.style && x.style.textAlign) || 'left', t = inlineTex(x).trim(), li = x.tagName === 'LI';
+        if (!t && !li) return '{\\strut\\par}';  // v1.34.5 an empty line kept from the deck
         if (!li && x.getAttribute('data-d2m-nowrap') === '1') return `{\\noindent\\makebox[\\linewidth][${{ center: 'c', right: 'r' }[a] || 'l'}]{${t}}\\par}`;
         return `{${al[a] ? al[a] + ' ' : ''}${li ? '\\textbullet~' : ''}${t}\\par}`;
       });
@@ -1429,11 +1435,15 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   const layoutKnown = name => { const b = layoutBase(name); return LAYOUT_TEMPLATES.includes(b) || LAYOUT_OWN.includes(b) || LAYOUT_LATER.includes(b); };
   // paragraphs → TeX: plain paragraphs with a small gap, bullets as \item[\bullet], numbered lines as \item[1.], \item[2.] …
   function tplParas(ps) {
-    const out = []; let list = null, k = 0;
+    // v1.34.5 an empty line in the deck adds one line of space (\\baselineskip) on top of the 6pt gap; inside a list it ends the
+    // list there and a new one starts after the space, its numbering continuing
+    const out = []; let list = null, k = 0, cont = null, gap = '';
     const close = () => { if (list) { out.push(list.join('\n') + '\n\\end{itemize}'); list = null; } };
     for (const p of ps) {
-      if (p.bullet) { if (!list) { list = ['\\begin{itemize}']; k = 0; } list.push(`  \\item[${p.bullet === 'ol' ? `${++k}.` : '\\bullet'}] ${p.tex}`); }
-      else { close(); out.push(p.tex); }
+      if (p.gap && (out.length || list)) { cont = list ? list.type : null; close(); gap = `\\vspace{${p.gap}\\baselineskip}\n`; }
+      if (p.bullet) { if (!list) { list = [gap + '\\begin{itemize}']; list.type = p.bullet; if (cont !== p.bullet) k = 0; gap = ''; } list.push(`  \\item[${p.bullet === 'ol' ? `${++k}.` : '\\bullet'}] ${p.tex}`); }
+      else { close(); out.push(gap + p.tex); gap = ''; k = 0; }
+      cont = null;
     }
     close();
     return out.join('\\par\\vspace{6pt}\n');
@@ -1466,7 +1476,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     });
     return n ? { tex: out, filled: n, left: (out.match(/%d2m-ph:/g) || []).length } : null;
   }
-  const tplLines = (ps, perLine) => ps.reduce((a, p) => a + Math.max(1, Math.ceil(p.text.length / perLine)), 0);
+  const tplLines = (ps, perLine) => ps.reduce((a, p) => a + (p.gap || 0) + Math.max(1, Math.ceil(p.text.length / perLine)), 0);
   const tplCol = (w, body, pos = 't') => `\\begin{minipage}[${pos}]{${w}\\textwidth}\\vspace{0pt}\\begin{center}\n${body}\n\\end{center}\\end{minipage}`;
   // the template body for one slide, or { why } when the slide doesn't fit the layout
   function templateBody(item, name, imgs) {

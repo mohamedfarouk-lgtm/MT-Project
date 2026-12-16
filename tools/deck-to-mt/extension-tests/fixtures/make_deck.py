@@ -11,6 +11,7 @@
    python3 make_deck.py --reuse   → deck-reuse.pptx (v1.29: a slide reused from another session, slide_id + source_session_id; and a 12-digit slide_id without its session).
    python3 make_deck.py --listen  → deck-listen.pptx (v1.30: two "Listen and repeat" slides, a word list in the middle with pictures down both sides: 3+2 and 4+4).
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
+   python3 make_deck.py --blank-lines → deck-blank-lines.pptx (v1.34.5: empty lines between paragraphs, at the start and at the end of a box, on a text_block slide and an untagged slide).
    python3 make_deck.py --cells   → deck-cells.pptx (v1.33: a table with a picture over each cell of its first row, the words below).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
    python3 make_deck.py --beside  → deck-beside.pptx (v1.34: one picture beside the text, left or right → two columns; 2–3 pictures beside it → free layout; a picture under the text → one column).
@@ -32,6 +33,7 @@ GRID = "--grid" in sys.argv
 REUSE = "--reuse" in sys.argv
 LISTEN = "--listen" in sys.argv
 LAYOUTS = "--layouts" in sys.argv
+BLANKS = "--blank-lines" in sys.argv
 COLUMNS = "--columns" in sys.argv
 CELLS = "--cells" in sys.argv
 BESIDE = "--beside" in sys.argv
@@ -259,7 +261,15 @@ if CELLS:  # deck-cells.pptx (v1.33): a table with a picture over each cell of i
         tb.cell(1, c).text = word
         pic = s.shapes.add_picture(io.BytesIO(PNG), 750000 + c * 2500000 + 450000, 1000000 + 200000, 1600000, 1800000)
         pic._element.nvPicPr.cNvPr.set("descr", "Pictogram ID: 563108023125")
+if BLANKS:  # deck-blank-lines.pptx (v1.34.5): empty lines between paragraphs, on a tagged slide and an untagged one
+    def box2(s, x, y, w, h, lines):
+        tf = s.shapes.add_textbox(x, y, w, h).text_frame; tf.text = lines[0]
+        for l in lines[1:]: tf.add_paragraph().text = l
+        return tf
+    s = p.slides.add_slide(p.slide_layouts[6]); box2(s, 6600000, 50000, 2400000, 400000, ["slide_id: new", "layout: text_block"])
+    box2(s, 450000, 600000, 8300000, 3500000, ["", "First paragraph.", "", "Second paragraph.", "", "", "Third paragraph.", "Fourth paragraph.", ""])
+    slide(["slide_id: new", "", "Untagged first.", "", "Untagged second.", "Untagged third."])
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--parts", "--graphic-layout", "--beside")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside")]
+p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

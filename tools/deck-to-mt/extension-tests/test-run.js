@@ -628,6 +628,19 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (g) process.exitCode = 1;
   }
   // deck-layouts.pptx (v1.32): slides tagged “layout: …” are written from their templates; a slide that doesn't fit its layout and an unknown name are built the usual way
+  // deck-blank-lines.pptx (v1.34.5): empty lines between paragraphs are kept as space; at the start or end of a box they are dropped
+  if (process.env.DECK === 'deck-blank-lines.pptx') {
+    const tb = saves.find(b => /First paragraph\./.test(b.tex || '')), un = saves.find(b => /Untagged first\./.test(b.tex || ''));
+    const body = b => (b.tex.split('\\slidestandalone')[1] || '');
+    const g = failed ? `stopped at ${failed}` : dry ? '' : !tb ? 'text_block slide not built'
+      : !/First paragraph\.\\par\\vspace\{6pt\}\n\\vspace\{1\\baselineskip\}\nSecond paragraph\.\\par\\vspace\{6pt\}\n\\vspace\{2\\baselineskip\}\nThird paragraph\.\\par\\vspace\{6pt\}\nFourth paragraph\./.test(tb.tex) ? 'text_block: the empty lines are not 1 and 2 lines of space'
+      : /baselineskip\}\nFirst|Fourth paragraph\.\\par\\vspace\{6pt\}\n\\vspace/.test(tb.tex) ? 'text_block: an empty line at the start or end of the box was kept'
+      : !un ? 'untagged slide not built'
+      : (un.widgetCanvas.widgets || []).map(w => (w.content && w.content.html) || '').join('').split('<p>&nbsp;</p>').length !== 2 ? 'untagged: not one blank paragraph between the first two lines'
+      : /~\s*\n*\s*Untagged first|^\{?\s*~/.test(body(un)) || !/Untagged first\.[\s\S]*~[\s\S]*Untagged second\./.test(un.tex) ? 'untagged: the blank line is missing, or kept before the first line' : '';
+    console.log(g ? `FAIL blank lines: ${g}` : `PASS blank lines: ${dry ? 'dry run' : 'kept between paragraphs (1 and 2 lines), dropped at the start and end of a box, on a template slide and an untagged one'}`);
+    if (g) process.exitCode = 1;
+  }
   if (process.env.DECK === 'deck-layouts.pptx') {
     // v1.32.2: the misfit slide (text + 2 pictures) is now drawn in the free layout like the deck, also kept as an override: not a template
     const tpl = saves.filter(b => b.widgetCanvas.exportMode === 'absolute' && b.widgetCanvas.manualTexOverride === b.tex && !/\\begin\{picture\}\(100,/.test(b.tex));

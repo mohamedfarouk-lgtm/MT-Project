@@ -66,6 +66,7 @@ DECK=deck-listen.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/de
 DECK=deck-cells.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures over table cells: put inside the cells, one size per column width (v1.33)
 node tools/deck-to-mt/extension-tests/test-free-move.js tools/deck-to-mt/extension   # editing window: a picture dragged and resized on a free slide is saved and compiled where it now is (v1.32.5)
 node tools/deck-to-mt/extension-tests/test-arrange.js tools/deck-to-mt/extension     # editing window: Arrange tools (align, same size, spread, tidy, snap, pick several) and Edit freely (v1.33)
+DECK=deck-blank-lines.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # empty lines between paragraphs kept as space, dropped at the start and end of a box (v1.34.5)
 DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 16 slides from their templates, a misfit and an unknown name built the usual way (v1.32.4); add --dry for the dry-run list
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
 DECK=deck-layouts.pptx MMT_SHAPES=real node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry  # MMT's slide_id lines on slides with a layout: line not counted (v1.34.3)
