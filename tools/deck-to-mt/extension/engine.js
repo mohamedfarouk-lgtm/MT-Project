@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.35.0, single sessions and batches)
+/* Deck → MT  (v1.35.1, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -221,7 +221,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.35.0';
+  const VERSION = 'v1.35.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -229,9 +229,12 @@
   const ROOT = HOSTEL.attachShadow({ mode: 'open' });
   ROOT.innerHTML = `<style>
 :host{--bg:#fff;--soft:#f4f5f9;--line:#e5e7eb;--text:#1f2937;--muted:#6b7280;--accent:#4f46e5;--accent2:#7c3aed;
-  --log:#0f172a;--logtext:#cbd5e1;--ok:#6ee7b7;--warn:#fcd34d;--err:#fca5a5;--cp:#1e293b;--cpline:#334155;--link:#a5b4fc}
-@media (prefers-color-scheme:dark){:host{--bg:#1e2126;--soft:#262a31;--line:#353a42;--text:#e3e5e9;--muted:#9aa1ab}
-  button.b.val{background:#2a2f4d;color:#c7d2fe}button.b.clr{background:#3a2a20;color:#fdba74}button.b.stop{background:#3d2326;color:#fca5a5}}
+  --log:#f8fafc;--logtext:#334155;--ok:#047857;--warn:#92400e;--err:#b91c1c;--cp:#f1f5f9;--cpline:#cbd5e1;--link:#4338ca;--chip:#e2e8f0;--code:#fff}
+:host([data-theme="dark"]){--bg:#1e2126;--soft:#262a31;--line:#353a42;--text:#e3e5e9;--muted:#9aa1ab;
+  --log:#0f172a;--logtext:#cbd5e1;--ok:#6ee7b7;--warn:#fcd34d;--err:#fca5a5;--cp:#1e293b;--cpline:#334155;--link:#a5b4fc;--chip:#334155;--code:#020617}
+:host([data-theme="dark"]) button.b.val{background:#2a2f4d;color:#c7d2fe}
+:host([data-theme="dark"]) button.b.clr{background:#3a2a20;color:#fdba74}
+:host([data-theme="dark"]) button.b.stop{background:#3d2326;color:#fca5a5}
 *{box-sizing:border-box}
 #d2m-panel{width:500px;max-width:calc(100vw - 28px);max-height:calc(100vh - 28px);display:flex;flex-direction:column;background:var(--bg);color:var(--text);
   font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;border-radius:16px;overflow:hidden;
@@ -279,12 +282,12 @@ button.b:disabled{opacity:.4;cursor:not-allowed}
 #d2m-log{background:var(--log);color:var(--logtext);border-radius:12px;padding:10px 12px;min-height:150px;max-height:46vh;overflow:auto;font-size:12.5px;line-height:1.6}
 .d2m-line{padding:2px 0;overflow-wrap:anywhere}
 .d2m-line.ok{color:var(--ok)}.d2m-line.warn{color:var(--warn)}.d2m-line.err{color:var(--err);font-weight:600}
-.d2m-line.h{color:#fff;font-weight:600;margin-top:8px}
-.d2m-cp{border:1px solid var(--cpline);background:var(--cp);border-radius:10px;padding:8px 10px;margin:6px 0;color:#e2e8f0}.d2m-cp b{display:block;color:#fff}
-.d2m-pill{display:inline-block;font-size:10.5px;padding:0 7px;border-radius:99px;background:#334155;color:#e2e8f0;margin-left:4px}
-#d2m-log a{color:var(--link)}#d2m-log .d2m-btn{background:#334155;color:#e2e8f0;padding:5px 10px;margin-top:4px}
+.d2m-line.h{color:var(--text);font-weight:600;margin-top:8px}
+.d2m-cp{border:1px solid var(--cpline);background:var(--cp);border-radius:10px;padding:8px 10px;margin:6px 0;color:var(--logtext)}.d2m-cp b{display:block;color:var(--text)}
+.d2m-pill{display:inline-block;font-size:10.5px;padding:0 7px;border-radius:99px;background:var(--chip);color:var(--logtext);margin-left:4px}
+#d2m-log a{color:var(--link)}#d2m-log .d2m-btn{background:var(--chip);color:var(--logtext);padding:5px 10px;margin-top:4px}
 code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
-pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);border-radius:8px}
+pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--cpline);border-radius:8px}
 #d2m-actions{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;background:var(--bg)}
 #d2m-actions:empty{display:none}
 #d2m-actions .d2m-btn{background:var(--soft);color:var(--text)}#d2m-actions .d2m-btn.primary{background:var(--accent);color:#fff}
@@ -294,6 +297,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
     <div class="title"><b>Deck → MT</b><span>${VERSION}</span></div>
     <button class="upd" id="d2m-upd" hidden></button>
     <span class="pill" id="d2m-pill"><i class="dot"></i><em id="d2m-ptxt" style="font-style:normal">Ready</em></span>
+    <button type="button" class="ibtn" id="d2m-theme"></button>
     <button class="ibtn" id="d2m-fold" title="Collapse / expand">–</button><button class="ibtn" id="d2m-min" title="Hide (${HOW} to show it again)">×</button>
   </div>
   <div class="body">
@@ -326,6 +330,26 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
   document.body.appendChild(HOSTEL);
   const P = ROOT.getElementById('d2m-panel');
   const $ = id => ROOT.getElementById(id);
+  const themeButton = $('d2m-theme');
+  function applyTheme(theme) {
+    HOSTEL.dataset.theme = theme;
+    HOSTEL.style.colorScheme = theme;
+    themeButton.textContent = theme === 'dark' ? '☀' : '☾';
+    themeButton.title = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+    themeButton.setAttribute('aria-label', themeButton.title);
+  }
+  let savedTheme;
+  try { savedTheme = localStorage.getItem('d2m-theme'); } catch (e) {}
+  const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+  applyTheme(savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : systemTheme?.matches ? 'dark' : 'light');
+  systemTheme?.addEventListener('change', e => {
+    if (savedTheme !== 'dark' && savedTheme !== 'light') applyTheme(e.matches ? 'dark' : 'light');
+  });
+  themeButton.onclick = () => {
+    savedTheme = HOSTEL.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(savedTheme);
+    try { localStorage.setItem('d2m-theme', savedTheme); } catch (e) {}
+  };
   $('d2m-min').onclick = () => { HOSTEL.style.display = 'none'; };
   // Newer version on GitHub (the Tampermonkey script checks and sets data-d2m-update / -url): show “Update”.
   const showUpdate = () => {
@@ -3539,7 +3563,7 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 #d2m-bt th,#d2m-bt td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 #d2m-bt th{font-size:11px;color:var(--muted);font-weight:600}
 #d2m-bt .bt-url{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
-#d2m-bt .bt-flag{display:block;color:#b91c1c;font-size:11.5px;font-weight:600}
+#d2m-bt .bt-flag{display:block;color:var(--err);font-size:11.5px;font-weight:600}
 #d2m-bt select{font:inherit;padding:4px 6px;border-radius:8px;border:1.5px solid var(--line);background:var(--soft);color:var(--text)}
 #d2m-bt .cf{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--soft);display:flex;flex-direction:column;gap:8px}
 #d2m-bt #bt-gfx-actions[hidden],#d2m-bt #bt-gfx[hidden]{display:none}
@@ -3548,29 +3572,28 @@ pre,textarea{background:#020617;color:#e2e8f0;border:1px solid var(--cpline);bor
 #d2m-bt #bt-gfx input{width:auto}
 #d2m-bt .bt-gfx-scroll{max-height:240px;overflow:auto}
 #d2m-bt .bt-small,#d2m-bt #bt-gfx details{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
-#d2m-bt .bt-green{color:#047857}
-#d2m-bt .bt-amber{color:#b45309}
+#d2m-bt .bt-green{color:var(--ok)}
+#d2m-bt .bt-amber{color:var(--warn)}
 #d2m-bt .cf .one{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:4px}
-#d2m-bt .cf .warn{color:#b45309}
+#d2m-bt .cf .warn{color:var(--warn)}
 #d2m-bt .cf input{width:130px}
 #d2m-bt .cf .acts{display:flex;gap:8px;justify-content:flex-end}
-#d2m-bt .bt-status{font-weight:600}#d2m-bt .bt-status.ready{color:#047857}#d2m-bt .bt-status.issues{color:#b91c1c}#d2m-bt .bt-status.busy{color:var(--muted)}
-#d2m-bt .bt-issue{font-size:11.5px;color:#7f1d1d}#d2m-bt .bt-note{font-size:11.5px;color:var(--muted)}
+#d2m-bt .bt-status{font-weight:600}#d2m-bt .bt-status.ready{color:var(--ok)}#d2m-bt .bt-status.issues{color:var(--err)}#d2m-bt .bt-status.busy{color:var(--muted)}
+#d2m-bt .bt-issue{font-size:11.5px;color:var(--err)}#d2m-bt .bt-note{font-size:11.5px;color:var(--muted)}
 #d2m-bt .bt-anyway-l{display:flex;gap:5px;align-items:center;font-size:11.5px;margin-top:3px}
 #d2m-bt .bt-acts{display:flex;gap:8px;margin-top:4px}
 #d2m-bt .bt-acts button,#d2m-bt .bt-stop{border:0;background:none;padding:0;font:inherit;font-size:11.5px;color:var(--accent);cursor:pointer;text-decoration:underline}
-#d2m-bt .bt-stop{color:#b91c1c}
+#d2m-bt .bt-stop{color:var(--err)}
 #d2m-bt .bt-acts button:disabled{color:var(--muted);cursor:default;text-decoration:none}
 #d2m-bt #bt-attn:not([hidden]){display:flex;flex-direction:column;gap:12px}
-#d2m-bt :is(.bt-ok,.bt-wait){border-left:4px solid #b45309}
+#d2m-bt :is(.bt-ok,.bt-wait){border-left:4px solid var(--warn)}
 #d2m-bt .bt-okt{font-size:14px;font-weight:600;line-height:1.2}
 #d2m-bt .bt-oknote{font-size:11px;color:var(--muted)}
 #d2m-bt .bt-okline{font-size:13px;font-weight:400}
 #d2m-bt .bt-keep{font-size:11px;color:var(--muted)}
 #d2m-bt td.bt-build .bt-bs{font-weight:600}
-#d2m-bt td.bt-build .run{color:var(--text)}#d2m-bt td.bt-build .wait{color:#b45309}#d2m-bt td.bt-build .done{color:#047857}#d2m-bt td.bt-build :is(.stopped,.invalid){color:#b91c1c}#d2m-bt td.bt-build .off{color:var(--muted)}
-#d2m-bt td.bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
-@media (prefers-color-scheme:dark){#d2m-bt .bt-green{color:#6ee7b7}#d2m-bt .bt-amber{color:#fcd34d}#d2m-bt td.bt-build .wait{color:#fcd34d}#d2m-bt td.bt-build .done{color:#6ee7b7}#d2m-bt td.bt-build :is(.stopped,.invalid),#d2m-bt .bt-stop{color:#fca5a5}#d2m-bt :is(.bt-ok,.bt-wait){border-left-color:#fcd34d}}`;
+#d2m-bt td.bt-build .run{color:var(--text)}#d2m-bt td.bt-build .wait{color:var(--warn)}#d2m-bt td.bt-build .done{color:var(--ok)}#d2m-bt td.bt-build :is(.stopped,.invalid){color:var(--err)}#d2m-bt td.bt-build .off{color:var(--muted)}
+#d2m-bt td.bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}`;
   const BATCH = { el: null, rows: [], text: '', lastList: null, reading: false, again: null, cancelConfirm: null, framesEl: null, shown: null, checking: 0, building: false, build: null };
   $('d2m-batch').onclick = () => { if (RUN.active) return; openBatch(); };
   // Waiting rows are independent of the decks selected for Build all.
