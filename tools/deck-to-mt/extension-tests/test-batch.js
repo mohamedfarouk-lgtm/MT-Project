@@ -665,13 +665,23 @@ async function checkAll() {
     ok(frameRoot(f2).getElementById('d2m-log').innerHTML === f2log && frames().length === 2 && frames()[0] === f1, 'Re-check runs only that deck (frame 2 untouched, no new frame)');
   }
 
+  const details = q('#bt-table tr[data-k="2"] .bt-details');
+  ok(!!details, 'checked deck offers Check details');
+  if (details) {
+    details.click();
+    const view = q('section[aria-label="Check details"]');
+    ok(view && view.textContent.includes('Unknown tag @GUILDELINES') && view.textContent.includes('Did you mean @GUIDELINES') &&
+      view.querySelector('details').textContent.includes('Dry run finished.'), 'details include the full writer issue, suggested fix and check log');
+    view.querySelector('button').click();
+    ok(!q('section[aria-label="Check details"]') && !q('.win').hidden && status(2) === 'Issues', 'Back to batch restores the existing table');
+  }
   /* ---------- Show / Hide (D-02) ---------- */
   const show = k => q(`#bt-table tr[data-k="${k}"] .bt-show`);
   ok(!!show(2) && show(2).textContent.trim() === 'Show', '[T3] row R has a Show link', show(2) && show(2).textContent);
   if (show(2)) {
     show(2).click();
     ok(f2.style.left !== '-3000px' && f2.style.display !== 'none' && show(2).textContent.trim() === 'Hide' && frames()[1] === f2 && f2.isConnected, '[T3] Show puts row R\'s own frame on screen (same frame element) and the link reads Hide', [f2.style.cssText, show(2).textContent]);
-    show(2).click();
+    f2.contentDocument.getElementById('d2m-frame-back').click();
     ok(f2.style.left === '-3000px' && show(2).textContent.trim() === 'Show' && f2.style.display !== 'none', '[T3] Hide puts it back off-screen (never display:none)', f2.style.cssText);
   }
 

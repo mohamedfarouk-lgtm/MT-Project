@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.35.3, single sessions and batches)
+/* Deck → MT  (v1.35.4, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -221,7 +221,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.35.3';
+  const VERSION = 'v1.35.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -3561,6 +3561,10 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
 #d2m-bt{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
 #d2m-bt .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
 #d2m-bt .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
+#d2m-bt .win[hidden]{display:none}
+#d2m-bt .check-body{padding:14px 20px;overflow:auto;overflow-wrap:anywhere}
+#d2m-bt .check-body li{margin-bottom:6px}
+#d2m-bt .check-body summary{cursor:pointer;font-weight:600}
 #d2m-bt .top b{flex:1;font-size:14px}
 #d2m-bt .top .seg{min-width:190px}
 #d2m-bt .main{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;min-height:0}
@@ -3931,6 +3935,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       if (!b || !r || b.disabled) return;
       if (b.classList.contains('bt-stop') && canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
       if (b.classList.contains('bt-recheck')) recheck(r);
+      if (b.classList.contains('bt-details')) showCheckDetails(r);
       if (b.classList.contains('bt-show')) showFrame(r);
     });
     render();
@@ -4059,7 +4064,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const notes = /^Ready/.test(r.status || '') ? (r.notes || []).slice(0, 3).map(t => `<div class="bt-note">${esc(t.length > 90 ? t.slice(0, 89) + '…' : t)}</div>`).join('') : '';
     const tick = r.status === 'Issues' && r.buildable ? `<label class="bt-anyway-l"><input type="checkbox" class="bt-anyway"${r.anyway ? ' checked' : ''}${BATCH.building ? ' disabled' : ''}> build anyway</label>` : '';
     const shown = BATCH.shown === r, framed = !!(r.frame && r.frame.isConnected);
-    const acts = `<div class="bt-acts"><button class="bt-recheck"${r.checking || BATCH.reading || BATCH.building ? ' disabled' : ''} title="Read this deck again and Dry run only this deck">Re-check</button>${framed ? `<button class="bt-show" title="Show or hide this deck's own panel and full log">${shown ? 'Hide' : 'Show'}</button>` : ''}</div>`;
+    const acts = `<div class="bt-acts">${r.result ? '<button class="bt-details">Check details</button>' : ''}<button class="bt-recheck"${r.checking || BATCH.reading || BATCH.building ? ' disabled' : ''} title="Read this deck again and Dry run only this deck">Re-check</button>${framed ? `<button class="bt-show" title="Show or hide this deck's own panel and full log">${shown ? 'Hide' : 'Show'}</button>` : ''}</div>`;
     if (r.continuing) return st + (r.graphic ? graphicItems(r.graphic) : '') +
       (framed ? '<button class="bt-show">' + (shown ? 'Hide' : 'Show') + '</button>' : '');
     return st + iss + notes + tick + acts;
@@ -4259,11 +4264,50 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     render();
     await checkRows([r]);
   }
+  function showCheckDetails(r) {
+    const batch = BATCH.el, result = r.result;
+    if (!result || !batch) return;
+    const tableView = batch.querySelector('.win');
+    const view = document.createElement('section');
+    view.className = 'win';
+    view.setAttribute('aria-label', 'Check details');
+    const lines = result.lines || [], report = result.report || [];
+    const issues = report.map(row => (row.slide ? 'Slide ' + row.slide + ': ' : '') + row.what + (row.fix ? ' → ' + row.fix : ''));
+    const list = items => '<ul>' + items.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>';
+    const errors = lines.filter(l => l.kind === 'err').map(l => l.text);
+    const notes = lines.filter(l => l.kind === 'warn' && !l.box).map(l => l.text);
+    view.innerHTML = '<div class="top"><b>' + esc(r.name || shortName(r)) + '</b><button class="b dry">Back to batch</button></div>' +
+      '<div class="check-body"><h2>Check details</h2><p>' + esc(r.status) + '</p>' +
+      (issues.length || errors.length ? '<h3>Issues</h3>' + list([...issues, ...errors]) : '') +
+      (notes.length ? '<h3>Notes</h3>' + list(notes) : '') +
+      '<details><summary>Full check log</summary>' + list(lines.map(l => l.text)) + '</details></div>';
+    tableView.hidden = true;
+    batch.appendChild(view);
+    const back = view.querySelector('button');
+    back.onclick = () => {
+      view.remove();
+      tableView.hidden = false;
+      tableView.querySelector('tr[data-k="' + r.k + '"] .bt-details')?.focus();
+    };
+    view.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); back.click(); } };
+    back.focus();
+  }
+
   // D-02: one deck's own panel and full log on screen (one at a time); the frame only changes style, it is never moved
   function showFrame(r) {
     const f = r.frame; if (!f || !f.isConnected) return;
     if (BATCH.shown === r) { f.style.cssText = FRAME_OFF; BATCH.shown = null; }
-    else { if (BATCH.shown && BATCH.shown.frame) BATCH.shown.frame.style.cssText = FRAME_OFF; f.style.cssText = FRAME_ON; BATCH.shown = r; }
+    else { if (BATCH.shown && BATCH.shown.frame) BATCH.shown.frame.style.cssText = FRAME_OFF; f.style.cssText = FRAME_ON; BATCH.shown = r;
+      const doc = f.contentDocument;
+      if (doc?.body) {
+        let back = doc.getElementById('d2m-frame-back');
+        if (!back) {
+          back = doc.createElement('button'); back.id = 'd2m-frame-back'; back.textContent = 'Back to batch';
+          back.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;padding:8px 12px;border:0;border-radius:8px;background:#4f46e5;color:white;font:600 14px system-ui;cursor:pointer';
+          doc.body.appendChild(back);
+        }
+        back.onclick = () => { if (BATCH.shown === r) { showFrame(r); BATCH.el?.querySelector('tr[data-k="' + r.k + '"] .bt-show')?.focus(); } };
+      } }
     render();
   }
 
