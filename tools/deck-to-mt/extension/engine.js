@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.36.2, single sessions and batches)
+/* Deck → MT  (v1.36.3, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,8 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.36.3: a slide whose text is likely too long for one slide at the Session tool's text size is reported (check, writer's
+ *   report, Export checkpoint); a Send to Graphic the Session tool answers ok:false is reported with its reason, not as sent
  * v1.36.2: before Export, each part of a multi-part question gets its own type back (the Session tool had stored part 1's type on every
  *   part, and Export refused “type mismatch”); a number the writer typed (“2. …”) is kept after a plain line, not counted again from 1
  * v1.36.1: a question slide's picture whose alt text (or comment) gives one asset ID becomes the question's @GRAPHIC_NOTE
@@ -237,7 +239,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.36.2';
+  const VERSION = 'v1.36.3';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -642,6 +644,24 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       }
     } finally { box.remove(); }
     return warnings;
+  }
+
+  // v1.36.3 Will the text fit at the Session tool's text size? The deck's own check (above) measures at the deck's smaller sizes,
+  // so G3 T2 S01 slide 18 and S04 slide 5 passed it and still ran off the bottom of the built slide. Measured on compiled slides
+  // (in % of the slide's width; the slide is 75 high): the body starts 10.3 down, a line is 3.3 (+0.8 after each paragraph,
+  // +4.8 for a subtitle), about 68 characters fit across the page and 46 in the text column beside a picture. Within ~2.5 of
+  // the real slides; text estimated to end past 70 is reported. Only slides whose text sits in one column we know.
+  const FIT_COLUMN = { text_left_image_right: 46, text_left_images_right: 46, lines_images_right: 46, text_block: 68 };
+  function satFitWarning(slide) {
+    const lay = slide.layoutTag || '', base = layoutBase(lay);
+    const texts = (slide.blocks || []).filter(b => b.type === 'text');
+    if (!texts.length || (lay ? !(base in FIT_COLUMN) : (slide.blocks || []).some(b => b.type !== 'text'))) return '';
+    const C = lay ? FIT_COLUMN[base] : 68;
+    const lines = t => { let n = 1, cur = 0; for (const w of String(t).split(/\s+/).filter(Boolean)) { if (cur && cur + 1 + w.length > C) { n++; cur = w.length; } else cur += (cur ? 1 : 0) + w.length; } return n; };
+    let y = 10.3, ps = texts.flatMap(b => b.ps || []);
+    if (/_subtitle$/.test(lay) && texts.length > 1) { y += 4.8; ps = texts.slice(1).flatMap(b => b.ps || []); }
+    for (const p of ps) y += 3.3 * (p.gap || 0) + String(p.text || '').split('\n').reduce((a, t) => a + 3.3 * lines(t), 0) + 0.8;
+    return y > 70 ? `Slide ${slide.n}: its text is likely too long for one slide in the Session tool (about ${Math.round(y)} of 75 of the slide's height; the tool's text is larger than the deck's), so the last lines may run off the bottom` : '';
   }
 
   async function readDeck(url) {
@@ -5318,6 +5338,8 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     log(`Sections: ${pl.sections.map(s => `${s.sectionId} “${esc(s.title)}” (${s.type})`).join(', ') || 'none'}`);
     log(`${slides.length} slides → ${sl.length} explanation slide(s) to build, ${questionCount(qs)} question(s), counting each part. QMS records: ${newQs.length} new, ${oldQs.length} existing. Teacher notes on ${pl.items.filter(i => i.notes).length} item(s).`);
     for (const slide of sl) for (const warning of textFitWarnings(slide, slides.size)) log(esc(warning), 'warn');
+    const tooLong = sl.map(s => [s.n, satFitWarning(s)]).filter(x => x[1]);
+    for (const [n, w] of tooLong) { log(`${esc(w)}. Split it into two slides or shorten the text, then check it in preview.`, 'warn'); wr(n, w, 'Split it into two slides or shorten the text.'); }
     for (const [section, count] of worksheetCounts(qs)) log('Section ' + section + ': ' + count + ' worksheet questions, counting each practice or checkpoint part.');
     pl.skipped.forEach(s => log(esc(s)));
     pl.warnings.forEach(w => { log(esc(w), 'warn'); wr(slideOf(w), w); });
@@ -5909,7 +5931,10 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
           'send to Graphic', 'The session is built but was not sent to Graphic. Use “Graphic” in the tool when you are ready, or run Deck → MT again.')) return;
         const g = await sendToGraphic(sid);
         runSave(sid, { graphicSent: Date.now(), graphicSlides: [...phSlides], graphicFetched: null });
-        log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
+        // v1.36.3 the Session tool can answer ok:false (e.g. “The PDF was uploaded but no matching Graphic sheet rows were updated.”, G3 T2 S01): say so, with its reasons
+        const gFail = [...(g.registerFailed || []), ...(g.uploadFailed || [])].map(x => `slide ${x.slideId}: ${x.error}`);
+        if (g.ok === false || gFail.length) log(`Sent to Graphic, but the Session tool reports a problem: ${Number(g.registered || 0)} registered on the Graphic sheet, ${Number(g.uploaded || 0)} slide PDF(s) uploaded, ${Number(g.failed || 0)} failed${gFail.length ? ` (${esc(gFail.join('; '))})` : ''}. Check the Graphic sheet before you wait for it.`, 'warn');
+        else log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
         log('Stopped before Export because some images are waiting for Graphic.', 'h');
         log(`When Graphic is done: ${pendingGraphics.size ? `publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then ' : ''}press <b>Continue</b> in Deck → MT and pick this session: it fetches the pictures from Graphic, recompiles their slides and goes on to Export (with a checkpoint before each).`, 'ok');
         RUN.outcome = 'waiting for Graphic'; window.__d2m = { pl, meta, idMap }; await graphicsNote(slides.title); return;
@@ -6403,7 +6428,8 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const pv = btn('Preview all slides', () => previewSession());
     pv.dataset.sessionPreview = '1';
     if (!await checkpoint('the session is built and ready to export (no blockers).',
-      'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.',
+      'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.' +
+        (tooLong.length ? ` <b>Look first at slide(s) ${tooLong.map(x => x[0]).join(', ')} of the deck: their text is likely too long for one slide.</b>` : ''),
       'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;
     const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
     ui.stage('export');

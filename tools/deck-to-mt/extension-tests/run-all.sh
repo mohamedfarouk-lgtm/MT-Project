@@ -31,6 +31,9 @@ DECK=deck-blank-lines.pptx run node $T/test-run.js $E
 DECK=deck-question-alt.pptx run node $T/test-run.js $E --dry
 DECK=deck-parts.pptx PART_TYPES=1 run node $T/test-run.js $E
 DECK=deck-numbers.pptx run node $T/test-run.js $E
+DECK=deck-long-text.pptx run node $T/test-run.js $E
+DECK=deck-long-text.pptx run node $T/test-run.js $E --dry
+DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC_FAIL=1 run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-layouts.pptx MMT_SHAPES=real run node $T/test-run.js $E --dry   # v1.34.3: MMT's slide_id lines on layout-tagged slides not counted
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout

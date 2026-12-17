@@ -19,6 +19,9 @@ How it works:
 - Every **30 minutes** it reads the two Graphics sheets (**read only**): *MT Generation Session Figures* (Original, Edited)
   and *QMS Graphics Workflow* (Languages, Mathematics, Science, Business Administration, Social Sciences), and posts one
   message per session with rows that turned **Done** or **Pictogram Done** since the last look.
+- Its permission is the full `spreadsheets` scope because Apps Script's `SpreadsheetApp.openById` refuses to run with the read-only one
+  (“Specified permissions are not sufficient…”, seen 2026-12-17: no session was registered); the code still only reads.
+  After changing `appsscript.json`: run **testMessage** once and allow, then Deploy → Manage deployments → edit → New version.
 - Watches end after 60 days. It can do nothing else: no writing to any sheet, and the only thing the web app accepts is
   a session tag and a 12-digit session ID.
 - The message names the person; it does not @mention them (a webhook can only @mention by a numeric user ID). Everyone in

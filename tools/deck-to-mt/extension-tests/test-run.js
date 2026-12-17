@@ -62,7 +62,9 @@ function route(method, p, body) {
   // SRC_STALE=1 (v1.33.5): the session's copy of the section is older than QMS until it is refreshed; =missing: refused every time
   if (P === 'SAT/new-session/questions/add-batch' && process.env.SRC_STALE && (process.env.SRC_STALE === 'missing' || !srcRefused || !refreshes.length)) { if (!srcRefused) refreshes.length = 0; srcRefused++; if (process.env.SRC_STALE === 'missing') QS['777788889999'] = OTHER; /* =missing: QMS has the question in another section (v1.33.6: its own record decides) */ return [400, 'This Question is not part of the source QMS Section.']; }
   if (P === 'SAT/content-assets/resolve') return body.sourceType === 'pictogram' && body.sourceId === '563108023125' ? { ok: true, asset: { contentHash: 'H1' } } : { ok: false };
-  if (P === 'SAT/new-session/images/send-to-graphic') return { ok: true, placeholders: 1 };
+  if (P === 'SAT/new-session/images/send-to-graphic') return process.env.GRAPHIC_FAIL  // v1.36.3: the Session tool's answer for G3 T2 S01
+    ? { ok: false, registered: 1, uploaded: 0, failed: 1, placeholderCount: 1, registerFailed: [], uploadFailed: [{ slideId: '960180723046', error: 'The PDF was uploaded but no matching Graphic sheet rows were updated.' }] }
+    : { ok: true, placeholders: 1 };
   // GRAPHIC=1 (v1.28): Fetch images answers as the tool's progress stream; round 1 = Graphic not done yet, round 2 = picture filled in
   if (P === 'SAT/new-session/images/fetch') { const ph = (saves.find(b => JSON.stringify(b.widgetCanvas || {}).includes('image_placeholder')) || {}).slideId;
     const res = graphicRound < 2 ? { applied: 0, skipped: 0, failed: 0, pending: 1, results: [{ status: 'pending', slideId: ph }] } : { applied: 1, skipped: 0, failed: 0, pending: 0, results: [{ status: 'applied', slideId: ph }] };
@@ -422,6 +424,14 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       calls.some(c => /send-to-graphic/.test(c)) ? 'sent to Graphic although placed' : '') :
     process.env.ADD_NEEDS_HASH && !calls.some(c => /send-to-graphic/.test(c)) ? 'not sent to Graphic' : '');
   if (unkIssue) console.log(`FAIL unknown picture ID: ${unkIssue}`);
+  // GRAPHIC_FAIL=1 (v1.36.3): a Send to Graphic the Session tool answers ok:false is reported as a problem, with its reason
+  if (process.env.GRAPHIC_FAIL) {
+    const L = log.join('\n');
+    const g = !/Sent to Graphic, but the Session tool reports a problem: 1 registered on the Graphic sheet, 0 slide PDF\(s\) uploaded, 1 failed \(slide 960180723046: The PDF was uploaded but no matching Graphic sheet rows were updated\.\)/.test(L) ? 'the failed send is not reported'
+      : /Sent to Graphic\. \{/.test(L) ? 'the failed send is still logged as sent' : '';
+    console.log(g ? `FAIL graphic send problem: ${g}` : 'PASS graphic send problem: reported with the Session tool\'s reason');
+    if (g) process.exitCode = 1;
+  }
   // GRAPHIC=1 (v1.28): sent once; Continue fetches (still pending → stops before Export); Continue again fetches the picture,
   // recompiles only its slide, then exports
   if (process.env.GRAPHIC) {
@@ -665,6 +675,15 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : (un.widgetCanvas.widgets || []).map(w => (w.content && w.content.html) || '').join('').split('<p>&nbsp;</p>').length !== 2 ? 'untagged: not one blank paragraph between the first two lines'
       : /~\s*\n*\s*Untagged first|^\{?\s*~/.test(body(un)) || !/Untagged first\.[\s\S]*~[\s\S]*Untagged second\./.test(un.tex) ? 'untagged: the blank line is missing, or kept before the first line' : '';
     console.log(g ? `FAIL blank lines: ${g}` : `PASS blank lines: ${dry ? 'dry run' : 'kept between paragraphs (1 and 2 lines), dropped at the start and end of a box, on a template slide and an untagged one'}`);
+    if (g) process.exitCode = 1;
+  }
+  // deck-long-text.pptx (v1.36.3): text too long for one slide at the Session tool's size is reported (log, writer's report); a short slide is not
+  if (process.env.DECK === 'deck-long-text.pptx') {
+    const L = log.join('\n'), m = [...new Set((L.match(/Slide \d+: its text is likely too long for one slide in the Session tool/g) || []))];
+    const g = failed ? `stopped at ${failed}` : m.length !== 1 ? `${m.length} slide(s) reported, expected 1 (the long story)`
+      : dry ? (!/Report for the deck’s writer[\s\S]*its text is likely too long for one slide/.test(L) ? 'not in the report for the writer' : '')
+      : !new RegExp(`Look first at slide\\(s\\) ${m[0].match(/\d+/)[0]} of the deck`).test(L) ? 'not named at the Export checkpoint' : '';
+    console.log(g ? `FAIL long text: ${g}` : `PASS long text: the long slide is reported${dry ? ' (dry run)' : ''}, the short one is not`);
     if (g) process.exitCode = 1;
   }
   // deck-numbers.pptx (v1.36.2): "1." and "2." typed by the writer stay 1. and 2. when a plain line sits between them

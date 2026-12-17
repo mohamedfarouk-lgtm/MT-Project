@@ -13,6 +13,7 @@
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --blank-lines → deck-blank-lines.pptx (v1.34.5: empty lines between paragraphs, at the start and at the end of a box, on a text_block slide and an untagged slide).
    python3 make_deck.py --numbers → deck-numbers.pptx (v1.36.2: typed "1." and "2." lines with a plain line between them, on a text_block slide and an untagged slide).
+   python3 make_deck.py --long-text → deck-long-text.pptx (v1.36.3: a text_left_image_right_subtitle slide whose story is too long for the Session tool's text size, as G3 T2 S04 slide 5; a short one that fits).
    python3 make_deck.py --cells   → deck-cells.pptx (v1.33: a table with a picture over each cell of its first row, the words below).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
    python3 make_deck.py --beside  → deck-beside.pptx (v1.34: one picture beside the text, left or right → two columns; 2–3 pictures beside it → free layout; a picture under the text → one column).
@@ -40,6 +41,7 @@ CELLS = "--cells" in sys.argv
 BESIDE = "--beside" in sys.argv
 QALT = "--question-alt" in sys.argv
 NUMS = "--numbers" in sys.argv
+LONG = "--long-text" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -272,6 +274,19 @@ if BLANKS:  # deck-blank-lines.pptx (v1.34.5): empty lines between paragraphs, o
     s = p.slides.add_slide(p.slide_layouts[6]); box2(s, 6600000, 50000, 2400000, 400000, ["slide_id: new", "layout: text_block"])
     box2(s, 450000, 600000, 8300000, 3500000, ["", "First paragraph.", "", "Second paragraph.", "", "", "Third paragraph.", "Fourth paragraph.", ""])
     slide(["slide_id: new", "", "Untagged first.", "", "Untagged second.", "Untagged third."])
+if LONG:  # deck-long-text.pptx (v1.36.3): G3 T2 S04 slide 5's story (too long at the Session tool's size), then a short slide
+    story = ["Let's learn how to use my safety guide!", "", "Today, we are going to read a story about two friends who know a lot about staying safe.", "", "Let's Stay Safe",
+             "Tia and Sally are friends. One day, they went outside to play. Before they left the house, Tia said, \u201cRemember, safety comes first. You must wear your helmet when you ride your bike.\u201d",
+             "Sally nodded and said, \u201cYes, and you mustn't talk to strangers. If there is an emergency, you must call for help.\u201d",
+             "As they walked to the park, Sally saw a stop sign. She said, \u201cStop! Wait for the green light before you cross the street.\u201d",
+             "Tia looked both ways and said, \u201cBe careful! Don't run near the street.\u201d", "Tia smiled, \u201cThis is our safety guide. We must always follow these rules to stay safe.\u201d"]
+    for body in (story, ["Long story ends here? No: this one is short.", "", "It has two lines."]):
+        s = p.slides.add_slide(p.slide_layouts[6])
+        tf = s.shapes.add_textbox(6600000, 50000, 2400000, 400000).text_frame; tf.text = "slide_id: new"; tf.add_paragraph().text = "layout: text_left_image_right_subtitle"
+        s.shapes.add_textbox(450000, 400000, 6000000, 300000).text_frame.text = "My Safety Guide"
+        tf = s.shapes.add_textbox(450000, 800000, 5000000, 4000000).text_frame; tf.text = body[0]
+        for l in body[1:]: tf.add_paragraph().text = l
+        s.shapes.add_picture(io.BytesIO(PNG), 5800000, 1200000, 2800000, 1800000)._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
 if NUMS:  # deck-numbers.pptx (v1.36.2): typed numbers with a plain line between them (G3 T2 S02 slide 28 built "1., 1.")
     lines = ["Practice saying these rules.", "1. Student A: Stop!", "Student B: Wait for the light.", "2. Student A: Be careful!", "Student B: Wear your helmet."]
     s = p.slides.add_slide(p.slide_layouts[6])
@@ -289,5 +304,5 @@ if QALT:  # deck-question-alt.pptx (v1.36.1): question pictures whose alt text g
     qpic(slide(["question_id: new08.2", "question_role: practice"], body=["@STEM", "What is inside?", "@ANSWER", "A ball"]), "Screenshot.png")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers")]
-p.save(args[0] if args else ("deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text")]
+p.save(args[0] if args else ("deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

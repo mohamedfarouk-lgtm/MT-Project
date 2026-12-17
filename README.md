@@ -80,6 +80,9 @@ DECK=deck-blank-lines.pptx node tools/deck-to-mt/extension-tests/test-run.js too
 DECK=deck-question-alt.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # question pictures' alt-text IDs written as @GRAPHIC_NOTE, a later part without one reported (v1.36.1)
 DECK=deck-parts.pptx PART_TYPES=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Export after the Session tool stored part 1's type on every part: each part's type corrected first (v1.36.2)
 DECK=deck-numbers.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # typed “1.” and “2.” kept across a plain line, template and untagged slides (v1.36.2)
+DECK=deck-long-text.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # text too long for one slide at the Session tool's size: reported, named at Export; a short slide not (v1.36.3)
+DECK=deck-long-text.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # … the same in the check and the writer's report (v1.36.3)
+DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC_FAIL=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Send to Graphic answered ok:false: reported with the reason (v1.36.3)
 DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 16 slides from their templates, a misfit and an unknown name built the usual way (v1.32.4); add --dry for the dry-run list
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
 DECK=deck-layouts.pptx MMT_SHAPES=real node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry  # MMT's slide_id lines on slides with a layout: line not counted (v1.34.3)
