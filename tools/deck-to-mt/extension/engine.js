@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.35.5, single sessions and batches)
+/* Deck → MT  (v1.36.0, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -221,7 +221,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.35.5';
+  const VERSION = 'v1.36.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -603,6 +603,31 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const gd = pg.getElementsByTagNameNS(A, 'gd')[0]; const adj = gd ? +(/val\s+(\d+)/.exec(gd.getAttribute('fmla') || '') || [])[1] : 16667;
     return { ...g, round: prst !== 'rect', radius: prst === 'rect' ? 0 : Math.min(g.w, g.h) * (Number.isFinite(adj) ? adj : 16667) / 100000, line, lineW: ln && +ln.getAttribute('w') || 9525, fill };
   }
+  // Measure source text with the browser's line wrapping. The compiled slide can use different fonts.
+  function textFitWarnings(slide, size) {
+    const warnings = [];
+    if (!size?.width || !size.height) return warnings;
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;visibility:hidden;left:0;top:0;white-space:pre-wrap;font-family:Arial,sans-serif;line-height:normal;margin:0;padding:0;border:0';
+    try {
+      for (const b of slide.blocks || []) {
+        if (b.type !== 'text' || !b.geo?.w || !b.geo.h) continue;
+        const {x,y,w,h} = b.geo, i = b.ins, unit = 9525;
+        const excerpt = b.ps.map(p => p.text).join(' ').slice(0, 72);
+        let reason = '';
+        if (x + w > size.width + unit || y + h > size.height + unit || x < -unit || y < -unit) reason = 'has a text box extending past the slide edge';
+        else if (i && b.ps.every(p => p.sz > 0)) {
+          box.style.width = Math.max(1, (w-i.l-i.r)/unit) + 'px';
+          box.innerHTML = b.ps.map(p => '<div style="font-size:' + p.sz + 'pt">' + '<br>'.repeat(p.gap || 0) + p.html + '</div>').join('');
+          if (!box.isConnected) document.body.appendChild(box);
+          if (box.scrollHeight > (h-i.t-i.b)/unit + 2 || box.scrollWidth > box.clientWidth + 2) reason = 'may overflow its text box';
+        }
+        if (reason) warnings.push('Slide ' + slide.n + ': “' + excerpt + '” ' + reason + '. Check it in preview.');
+      }
+    } finally { box.remove(); }
+    return warnings;
+  }
+
   async function readDeck(url) {
     const deckId = deckIdOf(url);
     const pptx = await fetchDeckExport(deckId);
@@ -664,6 +689,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     }
     // kept for the MMT deck validation: the file itself and the deck's title (MMT checks the name, e.g. EG_G04_T1_English_S21_Regular)
     slides.pptx = pptx;
+    slides.size = { width, height };
     if (z['docProps/core.xml']) { const t = xml(await z['docProps/core.xml']()).getElementsByTagNameNS('http://purl.org/dc/elements/1.1/', 'title')[0]; slides.title = t ? t.textContent.trim() : ''; }
     if (!slides.title && pptx.fileName) slides.title = pptx.fileName.replace(/\.pptx$/i, '');
     return slides;
@@ -927,6 +953,9 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   //   { kind: 'asset', src, filename, metadata }  or  { kind: 'placeholder', id, link, note, alt }
   function buildSlide(item, sectionTitle, meta, imgs = new Map()) {
     if (item.layoutTag && !item.noTemplate) { const t = buildTemplate(item, sectionTitle, meta, imgs); if (t) return t; }
+    if (!item.flowOnly && cardFrames(item).length === 1 && item.blocks.filter(b => b.type === 'image').length === 1 &&
+        item.blocks.some(b => b.type === 'text') && item.blocks.every(b => geoOf(b)?.w > 0 && geoOf(b).h > 0))
+      return buildAbsolute(item, sectionTitle, meta, imgs);
     if (!item.flowOnly && !item.noStruct && SATX()) {
       let st = null; try { st = buildStructured(item, sectionTitle, meta, imgs); } catch (e) { console.warn('[Deck → MT] slide', item.n, 'not built in the tool\'s layouts:', e); }
       if (st) return st;
@@ -1125,13 +1154,14 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   function buildAbsolute(item, sectionTitle, meta, imgs) {
     const frames = cardFrames(item), blocks = (item.blocks || []).filter(b => b.type !== 'image' || imgs.get(b));
     // v1.32 pictures beside a table or text box (no cards, no word cards, no pictures on both sides): tidied first
-    const L = frames.length < 2 && gridCols(item) < 2 && !sidePics(item) ? picColumns(item) : null, T = L ? tidyBeside(L) : new Map();
+    const singleCard = frames.length === 1 && blocks.filter(b => b.type === 'image').length === 1;
+    const L = !singleCard && frames.length < 2 && gridCols(item) < 2 && !sidePics(item) ? picColumns(item) : null, T = L ? tidyBeside(L) : new Map();
     const box = b => T.get(b) || geoOf(b);
     const all = [...frames, ...blocks.map(box)];
     const minX = Math.min(...all.map(g => g.x)), minY = Math.min(...all.map(g => g.y));
     const bw = Math.max(...all.map(g => g.x + g.w)) - minX, bh = Math.max(...all.map(g => g.y + g.h)) - minY;
-    const u = 100 / ABS_EMU_W, s = Math.min(1.6, 100 / (bw * u) * 0.96, ABS_H / (bh * u) * 0.96);
-    const offX = (100 - bw * u * s) / 2, offY = Math.min(1.5, (ABS_H - bh * u * s) / 2);
+    const u = 100 / ABS_EMU_W, s = Math.min(singleCard ? Infinity : 1.6, (singleCard ? 48 : 96) / (bw * u), ABS_H / (bh * u) * 0.96);
+    const offX = (100 - bw * u * s) / 2, offY = singleCard ? (ABS_H - bh * u * s) / 2 : Math.min(1.5, (ABS_H - bh * u * s) / 2);
     // one transform for every item: the widgets keep the positions, the code is written from the widgets
     const pos = g => ({ x: +n3((g.x - minX) * u * s + offX), y: +n3(((g.y - minY) * u * s + offY) / ABS_H * 100), width: Math.max(0.5, +n3(g.w * u * s)), height: Math.max(0.5, +n3(g.h * u * s / ABS_H * 100)) });
     const widgets = []; let z = 1;
@@ -1614,10 +1644,10 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         if (cells.flat().some(c => !c.word)) return { why: 'a picture has no word above it' };
         const intro = texts.filter(t => !used.has(t)), first = Math.min(...pics.map(p => g(p).y));
         if (intro.some(t => g(t).y > first)) return { why: 'a text box is not lined up with a picture' };
-        const CW = { 1: '0.60', 2: '0.48', 3: '0.3067', 4: '0.2350', 5: '0.1840' }[n], PER = { 1: 70, 2: 45, 3: 28, 4: 20, 5: 16 }[n];
+        const CW = { 1: '0.48', 2: '0.48', 3: '0.3067', 4: '0.2350', 5: '0.1840' }[n], PER = { 1: 45, 2: 45, 3: 28, 4: 20, 5: 16 }[n];
         const longest = Math.max(1, ...cells.flat().map(c => c.sent ? tplLines(c.sent.ps, PER) : 1));
         const H = Math.max(100, (rows.length > 1 || n >= 4 ? 120 : n === 3 ? 180 : 240) - (intro.length ? 15 : 0) - 20 * (longest - 1));
-        const row = list => '\\noindent\n' + list.join('\n\\hfill\n') + '\n';
+        const row = list => list.length === 1 ? '\\noindent\\makebox[\\textwidth][c]{' + list[0] + '}\\par\n' : '\\noindent\n' + list.join('\n\\hfill\n') + '\n';
         body = (intro.length ? `{\\raggedright ${stack(intro)}\\par}\\vspace{6pt}\n` : '') + cells.map(r =>
           row(r.map(c => tplCol(CW, tplParas(c.word.ps)))) + '\\vspace*{8pt}\n' +
           row(r.map(c => tplCol(CW, tplImg(im(c.p), `width=0.85\\linewidth,height=${H}pt`)))) +
@@ -1652,7 +1682,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         break; }
       case 'cards_grid': {  // framed cards, 2 a row (3 when there are 3 or 6), each its text above its picture (finished slides 454153542947, 383164256089)
         if ((w = need(null, 0))) return { why: w };
-        if (pics.length < 2 || pics.length > 6) return { why: `${pics.length} picture(s) (the layout has 2–6 cards)` };
+        if (!pics.length || pics.length > 6) return { why: `${pics.length} picture(s) (the layout has 1–6 cards)` };
         const used = new Set(), over = (t, p) => { const cx = g(t).x + g(t).w / 2; return cx > g(p).x - g(p).w * 0.25 && cx < g(p).x + g(p).w * 1.25 && g(t).w < g(p).w * 3; };
         const ordered = pics.slice().sort((a, b) => (Math.abs(g(a).y - g(b).y) > Math.min(g(a).h, g(b).h) * 0.5 ? g(a).y - g(b).y : g(a).x - g(b).x));
         const cards = ordered.map(p => {
@@ -1667,13 +1697,13 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         const per = pics.length === 3 || pics.length >= 5 ? 3 : 2, rowsN = Math.ceil(pics.length / per), CW = per === 3 ? '0.31' : '0.48';
         const H = rowsN === 1 ? 150 : per === 3 ? 60 : 75;
         const card = c => `\\begin{minipage}[t]{${CW}\\textwidth}\\vspace{0pt}\\centering\n\\framebox{\\begin{minipage}{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule\\relax}\\centering\\vspace*{5pt}\n${tplParas(c.t.ps)}\\par\\vspace{8pt}\n${tplImg(im(c.p), `width=0.8\\linewidth,height=${H}pt`)}\\par\\vspace*{5pt}\n\\end{minipage}}\n\\end{minipage}`;
-        const rowsT = []; for (let k = 0; k < cards.length; k += per) rowsT.push('\\noindent\n' + cards.slice(k, k + per).map(card).join('\n\\hfill\n') + (cards.slice(k, k + per).length < per ? '\n\\hfill\\mbox{}' : ''));
+        const rowsT = []; if (cards.length === 1) rowsT.push('\\noindent\\makebox[\\textwidth][c]{' + card(cards[0]) + '}\\par'); else for (let k = 0; k < cards.length; k += per) rowsT.push('\\noindent\n' + cards.slice(k, k + per).map(card).join('\n\\hfill\n') + (cards.slice(k, k + per).length < per ? '\n\\hfill\\mbox{}' : ''));
         body = (intro.length ? `{\\raggedright ${stack(intro)}\\par}\\vspace{8pt}\n` : '') + rowsT.join('\n\\vspace*{10pt}\n');
         break; }
       case 'word_image_card':
         if ((w = need(1, 0))) return { why: w };
         if (!allPs.length) return { why: 'no word' };
-        body = `\\begin{center}\n\\begin{minipage}{0.45\\textwidth}\n\\begin{tcolorbox}[colback=white,colframe=Grey,boxrule=1pt,arc=8pt]\n\\centering\n${tplParas(allPs)}\\par\\vspace{10pt}\n${tplImg(im(pics[0]), 'width=0.8\\linewidth,height=200pt')}\n\\end{tcolorbox}\n\\end{minipage}\n\\end{center}`; break;
+        body = `\\begin{center}\n\\begin{minipage}{0.48\\textwidth}\n\\begin{tcolorbox}[colback=white,colframe=Grey,boxrule=1pt,arc=8pt]\n\\centering\n${tplParas(allPs)}\\par\\vspace{10pt}\n${tplImg(im(pics[0]), 'width=0.8\\linewidth,height=150pt')}\n\\end{tcolorbox}\n\\end{minipage}\n\\end{center}`; break;
       default: return { why: LAYOUT_LATER.includes(base) ? 'this layout has no template yet' : 'not a layout with a template' };
     }
     return { body: head + body };
@@ -2411,6 +2441,17 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   }
 
   // 5a. the deck, before anything is built (MMT "Validate only\": tags, CSV rows, metasession, sections, QMS questions, XML)
+  const questionCount = questions => questions.reduce((n, q) => n + (q.partList?.length || 1), 0);
+  function worksheetCounts(questions) {
+    const counts = new Map();
+    for (const q of questions) {
+      const sid = q.sec?.sectionId;
+      if (!sid) continue;
+      const parts = (q.partList || [q]).filter(p => p.role === 'practice' || p.role === 'checkpoint');
+      counts.set(sid, (counts.get(sid) || 0) + parts.length);
+    }
+    return counts;
+  }
   async function validateDeckMmt(slides) {
     if (!window.MMTValidate) { log(`The MMT validations are not loaded. Reload the page and ${HOW} again.`, 'err'); return null; }
     if (!slides.pptx) return null;
@@ -2606,7 +2647,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const recent = Object.entries(runsGet()).filter(([id, r]) => /^\d{12}$/.test(id) && !r.exported && !r.cleared && Date.now() - (r.at || 0) < 12 * 3600000).sort((x, y) => y[1].at - x[1].at)[0];
     return recent ? recent[0] : openSessionId();
   }
-  async function openReview(want) {
+  async function openReview(want, onClose) {
     const sid = want || reviewSessionId();
     if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
     if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS; ROOT.appendChild(st); }
@@ -2617,11 +2658,17 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     ROOT.appendChild(el);
     const q = s => el.querySelector(s);
     q('#rv-sidin').value = sid;
-    q('#rv-go').onclick = () => { const v = q('#rv-sidin').value.replace(/\D/g, ''); if (/^\d{12}$/.test(v)) openReview(v).catch(e => log(esc(e.message), 'err')); };
+    if (onClose) {
+      q('#rv-sidin').readOnly = true;
+      q('#rv-go').hidden = true;
+      q('#rv-close').textContent = 'Back to batch';
+      q('#rv-close').style.width = 'auto';
+    }
+    q('#rv-go').onclick = () => { const v = q('#rv-sidin').value.replace(/\D/g, ''); if (!onClose && /^\d{12}$/.test(v)) openReview(v).catch(e => log(esc(e.message), 'err')); };
     q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
     const rm = releaseMismatch();
     if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
-    q('#rv-close').onclick = () => { el.remove(); REVIEW.el = null; };
+    q('#rv-close').onclick = () => { if (el.inert) return; el.remove(); REVIEW.el = null; onClose?.(); };
     let sess;
     try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     const refs = sess.slideRefs || {};
@@ -3009,8 +3056,13 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     async function saveCanvas(canvas, tex, label, assets = []) {
       const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets,
         slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
-      const c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false }); // only a slide that compiles is saved
-      await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+      const editor = REVIEW.el;
+      editor.inert = true;
+      let c;
+      try {
+        c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false });
+        await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+      } finally { editor.inert = false; }
       const pv = c.previewPngPath || g.previewPngPath;
       q('#rv-pv').src = assetUrl(pv); if (listItem) listItem.querySelector('img').src = assetUrl(pv);
       log(`Slide ${esc(slideId)}: ${label}.`, 'ok');
@@ -3383,8 +3435,13 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       const ref = g.slideRef || {};
       const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets,
         slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
-      const c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false }); // only a slide that compiles is saved
-      await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+      const editor = REVIEW.el;
+      editor.inert = true;
+      let c;
+      try {
+        c = await api('/new-session/slide-widget/compile', { ...body, previewOnly: false });
+        await api('/new-session/slide-widget/save', { ...body, addToSession: false });
+      } finally { editor.inert = false; }
       const pv = c.previewPngPath || g.previewPngPath;
       q('#rv-pv').src = assetUrl(pv); if (listItem) listItem.querySelector('img').src = assetUrl(pv);
       log(`Slide ${esc(slideId)}: ${label}.`, 'ok');
@@ -3568,7 +3625,13 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
 #d2m-bt .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
 #d2m-bt .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
 #d2m-bt .win[hidden]{display:none}
-#d2m-bt .check-body{padding:14px 20px;overflow:auto;overflow-wrap:anywhere}
+#d2m-bt .check-body{padding:18px clamp(16px,4vw,54px);overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+#d2m-bt .check-body>*{max-width:82ch;margin-inline:auto}
+#d2m-bt .check-body article{padding:8px 16px;margin-bottom:12px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
+#d2m-bt .check-body h3{margin:0;font-size:15px}
+#d2m-bt .check-body strong[data-kind=error]{color:var(--err)}
+#d2m-bt .check-body strong[data-kind=warning]{color:var(--warn)}
+#d2m-bt .check-body summary{padding:6px 0;color:var(--accent)}
 #d2m-bt .check-body li{margin-bottom:6px}
 #d2m-bt .check-body summary{cursor:pointer;font-weight:600}
 #d2m-bt .top b{flex:1;font-size:14px}
@@ -3941,6 +4004,19 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       if (!b || !r || b.disabled) return;
       if (b.classList.contains('bt-stop') && canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
       if (b.classList.contains('bt-recheck')) recheck(r);
+      if (r.b?.state === 'parked' && r.b.type === 'export') {
+        if (b.classList.contains('bt-edit') && !REVIEW.el) {
+          r.b.editing = true;
+          barrier();
+          openReview(r.sid, () => { r.b.editing = false; barrier(); }).catch(e => {
+            r.b.editing = false; barrier(); log(esc(e.message), 'err');
+          });
+        }
+        if (b.classList.contains('bt-preview')) {
+          if (BATCH.shown !== r) showFrame(r);
+          r.b.R.querySelector('[data-session-preview]')?.click();
+        }
+      }
       if (b.classList.contains('bt-details')) showCheckDetails(r);
       if (b.classList.contains('bt-show')) showFrame(r);
     });
@@ -3993,7 +4069,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     try { slides = await readDeck(row.url); } catch (e) { row.flags.push(`can't read the deck: ${e.message}`); return; }
     const pl = plan(slides);
     row.pl = pl; row.name = slides.title || ''; row.sid = String(pl.metasessionId || '').trim();
-    row.slides = pl.items.filter(i => i.kind === 's').length; row.questions = pl.items.filter(i => i.kind === 'q').length;
+    row.slides = pl.items.filter(i => i.kind === 's').length; row.questions = questionCount(pl.items.filter(i => i.kind === 'q'));
     if (!/^\d{12}$/.test(row.sid)) { row.flags.push('no session ID on the title slide'); return; }
     // grade / term: a failed read shows "?" and does not flag the row (the deck's Dry run will show the problem)
     try { const a = (await api(`/session-metadata?session_id=${row.sid}`)).adminMetadata || {}; row.gradeTerm = a.grade != null && a.grade !== '' ? `${a.grade} / ${a.term ?? '?'}` : '?'; }
@@ -4023,10 +4099,10 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     for (const q of qs) {
       let id = q.id || (q.tmp && mem[q.tmp] && mem[q.tmp].id) || null;
       if (!id && q.tmp && /^\d{12}$/.test(q.tmp)) { const pq = await api(`/fetch-parent-question/${q.tmp}`, undefined, QAT).catch(() => null); if (pq && pq.section_id) id = q.tmp; }
-      ids.push(id);
+      ids.push(...(id ? qEntries({ ...q, id }).map(e => normQ(e.questionId)) : [null]));
     }
     const newCount = ids.filter(x => !x).length, deckQs = ids.filter(Boolean), deckSet = new Set(deckQs);
-    const inSess = new Set(items.filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
+    const inSess = new Set(items.filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));
     const slidesIn = items.filter(x => x.kind === 'slide').length, foreign = [...inSess].filter(id => id && !deckSet.has(id));
     const qIn = deckQs.filter(id => inSess.has(id)).length;
     const fromDeck = newCount === 0 && slidesIn <= sl.length && !foreign.length;
@@ -4278,14 +4354,26 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     view.className = 'win';
     view.setAttribute('aria-label', 'Check details');
     const lines = result.lines || [], report = result.report || [];
-    const issues = report.map(row => (row.slide ? 'Slide ' + row.slide + ': ' : '') + row.what + (row.fix ? ' → ' + row.fix : ''));
+    const groups = new Map();
+    const add = (slide, kind, message) => {
+      const key = slide || '';
+      if (!groups.has(key)) groups.set(key, new Map());
+      const items = groups.get(key);
+      items.set(message, items.get(message) === 'Error' ? 'Error' : kind);
+    };
+    for (const row of report) add(row.slide, 'Warning', row.what + (row.fix ? ' → ' + row.fix : ''));
+    for (const line of lines.filter(l => l.kind === 'err' || (l.kind === 'warn' && !l.box))) {
+      const m = /^Slide (\d+):\s*(.*)$/i.exec(line.text);
+      add(m?.[1], line.kind === 'err' ? 'Error' : 'Warning', m ? m[2] : line.text);
+    }
     const list = items => '<ul>' + items.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>';
-    const errors = lines.filter(l => l.kind === 'err').map(l => l.text);
-    const notes = lines.filter(l => l.kind === 'warn' && !l.box).map(l => l.text);
+    const findings = [...groups].sort(([a], [b]) => (Number(a) || Infinity) - (Number(b) || Infinity)).map(([slide, items]) =>
+      '<article><h3>' + (slide ? 'Slide ' + esc(slide) : 'Deck checks') + '</h3>' + [...items].map(([msg, kind]) =>
+        '<p><strong data-kind="' + kind.toLowerCase() + '">' + kind + '</strong> · ' + esc(msg) + '</p>').join('') + '</article>').join('');
+    const passed = lines.filter(l => l.kind === 'ok').map(l => l.text);
     view.innerHTML = '<div class="top"><b>' + esc(r.name || shortName(r)) + '</b><button class="b dry">Back to batch</button></div>' +
-      '<div class="check-body"><h2>Check details</h2><p>' + esc(r.status) + '</p>' +
-      (issues.length || errors.length ? '<h3>Issues</h3>' + list([...issues, ...errors]) : '') +
-      (notes.length ? '<h3>Notes</h3>' + list(notes) : '') +
+      '<div class="check-body"><h2>Check details</h2><p>' + esc(r.status) + ' · ' + [...groups.keys()].filter(Boolean).length + ' slide(s) flagged</p>' + findings +
+      (passed.length ? '<details><summary>Passing checks (' + passed.length + ')</summary>' + list(passed) + '</details>' : '') +
       '<details><summary>Full check log</summary>' + list(lines.map(l => l.text)) + '</details></div>';
     tableView.hidden = true;
     batch.appendChild(view);
@@ -4811,7 +4899,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     return {
       hasCheck: !!r.result,
       newBySection: new Map(checked.map(m => [m[1], +m[2]])),
-      fresh: count(/question\(s\): (\d+) new,/),
+      fresh: count(/(?:question\(s\):|QMS records:) (\d+) new,/),
       moves: count(/Full Curriculum session: (\d+) question\(s\) from other sections will be moved/),
       updates: count(/^(\d+) published question\(s\) will be updated/),
       sections: checked.length,
@@ -4882,15 +4970,15 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       const open = {};
       for (const t of OK_TYPES) {
         advanceQueue(B, t);
-        const ks = live.filter(r => r.b.state === 'parked' && r.b.type === t && !hasGrant(r, t)).map(r => r.k);
-        if (ks.length && !B.releasing[t] && !live.some(r => blocksOK(r, t))) open[t] = ks;
+        const ks = live.filter(r => r.b.state === 'parked' && r.b.type === t && !r.b.editing && !hasGrant(r, t)).map(r => r.k);
+        if (ks.length && !B.releasing[t] && (t === 'export' || !live.some(r => blocksOK(r, t)))) open[t] = ks;
       }
       B.open = open;
       B.waitList = live.filter(r => r.b.state === 'wait').map(r => r.b.wait);
       for (const r of live) if (r.b.state === 'parked') {
         const t = r.b.type;
         Object.assign(r.b, { status: `Waiting at ${OK_NAME[t]}`, cls: 'wait',
-          detail: hasGrant(r, t) ? 'Next in line' : open[t] ? 'Waiting for your OK' : 'Waiting for the other decks' });
+          detail: r.b.editing ? 'Reviewing slides' : hasGrant(r, t) ? 'Next in line' : open[t] ? 'Waiting for your OK' : 'Waiting for the other decks' });
       }
     }
     render();
@@ -5048,7 +5136,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       if (x.late) box.insertAdjacentHTML('beforeend', `<div class="bt-oknote">${esc(x.late)}</div>`);
       const acts = document.createElement('div'); acts.className = 'acts';
       const go = document.createElement('button'); go.className = 'b build'; go.id = 'bt-ok-' + x.t;
-      go.textContent = x.releasing ? 'Releasing…' : OK_BTN[x.t]; go.disabled = x.releasing;
+      go.textContent = x.releasing ? 'Releasing…' : x.t === 'export' ? 'Export ready decks (' + x.lines.length + ')' : OK_BTN[x.t]; go.disabled = x.releasing;
       go.onclick = () => { if (go.disabled) return; go.disabled = true; go.textContent = 'Releasing…'; okClick(x.t); };
       acts.appendChild(go);
       if (x.t === 'publish' && !x.releasing) {
@@ -5070,11 +5158,13 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const b = r.b; if (!b) return '';
     const d = String(b.detail || ''), cut = cutDetail(d);
     const stop = hasRowStop(b) ? '<button class="bt-stop" title="Stop this deck. The others carry on. Finish it later with Continue….">Stop</button>' : '';
+    const review = b.state === 'parked' && b.type === 'export' ?
+      '<div class="bt-acts"><button class="bt-edit">Edit slides</button><button class="bt-preview">Preview all slides</button></div>' : '';
     const all = BATCH.shown === r, issues = b.issues || [];
     const preview = issues.slice(0, all ? issues.length : 3).map(t =>
       '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(all ? t : cutDetail(t)) + '</div>').join('');
     const more = !all && issues.length > 3 ? '<div class="bt-bd">' + (issues.length - 3) + ' more under Show.</div>' : '';
-    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${stop}`;
+    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${review}${stop}`;
   }
   // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
   // the row's Build cell in place, so the row's buttons (Stop, Show, Re-check) stay the same elements under the pointer; a
@@ -5185,7 +5275,9 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       }
     }
     log(`Sections: ${pl.sections.map(s => `${s.sectionId} “${esc(s.title)}” (${s.type})`).join(', ') || 'none'}`);
-    log(`${slides.length} slides → ${sl.length} explanation slide(s) to build, ${qs.length} question(s): ${newQs.length} new, ${oldQs.length} existing. Teacher notes on ${pl.items.filter(i => i.notes).length} item(s).`);
+    log(`${slides.length} slides → ${sl.length} explanation slide(s) to build, ${questionCount(qs)} question(s), counting each part. QMS records: ${newQs.length} new, ${oldQs.length} existing. Teacher notes on ${pl.items.filter(i => i.notes).length} item(s).`);
+    for (const slide of sl) for (const warning of textFitWarnings(slide, slides.size)) log(esc(warning), 'warn');
+    for (const [section, count] of worksheetCounts(qs)) log('Section ' + section + ': ' + count + ' worksheet questions, counting each practice or checkpoint part.');
     pl.skipped.forEach(s => log(esc(s)));
     pl.warnings.forEach(w => { log(esc(w), 'warn'); wr(slideOf(w), w); });
     for (const q of qs) if (q.text) for (const t of tagIssues(q.text)) { log(`Slide ${q.n}: ${esc(t.what)}. ${esc(t.fix)}`, 'warn'); wr(q.n, t.what, t.fix); }
@@ -5374,8 +5466,8 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     let sess = await getSession(sid);
     if ((sess.items || []).length) {
       // Already built (e.g. an earlier run stopped before Export)? Then finish it instead of rebuilding.
-      const inSess = new Set(sess.items.filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
-      const deckQs = qs.filter(q => q.id && !q.blocked).map(q => q.id);
+      const inSess = new Set(sess.items.filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));
+      const deckQs = qs.filter(q => q.id && !q.blocked).flatMap(q => qEntries(q).map(e => normQ(e.questionId)));
       const slidesIn = sess.items.filter(x => x.kind === 'slide').length;
       const slideItems = sess.items.filter(x => x.kind === 'slide');
       const deckSet = new Set(deckQs), foreign = [...inSess].filter(id => id && !deckSet.has(id));
@@ -5654,7 +5746,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     // questions, in deck order, anchored after the item before them
     const useQs = qs.filter(q => !q.blocked);
     if (!await checkpoint(`${sl.length} slide(s) built and added.`,
-      `add ${useQs.length} question(s) to the session in deck order.`,
+      `add ${questionCount(useQs)} question(s) to the session in deck order.`,
       'add questions', 'Sections and slides are in the session; no questions were added.' + RESTART)) return;
     let prev = null, run = null; const runs = [];
     for (const it of pl.items) {
@@ -5666,12 +5758,12 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     }
     ui.stage('questions');
     let qAdded = 0, runN = 0;
-    const questionsInSession = async () => new Set(((await getSession(sid)).items || []).filter(x => x.kind !== 'slide').map(x => String(x.questionId || '').split('.')[0]));
-    const qBefore = (await questionsInSession()).size;  // distinct questions (a multi-part question counts once)
+    const questionsInSession = async () => new Set(((await getSession(sid)).items || []).filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));
+    const qBefore = (await questionsInSession()).size;
     for (const r of runs) {
       ui.progress(runN++, runs.length, 'Adding questions');
       // one retryable step per run; on Retry only the questions not yet in the session are added (the exact order is set later)
-      await attempt(`Add ${r.qs.length} question(s) to section ${r.sec}`, async () => {
+      await attempt(`Add ${questionCount(r.qs)} question(s) to section ${r.sec}`, async () => {
         const inS = new Set(((await getSession(sid)).items || []).filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));  // part by part (v1.33.2)
         let todo = r.qs.filter(q => !q.later && qEntries(q).some(e => !inS.has(e.questionId)));
         if (!todo.length) return;
@@ -5718,15 +5810,15 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         }
         const sent = entries(todo);
         if ((res.addedCount || 0) !== sent.length) throw new Error(`Only ${res.addedCount || 0} of ${sent.length} question(s) or part(s) were added (${sent.map(e => e.questionId).join(', ')}).`);
-        qAdded += todo.length;
+        qAdded += sent.length;
       }, newQs.length ? `If the new questions are not published in QMS yet, publish them now (open the QMS job, ${HOW} there, press Publish), then press Retry.` : '');
     }
     ui.progress(0, 0);
-    log(`${useQs.length} question(s) placed.`, 'ok');
+    log(`${questionCount(useQs.filter(q => !q.later))} question(s) placed.`, 'ok');
     countCheck('Questions in the session', qBefore, (await questionsInSession()).size, qAdded);
 
     // exact order + teacher notes in one save
-    if (!await checkpoint(`${useQs.length} question(s) placed.`,
+    if (!await checkpoint(`${questionCount(useQs.filter(q => !q.later))} question(s) placed.`,
       `put every item in the exact deck order and save the teacher notes (${pl.items.filter(i => i.notes && !i.blocked).length} item(s) have notes).`,
       'save order & notes', 'Slides and questions are in the session, but the order may differ from the deck and teacher notes were not saved.' + RESTART)) return;
     ui.stage('order');
@@ -6021,7 +6113,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       const s = await getSession(sid).catch(() => null);
       if (!s) { W('status').textContent = 'Could not read the session.'; return; }
       const bySlide = new Map(sl.filter(x => x.slideId).map(x => [x.slideId, x]));
-      const imgOf = id => { const x = bySlide.get(id); const p = (x && x.preview) || `data/new_sessions/${sid}/slides/${id}/${id}_preview.png`; return `${location.origin}${SAT}/asset?path=${encodeURIComponent(p)}`; };
+      const imgOf = id => { const x = bySlide.get(id); const ref = s.slideRefs?.[id]; const p = ref?.previewPngPath || (x && x.preview) || `data/new_sessions/${sid}/slides/${id}/${id}_preview.png`; return assetUrl(p, ref?.sourceHash); };
       const sectionTitles = (s.sections || []).filter(x => !/temp/i.test(String(x.sectionType || x.type || ''))).map(x => x.title).filter(Boolean);
       const roleName = r => ({ example: 'Example', interactive_example: 'Interactive Example', practice: 'Practice' })[String(r || '').toLowerCase()] || 'Question';
       const pages = [];
@@ -6268,6 +6360,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       return r.rd;
     }, 'Fix it in the Session tool (another tab), then press Retry.');
     const pv = btn('Preview all slides', () => previewSession());
+    pv.dataset.sessionPreview = '1';
     if (!await checkpoint('the session is built and ready to export (no blockers).',
       'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.',
       'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;

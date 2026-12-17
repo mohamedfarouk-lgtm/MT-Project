@@ -16,6 +16,7 @@ async function run(session, label) {
   const env = {
     window: { open: () => w, MTValidate: null }, location: { origin: 'https://content-tools.nagwa.com' },
     fetch: async () => ({ ok: false }), AbortController, setTimeout, clearTimeout, URL, Blob, TextDecoder, atob, console,
+    assetUrl: (path, version) => '/asset?path=' + encodeURIComponent(path) + '&v=' + version,
     getSession: async () => session, sid: '708102731948', SAT: '/session-authoring-tool/api', T: 'The School Garden Project',
     log: m => console.log('LOG', m), esc,
     sl: [{ n: 4, slideId: 'S4' }, { n: 5, slideId: 'S5' }],
@@ -39,6 +40,9 @@ async function run(session, label) {
   let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
   // 1) session lists questions as {kind:'question', questionId}
   const a = await run({ items: [{ kind: 'slide', slideId: 'S4' }, { kind: 'question', questionId: '650105253638.01', role: 'example' }, { kind: 'question', questionId: '865195492180.01', role: 'interactive_example' }, { kind: 'slide', slideId: 'S5' }], sections: [{ title: 'The School Garden Project' }] }, 'questionId field');
+  const edited = await run({ items: [{kind:'slide', slideId:'S4'}, {kind:'question', questionId:'650105253638'}],
+    slideRefs:{S4:{previewPngPath:'recompiled.png', sourceHash:'new-revision'}} }, 'saved edit');
+  ok('preview loads the latest saved image', edited.html.includes('recompiled.png&amp;v=new-revision') || edited.html.includes('recompiled.png&v=new-revision'));
   ok('title + toc + 2 slides + 2 questions + thank you = 7 pages', a.total === 7);
   ok('MCQ text shown with lettered choices', a.html.includes('Why did Zeina decide') && a.html.includes('<b>B</b>') && a.html.includes('qch ok'));
   ok('FRQ answer shown', a.html.includes('She admitted it.'));

@@ -671,7 +671,9 @@ async function checkAll() {
     details.click();
     const view = q('section[aria-label="Check details"]');
     ok(view && view.textContent.includes('Unknown tag @GUILDELINES') && view.textContent.includes('Did you mean @GUIDELINES') &&
-      view.querySelector('details').textContent.includes('Dry run finished.'), 'details include the full writer issue, suggested fix and check log');
+      view.querySelector('details:last-child').textContent.includes('Dry run finished.'), 'details include the full writer issue, suggested fix and check log');
+    ok(view.querySelector('article strong[data-kind="warning"]') && !view.querySelector('details')?.open,
+      'writer warnings keep warning severity and passing checks start collapsed');
     view.querySelector('button').click();
     ok(!q('section[aria-label="Check details"]') && !q('.win').hidden && status(2) === 'Issues', 'Back to batch restores the existing table');
   }

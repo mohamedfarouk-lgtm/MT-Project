@@ -398,7 +398,7 @@ function engineLabels(src) {
     const sample = () => { o.maxRunning = Math.max(o.maxRunning, b.running()); for (const k of [1, 2, 3]) o.seen[k].add(b.cell(k)); };
     const parked = () => [1, 2].every(k => /^Waiting at Export/.test(b.cell(k)));
     const ended = () => [1, 2].every(k => /^(Exported|Stopped|Waiting for Graphic)/.test(b.cell(k)));
-    await waitUntil(() => { sample(); if (b.okBlock('export') && !o.okSeenAt) { o.okSeenAt = Date.now(); o.primariesAtOk = [b.primary(1), b.primary(2)]; o.okLinesAtOk = b.okLines('export'); } return (parked() && (b.okBlock('export') || Date.now() - o.clickedAt > 20000)) || ended(); }, 120000);
+    await waitUntil(() => { sample(); if (parked() && b.okBlock('export') && !o.okSeenAt) { o.okSeenAt = Date.now(); o.primariesAtOk = [b.primary(1), b.primary(2)]; o.okLinesAtOk = b.okLines('export'); } return (parked() && (b.okBlock('export') || Date.now() - o.clickedAt > 20000)) || ended(); }, 120000);
     sample();
     o.parked = parked();
     o.exportPostsBeforeOk = b.all.slice(o.mark).filter(c => c.frame !== 'top' && /^POST SAT\/new-session\/export\b/.test(c.line)).length;
@@ -470,10 +470,10 @@ function engineLabels(src) {
     const o = await runA();
     if (o.mark === undefined) return ok(false, 'Build all was pressed');
     ok(o.exportPostsBeforeOk === 0, 'no Export POST from any frame before the Export OK is clicked', o.exportPostsBeforeOk);
-    ok(!!o.okSeenAt && o.primariesAtOk.every(p => p === 'Continue: export MT package'), 'the OK block for Export opens only when both decks wait at Export', o.primariesAtOk);
+    ok(!!o.okSeenAt && o.primariesAtOk.every(p => p === 'Continue: export MT package'), 'the OK block for Export lists both decks when both wait at Export', o.primariesAtOk);
     ok(JSON.stringify(o.okBlocksBefore) === '["export"]', 'one OK block is open: Export', o.okBlocksBefore);
     ok(o.okLinesAtOk && o.okLinesAtOk.length === 2 && /^S06: /.test(o.okLinesAtOk[0]) && /^S08: /.test(o.okLinesAtOk[1]), 'the Export block lists both decks by their short name (S06, S08)', o.okLinesAtOk);
-    ok(o.okButton && o.okButton.text === 'Export MT packages' && !o.okButton.disabled, 'its button reads “Export MT packages”', o.okButton);
+    ok(o.okButton && o.okButton.text === 'Export ready decks (2)' && !o.okButton.disabled, 'its button reads “Export ready decks (2)”', o.okButton);
     ok(o.afterClick && o.afterClick.disabled, 'after the click the button is disabled', o.afterClick);
     ok(o.final[0].startsWith('Exported – package ') && o.final[1].startsWith('Exported – package '), 'one click: both rows end Exported', o.final);
     ok(o.logs.every((lines,i) => {
@@ -588,7 +588,7 @@ function engineLabels(src) {
     const b = await pair('deck','deck');
     try {
       b.buildBtn().click();
-      await b.until(() => b.okBlock('export'));
+      await b.until(() => b.okLines('export').length === 2);
       const problems = Array.from({length:65}, (_,i) => 'خطأ "' + i + '"\n' + 'x'.repeat(140));
       for (const k of [1,2]) {
         const w = b.frame(k).contentWindow, R = b.frameRoot(b.frame(k));
@@ -746,6 +746,22 @@ function engineLabels(src) {
       ok(p.kind==='continue' && p.rows.length===ids.length,'Continue report has every row');
     } finally { b.w.close(); }
   }
+  await step('CONT export three while one waits for Graphics', () => continuation(['ready','ready','open','ready'], async b => {
+    await b.until(() => b.okLines('export').length === 3);
+    const edit = b.q('tr[data-k="1"] .bt-edit');
+    const root = edit.getRootNode();
+    edit.click();
+    ok(b.okLines('export').length === 2 && root.querySelector('#rv-sidin')?.value === b.ids[0], 'editor holds only its own deck');
+    b.q('tr[data-k="1"] .bt-edit').getRootNode().querySelector('#rv-close').click();
+    ok(b.q('tr[data-k="1"] .bt-preview') && b.okLines('export').length === 3, 'return restores the batch and its previews');
+    b.q('tr[data-k="1"] .bt-preview').click();
+    ok(b.frame(1).style.left === '0px' && b.frame(1).contentDocument.getElementById('d2m-frame-back'), 'preview brings its deck frame on screen');
+    b.frame(1).contentDocument.getElementById('d2m-frame-back').click();
+    b.okBlock('export').querySelector('button').click();
+    await b.until(b.ended);
+    ok([1,2,4].every(k => b.cell(k).startsWith('Exported')) && b.cell(3).includes('Waiting for Graphic'), 'exports the three ready decks');
+    ok(b.posts().filter(x => x.line.includes('new-session/export')).length === 3, 'only three export requests');
+  }));
   await step('CONT mixed five',()=>continuation(['ready','open','empty','exported','changed'],async b=>{
     await b.until(()=>b.okBlock('export'));
     ok(b.cell(2).includes('Waiting for Graphic: 0 of 1 done') && b.cell(3)==='Stopped: not started' && b.cell(4)==='Stopped: not started' && b.cell(5)==='Waiting for Graphic','live status and draft checks',[1,2,3,4,5].map(b.cell));
@@ -787,7 +803,7 @@ function engineLabels(src) {
   }));
   await step('CONT hold Export and stop individual waiting deck',()=>continuation(['A','ready'],async b=>{
     await b.until(()=>b.q('.bt-wait') && b.cell(2)==='Waiting at Export');
-    ok(!b.okBlock('export'),'Export held while another question is unpublished');
+    ok(b.okLines('export').length === 1,'Ready deck can export while another question is unpublished');
     let release;
     b.ctl.gate.top={re:/fetch-parent-question/,p:new Promise(done=>release=done)};
     b.q('.bt-wait button').click();
@@ -900,12 +916,12 @@ function engineLabels(src) {
     b.w.close();
   });
 
-  await step('fast waits for slow', async () => {
+  await step('export during manual publish', async () => {
     const b = await pair('deck', 'deck-new');
     b.buildBtn().click();
     await b.until(() => b.okBlock('send')); b.click('send');
     await b.until(() => /Waiting at Export/.test(b.cell(1)) && b.primary(2) === 'I published them, continue');
-    ok(!b.okBlock('export') && b.detail(1) === 'Waiting for the other decks', 'fast waits for slow at manual publish');
+    ok(b.okLines('export').length === 1, 'fast deck can export during manual publish');
     b.sim.publishNew('d2m-deck-2');
     b.q('.bt-wait button').click();
     await b.until(() => b.okLines('export').length === 2);
@@ -1008,7 +1024,7 @@ function engineLabels(src) {
     ok(b.first === 1 && b.title === '⏸ OK needed: Send to QMS – Deck → MT', 'Send alert');
     ok(b.tones() === 2 && b.w.document.title === '⏸ OK needed: Publish in QMS – Deck → MT' && !b.q('#bt-keep').hidden, 'one alert even after second arrival', b.tones());
     for (const k of [1,2]) b.sim.publishNew('d2m-deck-' + k);
-    b.resume(); await b.until(() => b.okBlock('export')); b.click('export');
+    b.resume(); await b.until(() => b.okLines('export').length === 2); b.click('export');
     await b.until(() => !b.q('#bt-check').disabled);
     ok(b.tones() === 3 && b.w.document.title === 'Session tool' && b.q('#bt-keep').hidden, 'restore title and hide note after batch');
     b.w.close();
