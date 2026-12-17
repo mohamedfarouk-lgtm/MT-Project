@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip'));
-const moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [], audioGen = [];
+const moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [], audioGen = [], qatPastes = [];
 
 const usIdx = process.argv.indexOf('--userscript'), userscript = usIdx > 0 ? path.resolve(process.argv[usIdx + 1]) : null;
 const extDir = path.resolve(userscript ? path.join(__dirname, '../extension') : (process.argv[2] || path.join(__dirname, '../extension')));
@@ -266,7 +266,7 @@ function fakeQat(f) {
     const m = d.createElement('span'); m.className = 'audio-placeholder-wrapper'; const a = d.createElement('audio');
     a.setAttribute('transcript', transcript); a.setAttribute('data-voice', opts.voice || ''); if (this.generatedAudioUrl) a.setAttribute('data-server-url', this.generatedAudioUrl);
     m.appendChild(a); r.insertNode(m); qatLog.push(`insert audio ${opts.voice} “${transcript}” ${mime} ${this.generatedAudioUrl}`); this.generatedAudioUrl = null; } };
-  ed.dispatchEvent = ev => { if (ev.type === 'paste') ed.textContent = ev.clipboardData.getData('text/plain'); return true; };
+  ed.dispatchEvent = ev => { if (ev.type === 'paste') { ed.textContent = ev.clipboardData.getData('text/plain'); qatPastes.push(ed.textContent); } return true; };
   d.getElementById('fetchSectionBtn').onclick = () => { const v = d.getElementById('mainSectionIdInput').value; qatLog.push('section ' + v); d.getElementById('sectionMetadataDisplay').textContent = `Subject English Section ${v}`; };
   const blocks = () => ed.textContent.split('\n---\n').filter(b => b.trim());
   d.getElementById('smart-analyze-btn').onclick = () => { const n = blocks().length; d.getElementById('cards').innerHTML = '<div class="question-card-head"></div>'.repeat(n); d.getElementById('chips').innerHTML = `<span class="preview-summary-chip">${n} question</span><span class="preview-summary-chip">0 with errors</span>`; };
@@ -628,6 +628,20 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (g) process.exitCode = 1;
   }
   // deck-layouts.pptx (v1.32): slides tagged “layout: …” are written from their templates; a slide that doesn't fit its layout and an unknown name are built the usual way
+  // deck-question-alt.pptx (v1.36.1): a question picture whose alt text gives one asset ID becomes the question's @GRAPHIC_NOTE
+  // (first part and later parts); a later part's picture with no usable ID is reported like a first part's
+  if (process.env.DECK === 'deck-question-alt.pptx') {
+    const pasted = qatPastes.join('\n');
+    const g = failed ? `stopped at ${failed}` : !pasted ? 'nothing pasted into the Questions tool'
+      : !/What is this\?[\s\S]*@GRAPHIC_NOTE Image ID: 762192570730/.test(pasted) ? 'new06: no @GRAPHIC_NOTE Image ID from its alt text'
+      : !/Name the second shape\.[\s\S]*@GRAPHIC_NOTE Pictogram ID: 434194363657/.test(pasted) ? 'new07 part 2: no @GRAPHIC_NOTE Pictogram ID from its alt text'
+      : /Screenshot/.test(pasted) ? 'an alt text without an ID was written as a note'
+      : log.some(l => /Slide (9|11): .*(picture|GRAPHIC_NOTE)/.test(l)) ? 'a picture with a usable ID was still reported'
+      : !log.some(l => /Slide 13: question new08 shows a picture without a usable asset ID/.test(l)) ? 'the later part without a usable ID was not reported'
+      : !log.some(l => /New questions with images: 2 by ID, 0 for Graphic/.test(l)) ? 'the by-ID count is not 2' : '';
+    console.log(g ? `FAIL question picture alt IDs: ${g}` : 'PASS question picture alt IDs: written as @GRAPHIC_NOTE (part 1 and a later part), the picture without an ID reported');
+    if (g) process.exitCode = 1;
+  }
   // deck-blank-lines.pptx (v1.34.5): empty lines between paragraphs are kept as space; at the start or end of a box they are dropped
   if (process.env.DECK === 'deck-blank-lines.pptx') {
     const tb = saves.find(b => /First paragraph\./.test(b.tex || '')), un = saves.find(b => /Untagged first\./.test(b.tex || ''));
@@ -736,5 +750,5 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     else console.log(`PASS picture order: pictures added in the order they stand on each slide (${saves.filter(b => figs(b).length > 1).length} slide(s) with two or more)`);
   }
   if (process.env.DUMP_SAVES) fs.writeFileSync(process.env.DUMP_SAVES, JSON.stringify(saves));
-  process.exit((failed && process.env.SRC_STALE !== 'missing') || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : 0);
+  process.exit((failed && process.env.SRC_STALE !== 'missing') || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : process.exitCode || 0);  // checks that only set process.exitCode count too
 })();

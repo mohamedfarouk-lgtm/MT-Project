@@ -33,4 +33,14 @@ const g3 = imgSource('https://www.shutterstock.com/image-vector/x-123 graphics_t
 ok('link + graphics_team → the link, edits as the note', g3.kind === 'link' && g3.link === 'https://www.shutterstock.com/image-vector/x-123' && g3.note === 'remove the text');
 ok('plain ID still placed by ID', imgSource('Graphics: 913175782063').kind === 'auto');
 ok('Pictogram ID still placed by ID', imgSource('Pictogram ID: 434194363657').kind === 'pictogram');
+// v1.36.1 a question picture's alt-text ID becomes the question's @GRAPHIC_NOTE
+const questionNotes = new Function('imgSource', grab('  function questionPictureNotes(body, slide) {', '\n  }\n') + '\nreturn questionPictureNotes;')(imgSource);
+const question = '@STEM\nLook at the picture.';
+const apply = (...sources) => questionNotes(question, { images: sources.length, pics: sources.map(src => ({ src })) });
+ok('new and updated question text can carry typed and bare alt IDs', apply('Image ID: 762192570730', 'Pictogram ID: 434194363657', 'Asset 913175782063') === question + '\n\n@GRAPHIC_NOTE Image ID: 762192570730\n\n@GRAPHIC_NOTE Pictogram ID: 434194363657\n\n@GRAPHIC_NOTE 913175782063');
+ok('missing, ambiguous, overlong and edit-request IDs keep the missing-source check', [apply('Screenshot.png'), apply('Image ID: 7621925707301'), apply('111111111111 or 222222222222'), apply('111111111111', 'unknown'), apply('111111111111 graphics_team: crop')].every(body => body === question));
+const authored = question + '\n@GRAPHIC_NOTE use this reference';
+ok('authored question note stays intact', questionNotes(authored, {images:1,pics:[{src:'111111111111'}]}) === authored);
+ok('an off-canvas screenshot is ignored, the shown picture still gives its note', questionNotes(question, { images: 2, questionImages: 1, pics: [{ src: 'Image ID: 762192570730' }, { src: 'Screenshot.png', off: true }] }) === question + '\n\n@GRAPHIC_NOTE Image ID: 762192570730');
+ok('a grouped drawing without an ID keeps the missing-source check', questionNotes(question, { images: 2, questionImages: 2, pics: [{ src: 'Image ID: 762192570730' }] }) === question);
 process.exit(fail ? 1 : 0);

@@ -46,7 +46,7 @@ All of them: `bash tools/deck-to-mt/extension-tests/run-all.sh` (prints failures
 ```
 node tools/deck-to-mt/extension-tests/test-preview.js tools/deck-to-mt/extension/engine.js
 node tools/deck-to-mt/extension-tests/test-question-text.js tools/deck-to-mt/extension/engine.js
-node tools/deck-to-mt/extension-tests/test-alt-text.js tools/deck-to-mt/extension/engine.js   # picture IDs: alt text wins over comments; graphics_team notes
+node tools/deck-to-mt/extension-tests/test-alt-text.js tools/deck-to-mt/extension/engine.js   # picture IDs: alt text wins over comments; graphics_team notes; a question picture's alt-text ID becomes its @GRAPHIC_NOTE (v1.36.1)
 node tools/deck-to-mt/extension-tests/test-notes.js tools/deck-to-mt/extension/engine.js   # teacher notes: Engagement tag removed, Blanks line second
 node tools/deck-to-mt/extension-tests/test-session-tag.js tools/deck-to-mt/extension/engine.js   # session tag for questions that need the graphics team
 node tools/deck-to-mt/extension-tests/test-oq-direction.js tools/deck-to-mt/extension/engine.js  # ordering of letters/words horizontal, statements vertical
@@ -77,6 +77,7 @@ DECK=deck-cells.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/dec
 node tools/deck-to-mt/extension-tests/test-free-move.js tools/deck-to-mt/extension   # editing window: a picture dragged and resized on a free slide is saved and compiled where it now is (v1.32.5)
 node tools/deck-to-mt/extension-tests/test-arrange.js tools/deck-to-mt/extension     # editing window: Arrange tools (align, same size, spread, tidy, snap, pick several) and Edit freely (v1.33)
 DECK=deck-blank-lines.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # empty lines between paragraphs kept as space, dropped at the start and end of a box (v1.34.5)
+DECK=deck-question-alt.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # question pictures' alt-text IDs written as @GRAPHIC_NOTE, a later part without one reported (v1.36.1)
 DECK=deck-layouts.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension # layout tags: 16 slides from their templates, a misfit and an unknown name built the usual way (v1.32.4); add --dry for the dry-run list
 DECK=deck-columns.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures beside a table: one size, lined up, clear of the table (v1.32.2)
 DECK=deck-layouts.pptx MMT_SHAPES=real node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry  # MMT's slide_id lines on slides with a layout: line not counted (v1.34.3)

@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.36.0, single sessions and batches)
+/* Deck → MT  (v1.36.1, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,9 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.36.1: a question slide's picture whose alt text (or comment) gives one asset ID becomes the question's @GRAPHIC_NOTE
+ *   (Image ID / Pictogram ID / bare ID), on the first part and on later parts; a later part's picture with no usable ID is
+ *   reported like a first part's (its image would be lost).
  * v1.34.2: rebuilt again from the Session tool's next live release, 726.ba917dba (same slide code as 721).
  * v1.34.1: the editing window's copy of the Session tool's code rebuilt from its live release 721.de1cb8c0 (it writes the
  *   same slide code as 710 for every test deck; the panel no longer warns about the release).
@@ -221,7 +224,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.36.0';
+  const VERSION = 'v1.36.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -661,7 +664,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
           // Off-canvas reference screenshots are not visible images in the question.
           const rotated = Number(el.getElementsByTagNameNS(A, 'xfrm')[0]?.getAttribute('rot'));
           if (!rotated && width > 0 && height > 0 && pic.w > 0 && pic.h > 0 &&
-              (pic.x >= width || pic.y >= height || pic.x + pic.w <= 0 || pic.y + pic.h <= 0)) offCanvasPictures++;
+              (pic.x >= width || pic.y >= height || pic.x + pic.w <= 0 || pic.y + pic.h <= 0)) { offCanvasPictures++; pic.off = true; }
           pics.push(pic); blocks.push({ type: 'image', pic, y: pic.y });
         }
         else if (el.localName === 'graphicFrame' && el.getElementsByTagNameNS(A, 'tbl')[0]) {
@@ -848,6 +851,22 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     if (!name || !layoutKnown(name)) { warnings.push(`Slide ${n}: unknown layout “${esc(tag)}”. Use a layout name from the layout registry (for example text_left_image_right or words_images_row); until then the slide is built from what the deck shows.`); return {}; }
     return { layoutTag: name };
   }
+  // v1.36.1 a question slide's picture whose alt text (or comment) gives one asset ID becomes the question's @GRAPHIC_NOTE
+  // (Image ID / Pictogram ID / bare ID), so the image is fetched by ID instead of being lost. Only when every picture the
+  // question shows has exactly one usable ID; a note the writer typed is kept as it is. Off-canvas screenshots are ignored.
+  function questionPictureNotes(body, slide) {
+    const shown = slide.questionImages ?? slide.images, pics = (slide.pics || []).filter(p => !p.off);
+    if (/@GRAPHIC_NOTE\b/i.test(body) || !shown || pics.length !== shown) return body;
+    const notes = [];
+    for (const pic of pics) {
+      const ids = new Set(String(pic.src || '').match(/(?<!\d)\d{12}(?!\d)/g));
+      const source = imgSource(pic.src);
+      if (ids.size !== 1 || !source?.id || !ids.has(source.id) || source.kind === 'link') return body;
+      const label = source.kind === 'image' ? 'Image ID: ' : source.kind === 'pictogram' ? 'Pictogram ID: ' : '';
+      notes.push('@GRAPHIC_NOTE ' + label + source.id);
+    }
+    return [body, ...notes].join('\n\n');
+  }
   function plan(slides) {
     audioN = 0;  // token numbers start again for each reading of the deck
     const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [] };
@@ -882,9 +901,15 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
             const at = typeIdx >= 0 ? typeIdx : firstTag;
             let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n');
             body = placeAudio(body, audios, s.n, qid, out.warnings);
+            body = questionPictureNotes(body, s);
             if (audios.length) prev.audios = [...(prev.audios || []), ...audios];
             prev.text += '\n\n@PART\n' + body.replace(/^\n+/, '');
             const nn = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
+            const partImages = s.questionImages ?? s.images;
+            if (partImages && !nn.length && (prev.update || !prev.id)) {
+              prev.images += partImages;
+              out.warnings.push(`Slide ${s.n}: question ${base} shows a picture without a usable asset ID or @GRAPHIC_NOTE, so its image would be lost.`);
+            }
             prev.graphicNotes += nn.length; prev.idImages += nn.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length; prev.toGraphic = prev.graphicNotes - prev.idImages;
           }
           continue;
@@ -902,6 +927,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         const at = firstTag >= 0 && (typeIdx < 0 || firstTag < typeIdx) ? firstTag : typeIdx;
         let body = normTags(lines.slice(at).map(l => (/^@/.test(l) ? '\n' + l : l)).join('\n')).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
         body = placeAudio(body, audios, s.n, qid, out.warnings);
+        body = questionPictureNotes(body, s);
         const notes = [...body.matchAll(/@GRAPHIC_NOTE\s*([\s\S]*?)(?=@[A-Z_]+|$)/g)].map(x => x[1].trim());
         const withId = notes.filter(n => { const k = imgSource(n); return k && k.kind !== 'link'; }).length;
         const isId = isUpdate || (part === null && /^\d{12}$/.test(qid));

@@ -81,6 +81,7 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 71 | **“No slide_id” on a slide with a `layout:` line** (G6 S02 slide 11: `slide_id: new` + `layout: text_block`) | **Built (v1.34.3)**: MMT doesn't know the layout tag; its slide_id lines on those slides not counted, said once | `deck-layouts.pptx` MMT_SHAPES=real | G6 S02 offline | |
 | 73 | Build multiple sessions, stop one deck or continue after Graphic | Batch checks draft and publication state, requests approval and retains the outcome per deck | `test-batch.js`, `test-build-all.js` | Simulated. Live trial pending | Check CSV against each exported package |
 | 72 | **“Unknown permission_tag 'allow_duplicate_question_id'”** (skipping_validations sheet, 4 sessions) | **Built (v1.34.3)**: MMT copy synced to 5382185 (2026-12-08), which knows it; Python-rules validator too | `test-skips.js` | offline | |
+| 74 | **Question picture with its ID in the alt text but no `@GRAPHIC_NOTE` typed** (new/updated question, any part) | **Built (v1.36.1)**: the ID is written as the question's `@GRAPHIC_NOTE`; no ID / two IDs / link / edits → still reported; later parts checked too | `test-alt-text.js`, `DECK=deck-question-alt.pptx … --dry` | offline, not run in Chrome | |
 | 46 | **Question IDs not found in QMS / not in the same subject** | Handled (stops, names them) | — | S21 dry run: none | |
 
 ## How to update

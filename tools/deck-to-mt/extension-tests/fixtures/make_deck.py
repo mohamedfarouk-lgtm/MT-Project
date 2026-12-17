@@ -37,6 +37,7 @@ BLANKS = "--blank-lines" in sys.argv
 COLUMNS = "--columns" in sys.argv
 CELLS = "--cells" in sys.argv
 BESIDE = "--beside" in sys.argv
+QALT = "--question-alt" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -269,7 +270,15 @@ if BLANKS:  # deck-blank-lines.pptx (v1.34.5): empty lines between paragraphs, o
     s = p.slides.add_slide(p.slide_layouts[6]); box2(s, 6600000, 50000, 2400000, 400000, ["slide_id: new", "layout: text_block"])
     box2(s, 450000, 600000, 8300000, 3500000, ["", "First paragraph.", "", "Second paragraph.", "", "", "Third paragraph.", "Fourth paragraph.", ""])
     slide(["slide_id: new", "", "Untagged first.", "", "Untagged second.", "Untagged third."])
+if QALT:  # deck-question-alt.pptx (v1.36.1): question pictures whose alt text gives the asset ID, no @GRAPHIC_NOTE typed
+    def qpic(s, alt, x=Inches(6.5)):
+        s.shapes.add_picture(io.BytesIO(PNG), x, Inches(0.5), Inches(1.5), Inches(1.5))._element.nvPicPr.cNvPr.set("descr", alt)
+    qpic(slide(["question_id: new06", "question_role: practice"], body=["type: frq", "language: en", "@STEM", "What is this?", "@ANSWER", "A cube"]), "Image ID: 762192570730")
+    slide(["question_id: new07.1", "question_role: practice"], body=["type: frq", "language: en", "@STATEMENT", "Look at the shapes.", "@STEM", "Name the first shape.", "@ANSWER", "A cube"])
+    qpic(slide(["question_id: new07.2", "question_role: practice"], body=["@STEM", "Name the second shape.", "@ANSWER", "A sphere"]), "Pictogram ID: 434194363657")
+    slide(["question_id: new08.1", "question_role: practice"], body=["type: frq", "language: en", "@STATEMENT", "Look at the box.", "@STEM", "What colour is it?", "@ANSWER", "Red"])
+    qpic(slide(["question_id: new08.2", "question_role: practice"], body=["@STEM", "What is inside?", "@ANSWER", "A ball"]), "Screenshot.png")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside")]
-p.save(args[0] if args else ("deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt")]
+p.save(args[0] if args else ("deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
