@@ -93,9 +93,13 @@ function route(method, p, body) {
     return { previewPngPath: 'p/' + body.slideId + '.png' }; }
   if (P === 'SAT/new-session/slide-widget/save' && process.env.DROP_SLIDE && body.slideId.endsWith('2')) return { ok: true };  // test: a save that silently did nothing
   if (P === 'SAT/new-session/slide-widget/save') { saves.push(body); sess.items.push({ kind: 'slide', slideId: body.slideId, inRecapZone: !!body.inRecapZone }); sess.slideRefs[body.slideId] = { slideId: body.slideId }; bump(); return { ok: true }; }
-  if (P === 'SAT/new-session/questions/add-batch') { addBatches.push(body); for (const q of body.questions) { sess.items.push({ kind: 'question', questionId: q.questionId, role: q.role }); sess.slideRefs['Q' + q.questionId] = { questionId: q.questionId }; } bump(); return { addedCount: body.questions.length }; }
+  if (P === 'SAT/new-session/questions/add-batch') { addBatches.push(body); for (const q of body.questions) { sess.items.push({ kind: 'question', questionId: q.questionId, role: q.role }); sess.slideRefs['Q' + q.questionId] = { questionId: q.questionId };
+    // PART_TYPES=1 (v1.36.2, live 2026-12-17): a multi-part question whose parts 1-2 are mcq and 3+ frq; add-batch stamps part 1's type on every part's ref
+    const mp = process.env.PART_TYPES && /^(\d{12})\.(\d{1,2})$/.exec(q.questionId); if (mp) { const n = body.questions.filter(x => x.questionId.startsWith(mp[1] + '.')).length + 2; (sess.questionRefs = sess.questionRefs || {})[q.questionId] = { questionId: q.questionId, partNumber: +mp[2], questionType: 'mcq', parts: Array.from({ length: Math.max(n, 3) }, (_, i) => ({ partNumber: i + 1, questionType: i < 2 ? 'mcq' : 'frq' })) }; } }
+    bump(); return { addedCount: body.questions.length }; }
   if (P === 'SAT/new-session/save') { Object.assign(sess, body.session); bump(); return { ok: true }; }
   if (P === 'SAT/new-session/export-readiness') return { blockers: [], validationWarnings: [], uxSummary: { compileSlides: slideN, questionsReferenced: Object.keys(QS).length } };
+  if (P === 'SAT/new-session/export' && process.env.PART_TYPES) { const bad = Object.values(sess.questionRefs || {}).find(r => { const p = (r.parts || []).find(p => p.partNumber === r.partNumber); return p && p.questionType !== r.questionType; }); if (bad) return [400, `Question ${bad.questionId} (live '${bad.questionId}'): type mismatch - XML '${bad.questionType}', API 'frq'`]; }
   if (P === 'SAT/new-session/export') { exportBody = body; } if (P === 'SAT/new-session/export') return { jobId: 'J1', operationId: 'O1' };
   if (P === 'SAT/session/finalize-status') return { state: 'completed', phase: 'done', done: true };
   if (P === 'SAT/session/download-mt') return { bytes: mtZip };
@@ -628,6 +632,14 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (g) process.exitCode = 1;
   }
   // deck-layouts.pptx (v1.32): slides tagged “layout: …” are written from their templates; a slide that doesn't fit its layout and an unknown name are built the usual way
+  // PART_TYPES=1 (v1.36.2): the Session tool stored part 1's type (mcq) on part 3 of a multi-part question and Export refused
+  // “type mismatch” (G3 T2 S02-S04, 2026-12-17); the part's own type is put back before Export, and the export goes through
+  if (process.env.PART_TYPES && !dry) {
+    const g = failed ? `stopped at ${failed}` : !log.some(l => /^Question types corrected before Export .*888899990000\.03 mcq → frq/.test(l)) ? 'no correction logged for 888899990000.03'
+      : !exportBody ? 'Export was not started' : '';
+    console.log(g ? `FAIL multi-part question types: ${g}` : 'PASS multi-part question types: part 3 set back to frq before Export, the export went through');
+    if (g) process.exitCode = 1;
+  }
   // deck-question-alt.pptx (v1.36.1): a question picture whose alt text gives one asset ID becomes the question's @GRAPHIC_NOTE
   // (first part and later parts); a later part's picture with no usable ID is reported like a first part's
   if (process.env.DECK === 'deck-question-alt.pptx') {
@@ -653,6 +665,16 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : (un.widgetCanvas.widgets || []).map(w => (w.content && w.content.html) || '').join('').split('<p>&nbsp;</p>').length !== 2 ? 'untagged: not one blank paragraph between the first two lines'
       : /~\s*\n*\s*Untagged first|^\{?\s*~/.test(body(un)) || !/Untagged first\.[\s\S]*~[\s\S]*Untagged second\./.test(un.tex) ? 'untagged: the blank line is missing, or kept before the first line' : '';
     console.log(g ? `FAIL blank lines: ${g}` : `PASS blank lines: ${dry ? 'dry run' : 'kept between paragraphs (1 and 2 lines), dropped at the start and end of a box, on a template slide and an untagged one'}`);
+    if (g) process.exitCode = 1;
+  }
+  // deck-numbers.pptx (v1.36.2): "1." and "2." typed by the writer stay 1. and 2. when a plain line sits between them
+  if (process.env.DECK === 'deck-numbers.pptx') {
+    const tb = saves.find(b => /Student A: Stop!/.test(b.tex || '')), un = saves.find(b => /Pupil A: Stop!/.test(b.tex || ''));
+    const html = b => (b.widgetCanvas.widgets || []).map(w => (w.content && w.content.html) || '').join('');
+    const g = failed ? `stopped at ${failed}` : dry ? '' : !tb || !un ? 'slides not built'
+      : !/\\item\[1\.\] Student A: Stop![\s\S]*Student B: Wait[\s\S]*\\item\[2\.\] Student A: Be careful!/.test(tb.tex) ? 'text_block: the second line is not numbered 2.'
+      : !/<ol start="2"><li>Pupil A: Be careful!/.test(html(un)) || !/\\setcounter\{enumi\}\{1\}\s*\\item Pupil A: Be careful!/.test(un.tex) ? 'untagged: the second line is not numbered 2.' : '';
+    console.log(g ? `FAIL typed numbers: ${g}` : `PASS typed numbers: ${dry ? 'dry run' : '1. and 2. kept across a plain line, on a template slide and an untagged one'}`);
     if (g) process.exitCode = 1;
   }
   if (process.env.DECK === 'deck-layouts.pptx') {

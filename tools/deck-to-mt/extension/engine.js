@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.36.1, single sessions and batches)
+/* Deck → MT  (v1.36.2, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,8 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.36.2: before Export, each part of a multi-part question gets its own type back (the Session tool had stored part 1's type on every
+ *   part, and Export refused “type mismatch”); a number the writer typed (“2. …”) is kept after a plain line, not counted again from 1
  * v1.36.1: a question slide's picture whose alt text (or comment) gives one asset ID becomes the question's @GRAPHIC_NOTE
  *   (Image ID / Pictogram ID / bare ID), on the first part and on later parts; a later part's picture with no usable ID is
  *   reported like a first part's (its image would be lost).
@@ -204,6 +206,17 @@
     return j;
   }
   const getSession = async id => (await api(`/new-session?session_id=${id}`)).session;
+  // v1.36.2 (live 2026-12-17, G3 T2 S02-S04): when questions are added, the Session tool now stores part 1's type on every part of a
+  // multi-part question (its own `parts` list still has each part's type), and Export then refuses “type mismatch - XML 'mcq', API 'frq'”.
+  // Each part's ref gets its own type back from that list (as in sessions that exported, e.g. 796196386857). → the parts changed
+  function partTypeFixes(s) {
+    const fixed = [];
+    for (const r of Object.values((s && s.questionRefs) || {})) {
+      const p = (r.parts || []).find(p => p.partNumber === r.partNumber);
+      if (p && p.questionType && r.questionType && p.questionType !== r.questionType) { fixed.push(`${r.questionId} ${r.questionType} → ${p.questionType}`); r.questionType = p.questionType; }
+    }
+    return fixed;
+  }
   // The server sometimes times out (502/503/504), e.g. while compiling a slide. Retry, waiting longer each time.
   // Only for calls that are safe to repeat; `done()` can check whether a timed-out call actually went through.
   const BUSY = s => s === 502 || s === 503 || s === 504 || s === 524;  // 524: Cloudflare gave up waiting (seen 2026-12-07 on slow compiles)
@@ -224,7 +237,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.36.1';
+  const VERSION = 'v1.36.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -501,12 +514,12 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     }
     const ppr = pEl.getElementsByTagNameNS(A, 'pPr')[0];
     const bu = ppr && (ppr.getElementsByTagNameNS(A, 'buChar')[0] || ppr.getElementsByTagNameNS(A, 'buAutoNum')[0]);
-    let bullet = null;
+    let bullet = null, num;
     if (/^\s*[•·▪◦]\s*/.test(text)) { bullet = 'ul'; text = text.replace(/^\s*[•·▪◦]\s*/, ''); html = html.replace(/[•·▪◦]\s*/, ''); tex = tex.replace(/[•·▪◦]\s*/, ''); }
-    else if (/^\s*\d+[.)]\s+/.test(text)) { bullet = 'ol'; text = text.replace(/^\s*\d+[.)]\s+/, ''); html = html.replace(/\d+[.)]\s+/, ''); tex = tex.replace(/\d+[.)]\s+/, ''); }
+    else if (/^\s*\d+[.)]\s+/.test(text)) { bullet = 'ol'; num = parseInt(text, 10); text = text.replace(/^\s*\d+[.)]\s+/, ''); html = html.replace(/\d+[.)]\s+/, ''); tex = tex.replace(/\d+[.)]\s+/, ''); }
     else if (bu) bullet = bu.localName === 'buAutoNum' ? 'ol' : 'ul';
     const algn = ppr && ppr.getAttribute('algn');
-    return { text: text.trim(), html: html.trim(), tex: tex.trim(), bullet, sz, align: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' ? 'justify' : 'left' };
+    return { text: text.trim(), html: html.trim(), tex: tex.trim(), bullet, num, sz, align: algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' ? 'justify' : 'left' };
   }
   const deckIdOf = url => { const m = url.match(/\/presentation\/(?:u\/\d+\/)?d\/([\w-]{20,})/); /* also /u/1/d/… links (several Google accounts) */ if (!m) throw new Error('That is not a Google Slides link.'); return m[1]; };
   // Through the extension (your Google sign-in: decks shared inside Nagwa work); else a public download (bookmark behaviour).
@@ -1024,7 +1037,9 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
           // v1.34.5 an empty line in the deck: a blank line (a paragraph holding a non-breaking space, as the Session tool writes it: ~)
           let cont = false;
           if (p.gap && (h || list)) { cont = list === 'ol' && p.bullet === 'ol'; close(); for (let g = 0; g < p.gap; g++) { h += '<p>&nbsp;</p>'; x += '\n\n~'; } }
-          if (p.bullet) { if (list !== p.bullet) { close(); list = p.bullet; if (!cont) k = 0; h += list === 'ol' && k ? `<ol start="${k + 1}">` : `<${list}>`; x += `\n\\begin{${list === 'ul' ? 'itemize' : 'enumerate'}}${list === 'ol' && k ? `\\setcounter{enumi}{${k}}` : ''}`; }
+          // v1.36.2 a number the writer typed (“2. …”) is kept, even after a plain line ended the list (G3 T2 S02 slide 28 showed 1., 1.)
+          if (p.bullet === 'ol' && p.num && list === 'ol' && p.num !== k + 1) close();
+          if (p.bullet) { if (list !== p.bullet) { close(); list = p.bullet; if (!cont) k = 0; if (list === 'ol' && p.num) k = p.num - 1; h += list === 'ol' && k ? `<ol start="${k + 1}">` : `<${list}>`; x += `\n\\begin{${list === 'ul' ? 'itemize' : 'enumerate'}}${list === 'ol' && k ? `\\setcounter{enumi}{${k}}` : ''}`; }
             if (list === 'ol') k++;
             h += `<li>${p.html}</li>`; x += `\n\\item${list === 'ul' ? '[\\bullet]' : ''} ${p.tex}`; }
           else { close(); k = 0; h += `<p>${p.html}</p>`; x += `\n\n${p.tex}`; }
@@ -1538,7 +1553,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const close = () => { if (list) { out.push(list.join('\n') + '\n\\end{itemize}'); list = null; } };
     for (const p of ps) {
       if (p.gap && (out.length || list)) { cont = list ? list.type : null; close(); gap = `\\vspace{${p.gap}\\baselineskip}\n`; }
-      if (p.bullet) { if (!list) { list = [gap + '\\begin{itemize}']; list.type = p.bullet; if (cont !== p.bullet) k = 0; gap = ''; } list.push(`  \\item[${p.bullet === 'ol' ? `${++k}.` : '\\bullet'}] ${p.tex}`); }
+      if (p.bullet) { if (!list) { list = [gap + '\\begin{itemize}']; list.type = p.bullet; if (cont !== p.bullet) k = 0; gap = ''; } list.push(`  \\item[${p.bullet === 'ol' ? `${k = p.num || k + 1}.` : '\\bullet'}] ${p.tex}`); }  // v1.36.2 a typed number is kept
       else { close(); out.push(gap + p.tex); gap = ''; k = 0; }
       cont = null;
     }
@@ -6392,7 +6407,11 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
       'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;
     const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
     ui.stage('export');
-    const ex = await attempt('Start Export', () => critical(() => api('/new-session/export', { sessionId: sid, idempotencyKey: exportKey, teacherNotes: notes })));
+    const ex = await attempt('Start Export', () => critical(async () => {
+      const s = await getSession(sid), fixed = partTypeFixes(s);
+      if (fixed.length) { await api('/new-session/save', { sessionId: sid, session: s }); log(`Question types corrected before Export (the Session tool had stored part 1's type on later parts): ${esc(fixed.join(', '))}.`, 'warn'); }
+      return api('/new-session/export', { sessionId: sid, idempotencyKey: exportKey, teacherNotes: notes });
+    }));
     const line = log('Exporting…');
     const st = await attempt('Follow the Export', async () => {
       let st;

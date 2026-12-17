@@ -82,6 +82,8 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 73 | Build multiple sessions, stop one deck or continue after Graphic | Batch checks draft and publication state, requests approval and retains the outcome per deck | `test-batch.js`, `test-build-all.js` | Simulated. Live trial pending | Check CSV against each exported package |
 | 72 | **“Unknown permission_tag 'allow_duplicate_question_id'”** (skipping_validations sheet, 4 sessions) | **Built (v1.34.3)**: MMT copy synced to 5382185 (2026-12-08), which knows it; Python-rules validator too | `test-skips.js` | offline | |
 | 74 | **Question picture with its ID in the alt text but no `@GRAPHIC_NOTE` typed** (new/updated question, any part) | **Built (v1.36.1)**: the ID is written as the question's `@GRAPHIC_NOTE`; no ID / two IDs / link / edits → still reported; later parts checked too | `test-alt-text.js`, `DECK=deck-question-alt.pptx … --dry` | offline, not run in Chrome | |
+| 75 | **Export refused “type mismatch - XML 'mcq', API 'frq'”** on a multi-part question whose parts have different types (Session tool stores part 1's type on every part) | **Built (v1.36.2)**: each part's type is corrected from its own `parts` entry just before Export, logged | `DECK=deck-parts.pptx PART_TYPES=1 …` | offline; the live sessions were corrected by hand, Export not yet run | |
+| 76 | **Typed “1.” / “2.” lines with a plain line between them built as 1., 1.** | **Built (v1.36.2)**: the writer's typed number is kept | `DECK=deck-numbers.pptx …` | offline, not run in Chrome | |
 | 46 | **Question IDs not found in QMS / not in the same subject** | Handled (stops, names them) | — | S21 dry run: none | |
 
 ## How to update
