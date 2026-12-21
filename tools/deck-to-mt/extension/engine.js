@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.37.2, single sessions and batches)
+/* Deck → MT  (v1.37.3, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,10 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.37.3: batch: each exported deck's row also has Download PDF (the session PDF), next to Download MT package.
+ *   The editing window's copy of the Session tool's code rebuilt from its frontend release 794.181b3334 (was 791; same code).
+ *   Questions from other sections are named (ID, slide) in every session type: kept in another section of this session, or
+ *   brought in by a Temp section (the Temp line listed only section IDs).
  * v1.37.2: Check & edit slides opens a layout-template slide (its words only in its code, e.g. phonics_list) as its code:
  *   change the words, Save & compile keeps the layout and pictures; it was locked as “written in the Session tool”
  * v1.37.1: the editing window's copy of the Session tool's code rebuilt from its frontend release 791.9c859d75 (was 779).
@@ -245,7 +249,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.37.2';
+  const VERSION = 'v1.37.3';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -5322,9 +5326,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const preview = issues.slice(0, all ? issues.length : 3).map(t =>
       '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(all ? t : cutDetail(t)) + '</div>').join('');
     const more = !all && issues.length > 3 ? '<div class="bt-bd">' + (issues.length - 3) + ' more under Show.</div>' : '';
-    // v1.37.0: an exported deck's MT package, the same download as the single-deck panel gives after Export
+    // v1.37.0: an exported deck's MT package, the same download as the single-deck panel gives after Export (v1.37.3: and its PDF)
     const dl = b.end === 'done' && /^\d{12}$/.test(r.sid || '') ?
-      `<div class="bt-acts"><a class="bt-dl" href="${SAT}/session/download-mt?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}_mt.zip" title="Download this deck's exported MT package">Download MT package</a></div>` : '';
+      `<div class="bt-acts"><a class="bt-dl" href="${SAT}/session/download-mt?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}_mt.zip" title="Download this deck's exported MT package">Download MT package</a> · <a class="bt-dl bt-pdf" href="${SAT}/session/download-pdf?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}.pdf" title="Download this deck's exported session PDF">Download PDF</a></div>` : '';
     return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${dl}${review}${stop}`;
   }
   // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
@@ -5464,7 +5468,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       q.source = pq.section_id;
       if (q.update) { q.updTo = String(pq.section_id); q.updFrom = String(pq.section_id); }  // an update keeps the question's section (unless it moves, below)
       const home = String(moving.get(q.id) || pq.section_id);  // where it is (or will be, after its move)
-      if (fullCurr && home !== q.sec.sectionId && (classIds.has(pq.section_id) || moving.has(q.id))) crossUse.push(`${q.id} (slide ${q.n}, section ${q.sec.sectionId}) is in section ${home}`);
+      // v1.37.3 any session type (was Full Curriculum only): a question on one section's slides that QMS keeps in another of its sections
+      if (home !== q.sec.sectionId && (classIds.has(pq.section_id) || moving.has(q.id))) crossUse.push(`${q.id} (slide ${q.n}, section ${q.sec.sectionId}) is in section ${home}`);
       if (classIds.has(pq.section_id)) { if (movesSent[q.id] && movesSent[q.id].to === pq.section_id) { delete movesSent[q.id]; movesDone = true; } continue; }
       // Full Curriculum: a question from a section outside this session is moved into the section whose slides use it
       // (same ID; it leaves its old section). Other session types add its section as Temp.
@@ -5477,7 +5482,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         moves.push({ q, id: q.id, from: pq.section_id, to: q.sec.sectionId, jobId: was && was.to === q.sec.sectionId ? was.jobId : null });
       } else temp.set(pq.section_id, true);
     }
-    if (crossUse.length) log(`Full Curriculum session: question(s) used on one section's slides but kept in another section of this session (not moved, so that section keeps them): ${crossUse.join('; ')}. The MT validation may report them as not in their section.`, 'warn');
+    if (crossUse.length) log(`${fullCurr ? 'Full Curriculum session: q' : 'Q'}uestion(s) used on one section's slides but kept in another section of this session (not moved, so that section keeps them): ${crossUse.join('; ')}. The MT validation may report them as not in their section.`, 'warn');
     const saveMoves = () => { try { localStorage.setItem(movesKey, JSON.stringify(movesSent)); } catch (e) { /* storage blocked */ } };
     if (movesDone) saveMoves();  // moves published since the last run
     if (moves.length) {
@@ -5497,7 +5502,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const bad = updQs.filter(q => q.toGraphic || q.images);
       if (bad.length) { log(`Updates can't send a picture to Graphic: ${bad.map(q => `${q.id} (slide ${q.n})`).join(', ')} need a Pictogram ID or Image ID in their @GRAPHIC_NOTE (or the picture's @GRAPHIC_NOTE is missing). Fix the slides, then read the deck again.`, 'err'); blocked.push('update pictures'); }
     }
-    if (temp.size) log(`${temp.size} other section(s) will be added as Temp (question sources): ${[...temp.keys()].join(', ')}`);
+    // v1.37.3 each Temp section with the questions it brings (ID, slide), so the deck's questions from other sections are named
+    if (temp.size) log(`${temp.size} other section(s) will be added as Temp (question sources): ${[...temp.keys()].map(t => `${t} (${oldQs.filter(q => q.source === t).map(q => `${q.id} on slide ${q.n}`).join(', ')})`).join('; ')}`);
 
     // Section terms: the Session tool refuses a Term 0 section in a session below Grade 11 unless the session is Foundation.
     for (const t of temp.keys()) if (!secInfo[t]) secInfo[t] = await api(`/fetch-section/${t}`, undefined, QAT).then(r => r.data).catch(() => null);

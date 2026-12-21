@@ -807,6 +807,16 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (bad.length) { console.log(`FAIL picture order: ${bad.length} slide(s) with pictures added out of order (${bad.map(b => figs(b).map(f => 'fig' + f).join(' ')).join('; ')})`); process.exitCode = 1; }
     else console.log(`PASS picture order: pictures added in the order they stand on each slide (${saves.filter(b => figs(b).length > 1).length} slide(s) with two or more)`);
   }
+  // v1.37.3 questions from other sections are named (ID, slide) whatever the session type: COURSE_TYPE='Exam Models' with
+  // deck.pptx (999900001111 comes in through Temp section 555566667777) and deck-two.pptx (that section is the session's second one)
+  if (process.env.COURSE_TYPE === 'Exam Models' && /^deck(-two)?\.pptx$/.test(process.env.DECK || 'deck.pptx')) {
+    const two = process.env.DECK === 'deck-two.pptx', L = log.join('\n');
+    const g = two ? (!/^Question\(s\) used on one section's slides but kept in another section of this session .*999900001111 \(slide \d+, section 444455556666\) is in section 555566667777/m.test(L) ? 'the question kept in the session\'s other section is not named'
+        : /added as Temp/.test(L) ? 'a section of the session is added as Temp' : '')
+      : !/added as Temp \(question sources\): 555566667777 \(999900001111 on slide \d+\)/.test(L) ? 'the Temp line does not name the question it brings' : '';
+    console.log(g ? `FAIL questions from other sections: ${g}` : `PASS questions from other sections: ${two ? 'one kept in another section of this session' : 'the Temp section'} named with its question and slide`);
+    if (g) process.exitCode = 1;
+  }
   if (process.env.DUMP_SAVES) fs.writeFileSync(process.env.DUMP_SAVES, JSON.stringify(saves));
   process.exit((failed && process.env.SRC_STALE !== 'missing') || partsIssue || tmpIssue || unkIssue || cardIssue || skipIssue || audioIssue || updIssue || hangIssue ? 1 : process.exitCode || 0);  // checks that only set process.exitCode count too
 })();

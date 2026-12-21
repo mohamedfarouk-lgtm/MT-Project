@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.37.2)
+# Deck → MT — Chrome extension (v1.37.3)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -26,7 +26,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 
 1. Open **Batch** and paste two to five Google Slides links under **Start a new batch** for distinct sessions. Use **Check all** to dry-run the eligible decks. Review the session ID, findings and existing draft on each row.
 2. Select the decks to build and choose what to do with each draft. **Clear and rebuild** deletes the existing draft after confirmation. Use **Build all** when the selected rows are ready. Review the deck names and counts at each approval. Complete manual publication in QMS when prompted.
-3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile. Each exported deck has its own **Download MT package** link in its row (v1.37.0).
+3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile. Each exported deck has its own **Download MT package** link in its row (v1.37.0) and a **Download PDF** link for its session PDF (v1.37.3).
 4. When Graphic finishes, reopen **Batch** in that profile. Select the waiting decks and use **Continue batch**. Review the fresh status checks and approve Export when prompted. Choose **Read decks again** to start another build.
 
 ## Deck formats added in v1.33

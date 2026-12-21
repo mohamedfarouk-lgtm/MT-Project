@@ -44,6 +44,7 @@ QALT = "--question-alt" in sys.argv
 NUMS = "--numbers" in sys.argv
 LONG = "--long-text" in sys.argv
 BOLD = "--bold" in sys.argv
+TWO = "--two" in sys.argv  # deck-two.pptx (v1.37.3): a second section; 999900001111 (in QMS section 555566667777) sits on the first section's slides
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -320,6 +321,9 @@ if QALT:  # deck-question-alt.pptx (v1.36.1): question pictures whose alt text g
     slide(["question_id: new08.1", "question_role: practice"], body=["type: frq", "language: en", "@STATEMENT", "Look at the box.", "@STEM", "What colour is it?", "@ANSWER", "Red"])
     qpic(slide(["question_id: new08.2", "question_role: practice"], body=["@STEM", "What is inside?", "@ANSWER", "A ball"]), "Screenshot.png")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
+if TWO:
+    slide(["section_id: 555566667777", "section_title: Other shapes"])
+    slide(["slide_id: new", "Some shapes roll.", "A sphere rolls."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text", "--bold")]
-p.save(args[0] if args else ("deck-bold.pptx" if BOLD else "deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--two", "--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text", "--bold")]
+p.save(args[0] if args else ("deck-two.pptx" if TWO else "deck-bold.pptx" if BOLD else "deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

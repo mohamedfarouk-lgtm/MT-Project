@@ -413,7 +413,8 @@ function engineLabels(src) {
       sample();
     }
     o.final = [b.cell(1), b.cell(2), b.cell(3)];
-    o.dl = [1, 2, 3].map(k => { const a = b.q(`#bt-table tr[data-k="${k}"] td.bt-build a.bt-dl`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
+    o.dl = [1, 2, 3].map(k => { const a = b.q(`#bt-table tr[data-k="${k}"] td.bt-build a.bt-dl:not(.bt-pdf)`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
+    o.pdf = [1, 2, 3].map(k => { const a = b.q(`#bt-table tr[data-k="${k}"] td.bt-build a.bt-pdf`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
     o.sids = [1, 2, 3].map(k => (b.q(`#bt-table tr[data-k="${k}"] td.bt-sid`) || {}).textContent || '');
     o.finalDetail = [b.detail(1), b.detail(2), b.detail(3)];
     o.logs = [b.linesOf(1), b.linesOf(2)];
@@ -479,6 +480,7 @@ function engineLabels(src) {
     ok(o.afterClick && o.afterClick.disabled, 'after the click the button is disabled', o.afterClick);
     ok(o.final[0].startsWith('Exported – package ') && o.final[1].startsWith('Exported – package '), 'one click: both rows end Exported', o.final);
     ok([0, 1].every(i => o.dl[i] && o.dl[i][0] === `/session-authoring-tool/api/session/download-mt?sessionId=${o.sids[i]}&t=` + o.dl[i][0].split('&t=')[1] && o.dl[i][1] === o.sids[i] + '_mt.zip') && !o.final[2].startsWith('Exported') === !o.dl[2], 'v1.37.0: each exported row has its own Download MT package link (its session ID), a row not exported has none', [o.dl, o.sids, o.final[2]]);
+    ok([0, 1].every(i => o.pdf[i] && o.pdf[i][0] === `/session-authoring-tool/api/session/download-pdf?sessionId=${o.sids[i]}&t=` + o.pdf[i][0].split('&t=')[1] && o.pdf[i][1] === o.sids[i] + '.pdf') && !o.final[2].startsWith('Exported') === !o.pdf[2], 'v1.37.3: each exported row has its own Download PDF link (its session ID), a row not exported has none', [o.pdf, o.sids, o.final[2]]);
     ok(o.logs.every((lines,i) => {
       const verdict = lines.find(l => /^Validation of /.test(l));
       return o.final[i].includes(verdict ? verdict.includes(': INVALID') ? 'INVALID' : 'VALID' : 'not checked');
@@ -765,6 +767,7 @@ function engineLabels(src) {
     ok([1,2,4].every(k => b.cell(k).startsWith('Exported')) && b.cell(3).includes('Waiting for Graphic'), 'exports the three ready decks');
     ok(b.posts().filter(x => x.line.includes('new-session/export')).length === 3, 'only three export requests');
     ok([1,2,4].every(k => b.q(`tr[data-k="${k}"] td.bt-build a.bt-dl`)?.getAttribute('download') === b.ids[k - 1] + '_mt.zip') && !b.q('tr[data-k="3"] a.bt-dl'), 'v1.37.0: Continue batch: the three exported decks each have Download MT package, the deck waiting for Graphic has none', [1,2,3,4].map(k => b.q(`tr[data-k="${k}"] a.bt-dl`)?.getAttribute('download') || null));
+    ok([1,2,4].every(k => b.q(`tr[data-k="${k}"] td.bt-build a.bt-pdf`)?.getAttribute('download') === b.ids[k - 1] + '.pdf') && !b.q('tr[data-k="3"] a.bt-pdf'), 'v1.37.3: Continue batch: the three exported decks each have Download PDF, the deck waiting for Graphic has none', [1,2,3,4].map(k => b.q(`tr[data-k="${k}"] a.bt-pdf`)?.getAttribute('download') || null));
   }));
   await step('CONT mixed five',()=>continuation(['ready','open','empty','exported','changed'],async b=>{
     await b.until(()=>b.okBlock('export'));
