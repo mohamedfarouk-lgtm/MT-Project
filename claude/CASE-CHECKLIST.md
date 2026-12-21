@@ -87,6 +87,8 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 77 | **Slide text too long for one slide at the Session tool's text size** (fits in the deck, runs off the built slide) | **Built (v1.36.3)**: estimated and named in the check, writer's report and Export checkpoint; the writer splits or shortens | `DECK=deck-long-text.pptx …` (+ `--dry`) | offline; on the 4 real G3 T2 decks it names exactly the 2 cut-off slides | |
 | 78 | **Send to Graphic answered ok:false** (e.g. “no matching Graphic sheet rows were updated”) | **Built (v1.36.3)**: logged as a problem with the reason, not as sent | `GRAPHIC_FAIL=1 …` | offline | Session tool side: why the row isn't updated (G3 T2 S01) |
 | 79 | **Graphics notify: no session registered** (“Specified permissions are not sufficient to call SpreadsheetApp.openById”) | **Fixed in the project** (`appsscript.json` → `spreadsheets`); the deployed script needs its owner to update + redeploy | `test-notify.js` | not deployed | Mohamed |
+| 80 | **Bold words in a grade 1–3 deck** (the Session tool's slide font for grades 1–3 has no bold; English Connect G1–G3) | **Built (v1.37.0)**: built as the tool's Blue (code and widgets); bold with its own colour keeps the colour; grade 4 and up keep bold (`BOLD_BLUE_UP_TO_GRADE`) | `DECK=deck-bold.pptx GRADE=G2 …` | offline, not run in Chrome | G1–G3 confirmed by Mohamed (2026-12-21) |
+| 81 | **Batch: download each exported deck's package** | **Built (v1.37.0)**: Download MT package in each exported row | `test-build-all.js` | offline, not run in Chrome | |
 | 46 | **Question IDs not found in QMS / not in the same subject** | Handled (stops, names them) | — | S21 dry run: none | |
 
 ## How to update

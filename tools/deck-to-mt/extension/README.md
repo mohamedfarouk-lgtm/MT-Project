@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.36.3)
+# Deck → MT — Chrome extension (v1.37.0)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -26,7 +26,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 
 1. Open **Batch** and paste two to five Google Slides links under **Start a new batch** for distinct sessions. Use **Check all** to dry-run the eligible decks. Review the session ID, findings and existing draft on each row.
 2. Select the decks to build and choose what to do with each draft. **Clear and rebuild** deletes the existing draft after confirmation. Use **Build all** when the selected rows are ready. Review the deck names and counts at each approval. Complete manual publication in QMS when prompted.
-3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile.
+3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile. Each exported deck has its own **Download MT package** link in its row (v1.37.0).
 4. When Graphic finishes, reopen **Batch** in that profile. Select the waiting decks and use **Continue batch**. Review the fresh status checks and approve Export when prompted. Choose **Read decks again** to start another build.
 
 ## Deck formats added in v1.33
@@ -45,6 +45,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - An override written by Deck → MT can be saved over again; one written by hand in the Session tool still can't.
 
 ## Deck formats added in v1.32
+- **Bold in grades 1–3 (v1.37.0).** The Session tool's slide font for grades 1–3 has no bold, so bold words in the deck are built in the tool's **Blue** (the same colour Check & edit slides' “Make them blue” gives). Grade 4 and up keep bold. Questions sent to QMS are not changed.
 - **Layout tags.** A line `layout: <name>` in a slide's `slide_id` box (under `slide_id: new`) picks the slide's layout from the **layout registry** (`layouts/LAYOUT-REGISTRY.md` in the shared Claude project). The slide's LaTeX is then written from that layout's template, which follows the finished MT slides, instead of being guessed from where things sit in the deck. Add `_subtitle` to the name when the slide's first line is a subtitle (bold, centred under the banner), e.g. `layout: table_3col_subtitle`.
 - **Layouts with a template:** `text_block`, `text_image_below`, `image_text_below`, `text_image_text`, `text_left_image_right`, `text_left_images_right` (2–4 pictures stacked on the right, v1.32.3), `text_image_bottom_right`, `writing_model_answer` (subtitle, task, model answer in a shaded box; the model answer is the last text box, or follows a `Model answer:` line; v1.32.4), `table_2col`, `table_3col`, `table_left_image_right`, `two_col_text`, `three_col_text`, `words_images_row`, `lines_images_right`, `word_image_card`. Since v1.32.1 also `recap`, `phonics_list` and `cards_grid` (untagged card and "Listen and repeat" slides are still drawn like the deck). `images_left_text_right`, `table_images`, `table_images_below` and `text_images_alternating` have no template yet.
 - **When a tagged slide is built the usual way:** the layout has no template yet; the slide doesn't fit its layout (for example two pictures on `text_left_image_right`, or a picture with no word above it on `words_images_row`); or the template doesn't compile. (Since v1.33.4 a picture that goes to Graphic no longer stops the template: the slide keeps its layout with a framed placeholder where the picture goes, and **Continue** puts Graphic's picture into it after Fetch images. Fetch the pictures with Continue, not only with the tool's own Graphic → Fetch images, or the placeholder stays.) The log says which and why. A name that isn't in the registry goes in the writer's report. Slides without a tag are built as before.

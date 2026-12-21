@@ -80,6 +80,7 @@ DECK=deck-blank-lines.pptx node tools/deck-to-mt/extension-tests/test-run.js too
 DECK=deck-question-alt.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # question pictures' alt-text IDs written as @GRAPHIC_NOTE, a later part without one reported (v1.36.1)
 DECK=deck-parts.pptx PART_TYPES=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Export after the Session tool stored part 1's type on every part: each part's type corrected first (v1.36.2)
 DECK=deck-numbers.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # typed “1.” and “2.” kept across a plain line, template and untagged slides (v1.36.2)
+DECK=deck-bold.pptx GRADE=G2 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # grades 1–3: bold built as the Session tool's Blue; without GRADE (grade 4) bold is kept (v1.37.0)
 DECK=deck-long-text.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # text too long for one slide at the Session tool's size: reported, named at Export; a short slide not (v1.36.3)
 DECK=deck-long-text.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # … the same in the check and the writer's report (v1.36.3)
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC_FAIL=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Send to Graphic answered ok:false: reported with the reason (v1.36.3)
@@ -96,7 +97,7 @@ node tools/deck-to-mt/extension-tests/test-sections.js   # Validate a real packa
 node tools/deck-to-mt/extension-tests/test-skips.js tools/deck-to-mt/extension   # approved skips (skipping_validations sheet, v1.20): used by both validators
 node tools/deck-to-mt/extension-tests/test-graphics.js tools/deck-to-mt/extension/engine.js   # Graphics status (v1.34): a session's rows in the Graphics sheets
 node tools/deck-to-mt/extension-tests/test-batch.js tools/deck-to-mt/extension   # batch page (Phase 2): rows, missing/duplicate session ID, draft choice, Clear confirm clears nothing
-node tools/deck-to-mt/extension-tests/test-build-all.js tools/deck-to-mt/extension   # Build all (Phase 3): parallel decks, one OK per live step type, status column, label table
+node tools/deck-to-mt/extension-tests/test-build-all.js tools/deck-to-mt/extension   # Build all (Phase 3): parallel decks, one OK per live step type, status column, label table; v1.37.0: Download MT package per exported deck
 GFX=1 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # Graphics status… button end to end (v1.34)
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

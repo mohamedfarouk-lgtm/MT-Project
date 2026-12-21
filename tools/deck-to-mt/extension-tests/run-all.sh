@@ -31,6 +31,9 @@ DECK=deck-blank-lines.pptx run node $T/test-run.js $E
 DECK=deck-question-alt.pptx run node $T/test-run.js $E --dry
 DECK=deck-parts.pptx PART_TYPES=1 run node $T/test-run.js $E
 DECK=deck-numbers.pptx run node $T/test-run.js $E
+DECK=deck-bold.pptx GRADE=G2 run node $T/test-run.js $E   # v1.37.0: grades 1–3 build bold as the Session tool's Blue
+DECK=deck-bold.pptx run node $T/test-run.js $E   # v1.37.0: grade 4 keeps bold
+DECK=deck-bold.pptx GRADE=G2 run node $T/test-run.js --userscript $U
 DECK=deck-long-text.pptx run node $T/test-run.js $E
 DECK=deck-long-text.pptx run node $T/test-run.js $E --dry
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC_FAIL=1 run node $T/test-run.js $E

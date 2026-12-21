@@ -29,7 +29,7 @@ const sess = { sessionId: SID, revision: 1, items: [], sections: [], slideRefs: 
 let srcRefused = 0; const refreshes = [];
 let slideN = 0, metaReads = 0, deleted = false, exportBody = null; const addBatches = [], figN = {};  // v1.33.2: what add-batch and export received  // deleted: v1.25 Clear draft removed the draft (the tool then answers 404)
 const CT = process.env.COURSE_TYPE || 'Full Curriculum';  // COURSE_TYPE='Exam Models': a session type whose questions from other sections go in as Temp sections
-const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: 'G4', language: 'en', country: 'eg', subject: 'English' };
+const admin = { metasession_title: 'Session 21: Shapes Around Us', metasession_type: CT, course_type: CT, season: 2, term: 1, grade: process.env.GRADE || 'G4', language: 'en', country: 'eg', subject: 'English' };
 const section = id => ({ section_title: id === SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS).filter(q => QS[q] === id), subject_id: process.env.MMT_SHAPES === 'real' ? '817120207197' : 7, subject: 'English', term_code: 't1', grade_id: process.env.MMT_SHAPES === 'real' ? '923158968214' : '4', section_type: 'regular',
   ...(process.env.MMT_SHAPES === 'real' ? { subject_name: 'English', subject_language_iso_code: 'en', grade_url_text: '4', country_iso_code: 'eg', country_localization_key: 'Egypt', language_name: 'English' } : {}) });  // real: the Questions tool's section layout (sample 2026-12-03)
 function route(method, p, body) {
@@ -684,6 +684,23 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : dry ? (!/Report for the deck’s writer[\s\S]*its text is likely too long for one slide/.test(L) ? 'not in the report for the writer' : '')
       : !new RegExp(`Look first at slide\\(s\\) ${m[0].match(/\d+/)[0]} of the deck`).test(L) ? 'not named at the Export checkpoint' : '';
     console.log(g ? `FAIL long text: ${g}` : `PASS long text: the long slide is reported${dry ? ' (dry run)' : ''}, the short one is not`);
+    if (g) process.exitCode = 1;
+  }
+  // deck-bold.pptx (v1.37.0): grades 1–3 build bold as the Session tool's Blue (HTML and code); other grades keep bold
+  if (process.env.DECK === 'deck-bold.pptx') {
+    const low = /^G?[1-3]$/.test(process.env.GRADE || 'G4');
+    const tb = saves.find(b => /Tagged: the/.test(b.tex || '')), un = saves.find(b => /Untagged: a/.test(b.tex || ''));
+    const html = b => (b.widgetCanvas.widgets || []).map(w => (w.content && w.content.html) || '').join('');
+    const texs = b => b.tex + (b.widgetCanvas.manualTexOverride || '');
+    const g = failed ? `stopped at ${failed}` : dry ? '' : !tb || !un ? 'slides not built'
+      : low ? ([tb, un].some(b => /\\textbf\{/.test(texs(b))) ? 'grade ' + process.env.GRADE + ': \\textbf still in the slide code'
+          : !/\\textcolor\{Blue\}\{cat\}/.test(tb.tex) || !/\\textcolor\{Blue\}\{mat\}/.test(tb.tex) ? 'text_block: cat / mat are not \\textcolor{Blue}'
+          : !/\\textcolor\{Blue\}\{big\}/.test(un.tex) ? 'untagged: big is not \\textcolor{Blue} in the code'
+          : /<strong|<b>/.test(html(un)) || !/color:\s*(#55a4e0|rgb\(85, 164, 224\))/i.test(html(un)) ? 'untagged: the widget HTML still has bold, or not the Blue span'
+          : !/\\textcolor\{Red\}\{\{e\}\}/.test(un.tex) || /Blue\}\{e\}/.test(un.tex) ? 'untagged: the bold red e is not kept red (\\textcolor{Red}{{e}})'
+          : !/color:\s*(#e14b3b|rgb\(225, 75, 59\))[^>]*>e</i.test(html(un)) ? 'untagged: the widget HTML does not keep the red e as plain red' : '')
+      : !/\\textbf\{cat\}/.test(tb.tex) || !/\\textbf\{big\}/.test(un.tex) || /textcolor\{Blue\}/.test(tb.tex + un.tex) ? 'grade ' + (process.env.GRADE || 'G4') + ': bold was not kept as bold' : '';
+    console.log(g ? `FAIL bold: ${g}` : `PASS bold: ${dry ? 'dry run' : low ? 'grade ' + process.env.GRADE + ' built Blue (code and widgets), no bold left, the bold red e kept red' : 'grade ' + (process.env.GRADE || 'G4') + ' keeps bold'}`);
     if (g) process.exitCode = 1;
   }
   // deck-numbers.pptx (v1.36.2): "1." and "2." typed by the writer stay 1. and 2. when a plain line sits between them

@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.36.3, single sessions and batches)
+/* Deck → MT  (v1.37.0, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,9 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.37.0: grades 1–3 (the Session tool's nagwagrade = low, whose slide font has no bold): every slide is built with bold as the
+ *   tool's Blue (\textcolor{Blue}, #55A4E0 in the widgets); Batch: each exported deck has its own Download MT package link;
+ *   a little motion in the panel and the Batch page (none when the system asks for reduced motion)
  * v1.36.3: a slide whose text is likely too long for one slide at the Session tool's text size is reported (check, writer's
  *   report, Export checkpoint); a Send to Graphic the Session tool answers ok:false is reported with its reason, not as sent
  * v1.36.2: before Export, each part of a multi-part question gets its own type back (the Session tool had stored part 1's type on every
@@ -239,7 +242,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.36.3';
+  const VERSION = 'v1.37.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -309,6 +312,17 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
 #d2m-actions{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;background:var(--bg)}
 #d2m-actions:empty{display:none}
 #d2m-actions .d2m-btn{background:var(--soft);color:var(--text)}#d2m-actions .d2m-btn.primary{background:var(--accent);color:#fff}
+/* v1.37.0 motion: small and quick, none when the system asks for less motion */
+@keyframes d2m-in{from{opacity:0;transform:translateY(10px) scale(.98)}}@keyframes d2m-fade{from{opacity:0;transform:translateY(3px)}}
+@keyframes d2m-glow{50%{box-shadow:0 0 0 4px rgba(99,102,241,.28)}}@keyframes d2m-shine{from{background-position:100% 0}to{background-position:0 0}}
+@media (prefers-reduced-motion:no-preference){
+#d2m-panel{animation:d2m-in .28s cubic-bezier(.2,.8,.2,1)}
+.d2m-line,.d2m-cp{animation:d2m-fade .22s ease-out}
+button.b,.d2m-btn,.sg{transition:background-color .15s ease-out,color .15s ease-out,opacity .15s ease-out,transform .1s ease-out}
+button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transform:scale(.97)}
+#d2m-actions .d2m-btn.primary{animation:d2m-glow 1.8s ease-in-out infinite}
+#d2m-panel.running .bar i{background:linear-gradient(90deg,var(--accent) 0 35%,#a5b4fc 50%,var(--accent) 65% 100%);background-size:300% 100%;animation:d2m-shine 1.4s linear infinite}
+}
 </style>
 <div id="d2m-panel">
   <div class="head" id="d2m-drag">
@@ -393,7 +407,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   const STAGES = [['read', 'Read'], ['check', 'Check'], ['qms', 'QMS'], ['sections', 'Sections'], ['slides', 'Slides'], ['questions', 'Questions'], ['order', 'Order'], ['export', 'Export'], ['validate', 'Validate']];
   $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
   const ui = {
-    status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; },
+    status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; $('d2m-panel').classList.toggle('running', kind === 'running'); },
     busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-gfx', 'd2m-clear', 'd2m-batch'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
     stage(k) { let hit = false; RUN.stage = k; if (k && RUN.sid && !RUN.dry) runSave(RUN.sid, { stage: k });
       ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
@@ -1010,7 +1024,28 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   /* ---------- 3. widget slide builder ---------- */
   // item.blocks are in slide order (top to bottom). imgs maps each image block to what was prepared for it:
   //   { kind: 'asset', src, filename, metadata }  or  { kind: 'placeholder', id, link, note, alt }
+  // v1.37.0 grades 1–3 (the Session tool's nagwagrade = low): the slide font has no bold, so every slide is built with bold as the
+  // tool's Blue, as “Make them blue” in Check & edit slides does: in the widgets' HTML and in the slide's code (\textcolor{Blue})
   function buildSlide(item, sectionTitle, meta, imgs = new Map()) {
+    const p = buildSlideAs(item, sectionTitle, meta, imgs);
+    return p && meta && boldIsBlue(meta.grade) ? boldAsBlue(p) : p;
+  }
+  // the grades whose bold is built Blue: the Session tool's “low” grades (1–3). Its own limit, so adding a grade here never
+  // changes the slide's nagwagrade (the font class), which gradeStyle sets as the tool does
+  const BOLD_BLUE_UP_TO_GRADE = 3;
+  const boldIsBlue = g => { const n = parseInt(String(g ?? '').replace(/\D+/g, ''), 10); return n > 0 && n <= BOLD_BLUE_UP_TO_GRADE; };
+  function boldAsBlue(p) {
+    // bold the writer coloured (a red silent e) keeps its colour and only loses the bold; other bold becomes Blue
+    const tex = t => typeof t === 'string' ? t.replace(/(\\textcolor(?:\[HTML\])?\{[^{}]*\}\{(?:\\(?:textit|underline)\{)*)\\textbf\{/g, '$1{').replace(/\\textbf\{/g, '\\textcolor{Blue}{') : t;
+    const wc = p.widgetCanvas;
+    if (wc) {
+      for (const w of wc.widgets || []) if ((w.type === 'text' || w.type === 'table') && w.content && typeof w.content.html === 'string') w.content.html = boldToBlue(w.content.html).html;
+      if (wc.manualTexOverride) wc.manualTexOverride = tex(wc.manualTexOverride);
+    }
+    p.tex = tex(p.tex);
+    return p;
+  }
+  function buildSlideAs(item, sectionTitle, meta, imgs = new Map()) {
     if (item.layoutTag && !item.noTemplate) { const t = buildTemplate(item, sectionTitle, meta, imgs); if (t) return t; }
     if (!item.flowOnly && cardFrames(item).length === 1 && item.blocks.filter(b => b.type === 'image').length === 1 &&
         item.blocks.some(b => b.type === 'text') && item.blocks.every(b => geoOf(b)?.w > 0 && geoOf(b).h > 0))
@@ -2752,13 +2787,18 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
   // palette, written \textcolor{Name}. Grades 1–3: the slide font has no bold, so bold is the palette's Blue.
   const SAT_PALETTE = [['Red', 'E14B3B'], ['Blue', '55A4E0'], ['Green', '109E24'], ['Orange', 'F3A203'], ['Purple', '7C24E7'], ['Pink', 'E132A2'], ['Brown', '8A5D3B'], ['Grey', '4C4C4E']];
   const LOW_BLUE = '#55A4E0';
-  // grades 1–3: bold → the tool's Blue (same HTML its own colour button makes). Returns how many were changed.
+  // grades 1–3: bold → the tool's Blue (same HTML its own colour button makes); bold with its own colour keeps it, without the bold.
+  // Returns how many were changed.
   function boldToBlue(html) {
     const body = new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
     let n = 0;
     for (const b of [...body.querySelectorAll('strong, b, span[style*="font-weight"]')]) {
       if (b.closest('[data-frame]') && !b.textContent.trim()) continue;
       if (b.tagName === 'SPAN' && !/bold|[6-9]00/.test(b.style.fontWeight)) continue;
+      // v1.37.0 bold the writer coloured keeps that colour and only loses the bold (else the Blue inside would hide it)
+      let coloured = false;
+      for (let e = b; e && e !== body; e = e.parentElement) { const h = cssHex(e.style.color || (e.tagName === 'FONT' ? e.getAttribute('color') : '')); if (h && h !== '000000') { coloured = true; break; } }
+      if (coloured) { if (b.tagName === 'SPAN') b.style.fontWeight = ''; else b.replaceWith(...b.childNodes); n++; continue; }
       const s = body.ownerDocument.createElement('span'); s.style.color = LOW_BLUE;
       if (b.tagName === 'SPAN') { b.style.fontWeight = ''; s.innerHTML = b.outerHTML; } else s.innerHTML = b.innerHTML;
       b.replaceWith(s); n++;
@@ -3244,7 +3284,7 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
         Object.assign(gd.style, k === 'x' ? { left: v + '%' } : { top: v + '%' }); area.appendChild(gd);
       }
     }
-    // grades 1–3: offer to turn the slide's bold into Blue (the build writes bold, as the deck has it)
+    // grades 1–3: offer to turn the slide's bold into Blue (since v1.37.0 the build writes Blue; slides built before still have bold)
     function lowBar() {
       const el = q('#rv-low'); if (!low) return;
       const n = widgets.filter(w => w.type === 'text').reduce((a, w) => a + boldToBlue(w.content.html).n, 0);
@@ -3736,7 +3776,15 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
 #d2m-bt .bt-keep{font-size:11px;color:var(--muted)}
 #d2m-bt td.bt-build .bt-bs{font-weight:600}
 #d2m-bt td.bt-build .run{color:var(--text)}#d2m-bt td.bt-build .wait{color:var(--warn)}#d2m-bt td.bt-build .done{color:var(--ok)}#d2m-bt td.bt-build :is(.stopped,.invalid){color:var(--err)}#d2m-bt td.bt-build .off{color:var(--muted)}
-#d2m-bt td.bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}`;
+#d2m-bt td.bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+#d2m-bt .bt-acts a.bt-dl{font-size:11.5px;color:var(--accent);text-decoration:underline}
+@media (prefers-reduced-motion:no-preference){
+#d2m-bt .win{animation:d2m-in .28s cubic-bezier(.2,.8,.2,1)}
+#d2m-bt :is(.bt-ok,.bt-wait){animation:d2m-fade .3s ease-out}
+#d2m-bt .bt-ok button.b.build:not(:disabled){animation:d2m-glow 1.8s ease-in-out infinite}
+#d2m-bt td.bt-build :is(.bt-bs.run,.bt-bs.wait)::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px;background:currentColor;animation:blink 1.2s ease-in-out infinite}
+#d2m-bt tbody tr{transition:background-color .2s ease-out}
+}`;
   const BATCH = { el: null, rows: [], text: '', lastList: null, reading: false, again: null, cancelConfirm: null, framesEl: null, shown: null, checking: 0, building: false, build: null };
   $('d2m-batch').onclick = () => { if (RUN.active) return; openBatch(); };
   // Waiting rows are independent of the decks selected for Build all.
@@ -5225,7 +5273,10 @@ pre,textarea{background:var(--code);color:var(--logtext);border:1px solid var(--
     const preview = issues.slice(0, all ? issues.length : 3).map(t =>
       '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(all ? t : cutDetail(t)) + '</div>').join('');
     const more = !all && issues.length > 3 ? '<div class="bt-bd">' + (issues.length - 3) + ' more under Show.</div>' : '';
-    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${review}${stop}`;
+    // v1.37.0: an exported deck's MT package, the same download as the single-deck panel gives after Export
+    const dl = b.end === 'done' && /^\d{12}$/.test(r.sid || '') ?
+      `<div class="bt-acts"><a class="bt-dl" href="${SAT}/session/download-mt?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}_mt.zip" title="Download this deck's exported MT package">Download MT package</a></div>` : '';
+    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${dl}${review}${stop}`;
   }
   // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
   // the row's Build cell in place, so the row's buttons (Stop, Show, Re-check) stay the same elements under the pointer; a

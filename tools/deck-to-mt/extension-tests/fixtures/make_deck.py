@@ -13,6 +13,7 @@
    python3 make_deck.py --layouts → deck-layouts.pptx (v1.32: slides tagged "layout: …": text_left_image_right, words_images_row with sentences, table_3col_subtitle, two_col_text, text_image_below, table_left_image_right, three_col_text, lines_images_right, word_image_card, text_image_bottom_right, phonics_list, cards_grid, text_left_images_right_subtitle, writing_model_answer ×3 (one that can't be split), recap; one tagged slide that doesn't fit its layout; one unknown layout name).
    python3 make_deck.py --blank-lines → deck-blank-lines.pptx (v1.34.5: empty lines between paragraphs, at the start and at the end of a box, on a text_block slide and an untagged slide).
    python3 make_deck.py --numbers → deck-numbers.pptx (v1.36.2: typed "1." and "2." lines with a plain line between them, on a text_block slide and an untagged slide).
+   python3 make_deck.py --bold    → deck-bold.pptx (v1.37.0: bold words on a text_block slide and an untagged slide, one bold letter in red; grades 1–3 build plain bold Blue, the red letter stays red).
    python3 make_deck.py --long-text → deck-long-text.pptx (v1.36.3: a text_left_image_right_subtitle slide whose story is too long for the Session tool's text size, as G3 T2 S04 slide 5; a short one that fits).
    python3 make_deck.py --cells   → deck-cells.pptx (v1.33: a table with a picture over each cell of its first row, the words below).
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
@@ -42,6 +43,7 @@ BESIDE = "--beside" in sys.argv
 QALT = "--question-alt" in sys.argv
 NUMS = "--numbers" in sys.argv
 LONG = "--long-text" in sys.argv
+BOLD = "--bold" in sys.argv
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 p = Presentation(); p.slide_width, p.slide_height = 9144000, 5143500
 p.core_properties.title = "EG_G04_T1_English_S21_Regular"
@@ -274,6 +276,21 @@ if BLANKS:  # deck-blank-lines.pptx (v1.34.5): empty lines between paragraphs, o
     s = p.slides.add_slide(p.slide_layouts[6]); box2(s, 6600000, 50000, 2400000, 400000, ["slide_id: new", "layout: text_block"])
     box2(s, 450000, 600000, 8300000, 3500000, ["", "First paragraph.", "", "Second paragraph.", "", "", "Third paragraph.", "Fourth paragraph.", ""])
     slide(["slide_id: new", "", "Untagged first.", "", "Untagged second.", "Untagged third."])
+if BOLD:  # deck-bold.pptx (v1.37.0): bold words on a tagged slide and an untagged one (grades 1–3: Blue, the slide font has no bold)
+    from pptx.dml.color import RGBColor
+    def boldbox(s, x, y, w, h, parts):
+        tf = s.shapes.add_textbox(x, y, w, h).text_frame
+        para = tf.paragraphs[0]
+        for t, b, *c in parts:
+            r = para.add_run(); r.text = t; r.font.bold = b
+            if c: r.font.color.rgb = RGBColor.from_string(c[0])
+        return tf
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(6600000, 50000, 2400000, 400000).text_frame; tf.text = "slide_id: new"; tf.add_paragraph().text = "layout: text_block"
+    boldbox(s, 450000, 600000, 8300000, 3500000, [("Tagged: the ", False), ("cat", True), (" sat on the ", False), ("mat", True), (".", False)])
+    s = p.slides.add_slide(p.slide_layouts[6])
+    s.shapes.add_textbox(6600000, 50000, 2400000, 400000).text_frame.text = "slide_id: new"
+    boldbox(s, 450000, 600000, 8300000, 1500000, [("Untagged: a ", False), ("big", True), (" dog. Silent ", False), ("e", True, "E14B3B"), (".", False)])
 if LONG:  # deck-long-text.pptx (v1.36.3): G3 T2 S04 slide 5's story (too long at the Session tool's size), then a short slide
     story = ["Let's learn how to use my safety guide!", "", "Today, we are going to read a story about two friends who know a lot about staying safe.", "", "Let's Stay Safe",
              "Tia and Sally are friends. One day, they went outside to play. Before they left the house, Tia said, \u201cRemember, safety comes first. You must wear your helmet when you ride your bike.\u201d",
@@ -304,5 +321,5 @@ if QALT:  # deck-question-alt.pptx (v1.36.1): question pictures whose alt text g
     qpic(slide(["question_id: new08.2", "question_role: practice"], body=["@STEM", "What is inside?", "@ANSWER", "A ball"]), "Screenshot.png")
 slide(["slide_title: Recap", "layout: recap", "In today's session, we covered the following:", "1. Shapes have faces."] if LAYOUTS else ["slide_title: Recap", "Shapes have faces."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text")]
-p.save(args[0] if args else ("deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text", "--bold")]
+p.save(args[0] if args else ("deck-bold.pptx" if BOLD else "deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
