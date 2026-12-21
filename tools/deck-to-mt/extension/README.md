@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.37.1)
+# Deck → MT — Chrome extension (v1.37.2)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -45,6 +45,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 - An override written by Deck → MT can be saved over again; one written by hand in the Session tool still can't.
 
 ## Deck formats added in v1.32
+- **Editing the words on a template slide (v1.37.2).** A slide built from a layout template (for example `phonics_list`) has its words only in its code. In **Check & edit slides** it opens as that code: change the words (e.g. `\textcolor[HTML]{0072B4}{sl}ide` → `{Sl}ide`), leaving the `\commands` and `{braces}` as they are, then **Save & compile**. It saves only if the slide compiles; **Undo save** puts it back.
 - **Bold in grades 1–3 (v1.37.0).** The Session tool's slide font for grades 1–3 has no bold, so bold words in the deck are built in the tool's **Blue** (the same colour Check & edit slides' “Make them blue” gives). Grade 4 and up keep bold. Questions sent to QMS are not changed.
 - **Layout tags.** A line `layout: <name>` in a slide's `slide_id` box (under `slide_id: new`) picks the slide's layout from the **layout registry** (`layouts/LAYOUT-REGISTRY.md` in the shared Claude project). The slide's LaTeX is then written from that layout's template, which follows the finished MT slides, instead of being guessed from where things sit in the deck. Add `_subtitle` to the name when the slide's first line is a subtitle (bold, centred under the banner), e.g. `layout: table_3col_subtitle`.
 - **Layouts with a template:** `text_block`, `text_image_below`, `image_text_below`, `text_image_text`, `text_left_image_right`, `text_left_images_right` (2–4 pictures stacked on the right, v1.32.3), `text_image_bottom_right`, `writing_model_answer` (subtitle, task, model answer in a shaded box; the model answer is the last text box, or follows a `Model answer:` line; v1.32.4), `table_2col`, `table_3col`, `table_left_image_right`, `two_col_text`, `three_col_text`, `words_images_row`, `lines_images_right`, `word_image_card`. Since v1.32.1 also `recap`, `phonics_list` and `cards_grid` (untagged card and "Listen and repeat" slides are still drawn like the deck). `images_left_text_right`, `table_images`, `table_images_below` and `text_images_alternating` have no template yet.

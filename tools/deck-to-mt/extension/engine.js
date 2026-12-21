@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.37.1, single sessions and batches)
+/* Deck → MT  (v1.37.2, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,8 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.37.2: Check & edit slides opens a layout-template slide (its words only in its code, e.g. phonics_list) as its code:
+ *   change the words, Save & compile keeps the layout and pictures; it was locked as “written in the Session tool”
  * v1.37.1: the editing window's copy of the Session tool's code rebuilt from its frontend release 791.9c859d75 (was 779).
  * v1.37.0: grades 1–3 (the Session tool's nagwagrade = low, whose slide font has no bold): every slide is built with bold as the
  *   tool's Blue (\textcolor{Blue}, #55A4E0 in the widgets); Batch: each exported deck has its own Download MT package link;
@@ -243,7 +245,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.37.1';
+  const VERSION = 'v1.37.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2693,6 +2695,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 #d2m-rv .flow .tx:focus{border-color:#6366f1}#d2m-rv .flow .tx p{margin:0}
 #d2m-rv .pv{width:min(420px,100%)}#d2m-rv .pv img{width:100%;border-radius:8px;box-shadow:0 0 0 1px #cbd5e1;background:#fff}
 #d2m-rv .pv .lbl{margin:4px 0}
+#d2m-rv .rv-code{flex:1 1 480px;min-width:0;display:flex;flex-direction:column;gap:6px}#d2m-rv .rv-code .lbl{font-size:12px;color:var(--muted)}
+#d2m-rv #rv-code{width:100%;min-height:380px;padding:10px 12px;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical;white-space:pre;overflow:auto}
 #d2m-rv .err{color:#b91c1c;white-space:pre-wrap;font-size:12px}
 #d2m-rv .lowbar{margin:8px 12px 0;padding:8px 10px;border-radius:8px;background:#e0f2fe;color:#075985;font-size:12px}#d2m-rv .lowbar button{margin-left:8px;border:0;border-radius:6px;padding:4px 8px;background:#0284c7;color:#fff;font-weight:600;cursor:pointer}
 #d2m-rv .sw{display:inline-flex;gap:3px;align-items:center}#d2m-rv .bar2 .swb{width:16px;height:16px;padding:0;border-radius:50%;box-shadow:0 0 0 1px #cbd5e1}
@@ -3247,7 +3251,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const ovBody = t => (/\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t || '') || [])[1];
     const oursOv = () => { const o = (wc.manualTexOverride || '').trim(); return o === FREE_MARK || (absolute && ovBody(o) === absoluteTex(widgets)); };
     const ownOverride = absolute && (wc.manualTexOverride || '').trim() && !widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || '')) && !oursOv();
-    if (ownOverride) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg('This free slide has a TeX override written in the Session tool; saving here would replace it. Edit it in the Session tool.', true); }
+    // v1.37.2 such a slide (a layout-template slide Deck → MT built, whose text is only in its code, or one with code written in the
+    // Session tool) is edited as its code: the words change in place, nothing is redrawn, so the layout stays as it is
+    const codeEdit = !!(ownOverride && ovBody(wc.manualTexOverride) != null);
+    if (ownOverride && !codeEdit) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg('This free slide has its own code (a TeX override) in a shape this window can\'t edit. Edit it in the Session tool.', true); }
     if (!absolute) { q('#rv-save').disabled = true; q('#rv-save').title = 'Edit this slide in the Session tool'; msg((wc.manualTexOverride || '').trim() ? 'This slide uses a TeX override in the Session tool, so its code is not written from the blocks: edit it in the Session tool.' : `This slide has no block layout the window knows (“${wc.layoutKind || 'none'}”): edit it in the Session tool.`, true); }
     const doc = html => new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html').body;
     const past = [], future = [];
@@ -3520,7 +3527,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         if (e.key === 'Escape') editing().blur();
         return;
       }
-      if (e.target.closest('select, input')) return;
+      if (e.target.closest('select, input, textarea')) return;
       if (mod && k === 'z') { e.preventDefault(); return e.shiftKey ? restoreFrom(future, past) : restoreFrom(past, future); }
       if (mod && k === 'y') { e.preventDefault(); return restoreFrom(future, past); }
       if (!absolute) return;
@@ -3573,6 +3580,47 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       try { await saveCanvas(backup.widgetCanvas, backup.tex, 'put back as it was'); widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(backup.widgetCanvas.widgets || []))); render(); const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets)); msg('The slide is back as it was when you opened it.' + note); }
       catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
     };
+    if (codeEdit) codeEditor();
+    // v1.37.2 the slide's text edited in its code (see codeEdit): the body of its TeX override in a text box; Save & compile writes
+    // it back as the override (the header is kept), and saves only if it compiles; Undo save puts the code back as it was
+    function codeEditor() {
+      const tpl = !widgets.some(w => w.type === 'text' || w.type === 'table');
+      ed.querySelectorAll('.bar2 button').forEach(b => { if (b.id !== 'rv-save' && b.id !== 'rv-restore') b.disabled = true; });
+      ed.querySelectorAll('.swb').forEach(b => { b.disabled = true; });
+      if (q('#rv-arr')) q('#rv-arr').hidden = true;
+      const area = q('#rv-area'); area.hidden = true;
+      const box = document.createElement('div'); box.className = 'rv-code';
+      box.innerHTML = `<div class="lbl">${tpl ? 'This slide was built from a layout template, so its text is in its code.' : 'This slide has its own code (a TeX override), so its text is edited there.'} Change the words; leave the \\commands, {braces} and numbers as they are. Then Save &amp; compile.</div><textarea id="rv-code" spellcheck="false" aria-label="The slide's code"></textarea>`;
+      area.parentNode.insertBefore(box, area);
+      const ta = box.querySelector('#rv-code');
+      ta.value = ovBody(wc.manualTexOverride);
+      let saved = ta.value;
+      msg('Edit the words in the code below, then Save & compile. Undo save puts the slide back as it was when you opened it.');
+      const braces = t => { const x = t.replace(/\\[{}]/g, ''); return [(x.match(/\{/g) || []).length, (x.match(/\}/g) || []).length]; };
+      q('#rv-save').onclick = async () => {
+        const body = ta.value.replace(/\s+$/, ''), [o, c] = braces(body);
+        if (o !== c) return msg(`The code has ${o} “{” and ${c} “}”: they must match. Check what you changed, or press Undo save.`, true);
+        const tex = withBody(wc.manualTexOverride, body);
+        if (!tex) return msg('The slide\'s code has an unexpected shape; edit this one in the Session tool.', true);
+        const canvas = { ...wc, widgets, manualTexOverride: tex };
+        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+        try {
+          await saveCanvas(canvas, tex, 'text changed in its code');
+          wc.manualTexOverride = tex; q('#rv-restore').disabled = false;
+          const a = saved.split('\n'), b = body.split('\n'), was = a.filter(l => !b.includes(l)).join('\n'), now = b.filter(l => !a.includes(l)).join('\n');
+          const note = await recordEdits(was || now ? [['text', 'slide code', was, now]] : []).catch(() => ''); saved = body;
+          msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+        } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo save.', true); }
+        finally { q('#rv-save').disabled = false; }
+      };
+      const putBack = q('#rv-restore').onclick;
+      q('#rv-restore').onclick = async () => {
+        await putBack();
+        if (!q('#rv-restore').disabled) return;  // not put back
+        wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride;
+        ta.value = saved = ovBody(wc.manualTexOverride) || ta.value;
+      };
+    }
   }
   $('d2m-review').onclick = () => openReview().catch(e => log(esc(e.message), 'err'));
 

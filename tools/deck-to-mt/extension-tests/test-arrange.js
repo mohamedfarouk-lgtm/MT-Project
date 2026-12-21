@@ -79,7 +79,7 @@ const pos = id => lastSave().widgetCanvas.widgets.find(x => x.id === id).positio
   await R.querySelector('#rv-save').onclick(); await tick();
   const firstOv = lastSave().widgetCanvas.manualTexOverride;
   await open('B');
-  ok(R.querySelector('#rv-save').disabled && /written in the Session tool/.test(msgText()), 'an override written by hand in the Session tool is not saved over', msgText());
+  ok(R.querySelector('#rv-save').disabled && /its own code \(a TeX override\)/.test(msgText()), 'an override written by hand in the Session tool is not saved over', msgText());
   await open('A');
   ok(!!firstOv && !R.querySelector('#rv-save').disabled && !/written in the Session tool/.test(msgText()), 'an override Deck → MT wrote (the window\'s own code for the blocks) can be saved again', msgText());
   // Shift+click p1 then p2, Same size → p2 gets p1's size on its own middle

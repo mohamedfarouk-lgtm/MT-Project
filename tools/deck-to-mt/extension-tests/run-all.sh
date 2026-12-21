@@ -70,6 +70,7 @@ run node $T/test-sat.js
 run node $T/test-blocks.js $E
 run node $T/test-free-move.js $E
 run node $T/test-arrange.js $E
+run node $T/test-code-edit.js $E   # v1.37.2: a layout-template slide edited as its code in Check & edit slides
 run node $T/test-review-session.js $E   # v1.31.3: Check & edit slides opens the session being built
 run node $T/test-batch.js $E   # batch page (Phase 2): rows, missing/duplicate session ID, draft choice, Clear confirm clears nothing
 run node $T/test-build-all.js $E   # Build all (Phase 3): parallel decks, one OK per live step type, status column, label table

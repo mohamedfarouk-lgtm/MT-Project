@@ -89,6 +89,7 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 79 | **Graphics notify: no session registered** (“Specified permissions are not sufficient to call SpreadsheetApp.openById”) | **Fixed in the project** (`appsscript.json` → `spreadsheets`); the deployed script needs its owner to update + redeploy | `test-notify.js` | not deployed | Mohamed |
 | 80 | **Bold words in a grade 1–3 deck** (the Session tool's slide font for grades 1–3 has no bold; English Connect G1–G3) | **Built (v1.37.0)**: built as the tool's Blue (code and widgets); bold with its own colour keeps the colour; grade 4 and up keep bold (`BOLD_BLUE_UP_TO_GRADE`) | `DECK=deck-bold.pptx GRADE=G2 …` | offline, not run in Chrome | G1–G3 confirmed by Mohamed (2026-12-21) |
 | 81 | **Batch: download each exported deck's package** | **Built (v1.37.0)**: Download MT package in each exported row | `test-build-all.js` | offline, not run in Chrome | |
+| 82 | **Words on a layout-template slide can't be edited in Check & edit slides** (“TeX override written in the Session tool”; phonics_list, G3 T2 S02 slides 6–9) | **Built (v1.37.2)**: opens as its code; words saved, layout and pictures kept | `test-code-edit.js` | offline, not run in Chrome | |
 | 46 | **Question IDs not found in QMS / not in the same subject** | Handled (stops, names them) | — | S21 dry run: none | |
 
 ## How to update

@@ -76,6 +76,7 @@ DECK=deck-listen.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/de
 DECK=deck-cells.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension  # pictures over table cells: put inside the cells, one size per column width (v1.33)
 node tools/deck-to-mt/extension-tests/test-free-move.js tools/deck-to-mt/extension   # editing window: a picture dragged and resized on a free slide is saved and compiled where it now is (v1.32.5)
 node tools/deck-to-mt/extension-tests/test-arrange.js tools/deck-to-mt/extension     # editing window: Arrange tools (align, same size, spread, tidy, snap, pick several) and Edit freely (v1.33)
+node tools/deck-to-mt/extension-tests/test-code-edit.js tools/deck-to-mt/extension   # Check & edit slides: a layout-template slide opens as its code; words saved, layout and pictures kept; Undo save (v1.37.2)
 DECK=deck-blank-lines.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # empty lines between paragraphs kept as space, dropped at the start and end of a box (v1.34.5)
 DECK=deck-question-alt.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # question pictures' alt-text IDs written as @GRAPHIC_NOTE, a later part without one reported (v1.36.1)
 DECK=deck-parts.pptx PART_TYPES=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Export after the Session tool stored part 1's type on every part: each part's type corrected first (v1.36.2)
