@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.37.0, single sessions and batches)
+/* Deck → MT  (v1.37.1, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -45,6 +45,7 @@
  *   slides no longer exam markers); the Python-rules validator knows that tag too. On slides with a layout: line, MMT's “No
  *   slide_id” lines are not counted (MMT doesn't know the tag and reads the slide_id as “new” + the layout line).
  * v1.34.4: the editing window's copy of the Session tool's code rebuilt from its frontend release 761.7f42c780 (was 726).
+ * v1.37.1: the editing window's copy of the Session tool's code rebuilt from its frontend release 791.9c859d75 (was 779).
  * v1.37.0: grades 1–3 (the Session tool's nagwagrade = low, whose slide font has no bold): every slide is built with bold as the
  *   tool's Blue (\textcolor{Blue}, #55A4E0 in the widgets); Batch: each exported deck has its own Download MT package link;
  *   a little motion in the panel and the Batch page (none when the system asks for reduced motion)
@@ -242,7 +243,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.37.0';
+  const VERSION = 'v1.37.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';

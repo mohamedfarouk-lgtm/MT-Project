@@ -9,8 +9,8 @@ const [bundle, release, out] = process.argv.slice(2);
 // skipped (given below instead): Uo = Pinia's defineStore, sk = marks the tool's preview stale
 // The minified names change with every release. Names below are in release 779.9cbee6cf; the comments above use 684's names.
 // New release: node rename.mjs <old bundle> <new bundle> <old names…> finds them (check any it marks "exact ×2" by hand).
-const N = { kN: 'mN', iB: 'uR', VR: 'qI', Qb: 'Cx', eC: 'ZS', nC: '$S', tC: 'QS', OC: 'TC', EC: 'CC', PC: 'jC', FC: 'MC', RC: 'FC', IC: 'NC', LC: 'PC',
-  $R: 'aL', Kw: 'Uw', Pw: 'jw', vb: 'Ub', Uo: 'rs', sk: 'KO' };
+const N = { kN: 'fN', iB: 'nR', VR: 'zI', Qb: 'xx', eC: 'JS', nC: 'XS', tC: 'YS', OC: 'SC', EC: 'bC', PC: 'OC', FC: 'kC', RC: 'MC', IC: 'AC', LC: 'jC',
+  $R: 'ZI', Kw: 'Bw', Pw: 'Ow', vb: 'Vb', Uo: 'is', sk: 'WO' };
 const roots = ['kN', 'iB', 'VR', 'Qb', 'eC', 'nC', 'tC', 'OC', 'EC', 'PC', 'FC', 'RC', 'IC', 'LC', '$R', 'Kw', 'Pw', 'vb'].map(k => N[k]);
 const code = execFileSync('node', ['extract.mjs', bundle, ...roots, '-' + N.Uo, '-' + N.sk], { maxBuffer: 64 << 20, env: { ...process.env, OUT: '' } }).toString();
 const prelude = `/* Deck → MT: the Session Authoring Tool's own slide-code writer and widget-canvas store, from its frontend release ${release}
