@@ -12,9 +12,9 @@ const img = f => `\\begin{minipage}[t]{0.3067\\textwidth}\\vspace{0pt}\\begin{ce
 const word = t => `\\begin{minipage}[t]{0.3067\\textwidth}\\vspace{0pt}\\begin{center}\n${t}\n\\end{center}\\end{minipage}`;
 const row = l => '\\noindent\n' + l.join('\n\\hfill\n') + '\n';
 const THREE = row(['Bread', 'Egg', 'Rice'].map(word)) + '\\vspace*{8pt}\n' + row([2, 1, 3].map(n => img(F(n))));
-const LIB = { 111111111111: ['image', 1000, 500], 222222222222: ['pictogram', 500, 500], 333333333333: ['image', 1500, 500] };
+const LIB = { 111111111111: ['image', 1000, 500], 222222222222: ['pictogram', 500, 500], 333333333333: ['image', 1500, 500], 555555555555: ['image', 1000, 500, 'jpg'] };
 const wait = async (f, n = 400) => { for (let i = 0; i < n && !f(); i++) await new Promise(r => setTimeout(r, 5)); return f(); };
-const names = t => [...t.matchAll(/\{([^{}]*_fig\d+\.png)\}/g)].map(m => m[1]).join(' ');
+const names = t => [...t.matchAll(/\{([^{}]*_fig\d+\.(?:png|jpg))\}/g)].map(m => m[1]).join(' ');
 
 async function open(o = {}) {
   const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -25,24 +25,24 @@ async function open(o = {}) {
   const sv = x.sv = { widgetCanvas: o.canvas || { version: 1, canvasAspect: '16:9', exportMode: 'absolute', layoutKind: 'free', manualTexOverride: docOf(o.ovBody || body, '3'),
     widgets: [1, 2, 3].slice(0, o.count || 3).map(n => ({ id: 'w' + n, type: 'image', position: { x: 5, y: 20, width: 20, height: 30 }, angle: 0, zIndex: n, visible: true, content: { kind: 'image', src: 'data/x/' + F(n), alt: '', metadata: { widthUnit: '%', widthValue: 100, sourceType: 'nagwa_image', sourceId: '90000000000' + n } } })) }, tex: docOf(body, '03') };
   if (o.setup) o.setup(sv, files);
-  const free = () => { let n = 1; while (files[F(n)]) n++; return F(n); };
+  const free = (ext = 'png') => { const as = (n, e) => F(n).replace('png', e); let n = 1; while (x.perExt ? files[as(n, ext)] : files[as(n, 'png')] || files[as(n, 'jpg')]) n++; return as(n, ext); };
   w.fetch = async (url, init) => {
     const u = new URL(url, 'https://content-tools.nagwa.com'), P = u.pathname.replace('/session-authoring-tool/api', '');
     const J = (v, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { 'content-type': 'application/json' } });
     if (P === '/asset') { const f = u.searchParams.get('path').split('/').pop(); return files[f] === undefined ? new Response('', { status: 404 }) : new Response(files[f], { headers: { 'content-type': 'image/png' } }); }
     if (init && init.method === 'POST') {
-      if (P === '/new-session/slide-canvas/upload-image') { if (x.failUpload) return J({ ok: false, error: 'busy' }, 500); const f = init.body.get('file'), name = free(); files[name] = await f.text(); x.posts.push({ P, body: { bytes: files[name] } }); return J({ ok: true, src: 'data/x/' + name, filename: name, metadata: { sourceType: 'upload' } }); }
+      if (P === '/new-session/slide-canvas/upload-image') { if (x.failUpload) return J({ ok: false, error: 'busy' }, 500); const f = init.body.get('file'), name = free(f.name.split('.').pop()); files[name] = await f.text(); x.posts.push({ P, body: { bytes: files[name] } }); return J({ ok: true, src: 'data/x/' + name, filename: name, metadata: { sourceType: 'upload' } }); }
       const b = JSON.parse(init.body || '{}');
       if (P === '/content-assets/resolve') { x.resolves.push(b.sourceId); const l = LIB[b.sourceId]; return l && l[0] === b.sourceType ? J({ ok: true, asset: { sourceType: l[0], sourceId: b.sourceId, width: l[1], height: l[2], contentHash: 'sha256:x', previewUrl: '/api/content-assets/preview?token=' + b.sourceId } }) : J({ ok: false, error: 'The Content service denied access to this asset.' }, 403); }
       x.posts.push({ P, body: b });
-      if (P === '/new-session/slides/assets/add-from-content') { if (x.refuseAdd) return J({ ok: false, error: 'This asset cannot be used.' }, 422); const name = free(); files[name] = 'new ' + b.sourceId; return J({ ok: true, src: 'data/x/' + name, filename: name, metadata: { sourceType: 'nagwa_' + b.sourceType, sourceId: b.sourceId, altText: 'alt ' + b.sourceId } }); }
+      if (P === '/new-session/slides/assets/add-from-content') { if (x.refuseAdd) return J({ ok: false, error: 'This asset cannot be used.' }, 422); const name = free(LIB[b.sourceId][3]); files[name] = 'new ' + b.sourceId; return J({ ok: true, src: 'data/x/' + name, filename: name, metadata: { sourceType: 'nagwa_' + b.sourceType, sourceId: b.sourceId, altText: 'alt ' + b.sourceId } }); }
       if (P === '/new-session/slide-widget/compile' && x.compileFails) return J({ error: 'compile failed', compileError: 'Undefined control sequence' }, 400);
       if (P === '/new-session/slide-widget/save') {
         x.saves++; if (x.failSave === x.saves) return J({ ok: false, error: 'busy' }, 500);
         const c = b.widgetCanvas; let tex = b.tex; const map = {}, bytes = {};
-        c.widgets.filter(z => z.type === 'image' && z.content.src).forEach((z, i) => { const was = z.content.src.split('/').pop(); map[was] = F(i + 1); bytes[F(i + 1)] = files[was]; z.content.src = 'data/x/' + F(i + 1); });
-        tex = tex.replace(/\{([^{}]*_fig\d+\.png)\}/g, (m, f) => `{${map[f] || f}}`);
-        Object.keys(files).forEach(f => delete files[f]); Object.assign(files, bytes); if (x.corrupt) { files[F(2)] = 'something else'; x.corrupt = false; }
+        c.widgets.filter(z => z.type === 'image' && z.content.src).forEach((z, i) => { const was = z.content.src.split('/').pop(), to = F(i + 1).replace('png', was.split('.').pop()); map[was] = to; bytes[to] = files[was]; z.content.src = 'data/x/' + to; });
+        tex = tex.replace(/\{([^{}]*_fig\d+\.(?:png|jpg))\}/g, (m, f) => `{${map[f] || f}}`);
+        Object.keys(files).forEach(f => delete files[f]); Object.assign(files, bytes); if (x.corrupt) { files[F(x.corrupt === true ? 2 : x.corrupt)] = 'something else'; x.corrupt = false; }
         sv.widgetCanvas = c; sv.tex = tex;
       }
       return J({ ok: true, previewPngPath: 'data/x/pv.png' });
@@ -119,6 +119,21 @@ const same = x => names(x.sv.tex) === names(x.sv.widgetCanvas.manualTexOverride)
   x = await open(); await x.change('_fig2', '111111111111'); x.corrupt = true; x.failUpload = true; await x.click('#rv-save');
   ok(/could not be put back/.test(x.msg()) && !/nothing was saved/.test(x.msg()), 'a wrong picture that can\'t be put back is said plainly', x.msg());
 
+  // a picture nobody touched comes out wrong: it is put back too, and Undo save brings back every picture
+  x = await open(); await x.change('_fig2', '111111111111'); x.corrupt = 3; await x.click('#rv-save');
+  ok(x.bytes() === 'old 1 | old 2 | old 3' && same(x) && /put back/.test(x.msg()), 'another picture damaged by the save: all put back', [x.bytes(), x.msg()]);
+  x = await open(); await x.change('_fig2', '111111111111'); await x.click('#rv-save'); const r3 = x.R.querySelector('[data-region]'); r3.innerHTML = r3.innerHTML.replace('Bread', 'Bun'); r3.dispatchEvent(new x.w.Event('input')); x.corrupt = 3; await x.click('#rv-save'); await x.click('#rv-restore');
+  ok(x.bytes() === 'old 1 | old 2 | old 3' && same(x), 'Undo save puts back every picture, not only the changed one', x.bytes());
+  // two pictures of different file types changed in one save, then Undo save (numbers counted for each type, or for all)
+  for (const perExt of [true, false]) {
+    x = await open(); x.perExt = perExt; await x.change('_fig1', '222222222222'); await x.change('_fig2', '555555555555'); await x.click('#rv-save');
+    const mid = [x.bytes(), names(x.sv.tex)]; await x.click('#rv-restore');
+    ok(mid[0] === 'new 222222222222 | new 555555555555 | old 3' && mid[1] === [F(2).replace('png', 'jpg'), F(1), F(3)].join(' ') && x.bytes() === 'old 1 | old 2 | old 3' && x.sv.tex === docOf(THREE, '03') && same(x), `a PNG and a JPG in one save, then Undo save (${perExt ? 'numbers per type' : 'one numbering'}): each in its own place`, [mid, x.bytes(), names(x.sv.tex), x.msg()]);
+  }
+  // the last step fails: Edit code in the same window names the files that are there
+  x = await open(); x.failSave = 2; await x.change('_fig2', '111111111111'); await x.click('#rv-save'); x.q('#rv-codeview').click();
+  ok(names(x.q('#rv-code').value) === [F(2), F(1), F(3)].join(' '), 'after a failed last step, Edit code has the right file names', names(x.q('#rv-code').value));
+
   /* ---- block slides (the Session tool's own layouts) and free slides ---- */
   const pic = (n, extra = {}, widthValue = 60) => ({ id: 'w' + n, type: 'image', position: { x: 5 + 30 * (n - 1), y: 20, width: 25, height: 30 }, angle: 0, zIndex: n, locked: false, visible: true, style: {}, content: { kind: 'image', src: 'data/x/' + F(n), alt: '', metadata: { widthUnit: '%', widthValue, alignment: 'center', sourceType: 'nagwa_image', sourceId: '90000000000' + n } }, ...extra });
   const text = (id, html, y) => ({ id, type: 'text', position: { x: 5, y, width: 90, height: 10 }, angle: 0, zIndex: 9, locked: false, visible: true, style: {}, content: { kind: 'text', html } });
@@ -147,6 +162,19 @@ const same = x => names(x.sv.tex) === names(x.sv.widgetCanvas.manualTexOverride)
   hold(x, 'w2'); await x.find('222222222222'); x.q('#rv-puse').click(); ok(/token=222222222222/.test(wEl(x, 'w2').innerHTML), 'free slide: the new picture is shown in its box');
   await x.click('#rv-save'); ok(x.bytes() === 'old 1 | new 222222222222 | old 3' && JSON.stringify(at(x, 'w2').position) === pos && at(x, 'w2').content.metadata.sourceId === '222222222222' && clean(x), 'saved: right place, box unchanged', [x.bytes(), x.msg()]);
   await x.click('#rv-restore'); ok(x.bytes() === 'old 1 | old 2 | old 3' && at(x, 'w2').content.metadata.sourceId === '900000000002' && x.sv.tex === docOf('OLD', '03'), 'free slide, Undo save: as it was', [x.bytes(), x.msg()]);
+
+  // widths: worked out from the picture on the slide, not from one tried before it; a put-back brings the width back too
+  x = await open({ canvas: blocks(), body: 'OLD' }); await choose(x, 'w2', '222222222222'); await choose(x, 'w2', '333333333333');
+  ok(blk(x, 'w2', 'input').value === '60', 'a tall picture tried, then a wide one: the full width again', blk(x, 'w2', 'input').value);
+  await choose(x, 'w2', '222222222222'); x.corrupt = true; await x.click('#rv-save');
+  ok(blk(x, 'w2', 'input').value === '60' && at(x, 'w2').content.metadata.widthValue === 60, 'put back: the old picture has its old width in the window too', blk(x, 'w2', 'input').value);
+  await choose(x, 'w2', '222222222222'); blk(x, 'w2', 'input').value = '45'; blk(x, 'w2', 'input').onchange({ target: { value: '45' } }); await choose(x, 'w2', '333333333333');
+  ok(blk(x, 'w2', 'input').value === '45', 'a width set by hand is kept as the new starting point', blk(x, 'w2', 'input').value);
+
+  // Edit freely, and the last step of the save fails: opened again, it is still a free slide with the right picture
+  x = await open({ canvas: blocks(), body: 'OLD' }); x.q('#rv-free').click(); await wait(() => wEl(x, 'w2')); hold(x, 'w2'); await x.find('111111111111'); x.q('#rv-puse').click(); x.failSave = 2; await x.click('#rv-save');
+  ok(!same(x) && /once more/.test(x.msg()), 'free slide: the last step fails, and it says so', x.msg()); await x.show();
+  ok(!x.q('#rv-code') && !!wEl(x, 'w2'), 'opened again: a free slide, not code'); if (wEl(x, 'w2')) { await x.click('#rv-save'); ok(same(x) && x.bytes() === 'old 1 | new 111111111111 | old 3', 'and saving puts its code right', x.bytes()); }
 
   // Edit freely with a changed picture: it goes along, and Undo save there still brings back the slide as it was opened
   x = await open({ canvas: blocks(), body: 'OLD' }); await choose(x, 'w2', '111111111111'); await x.click('#rv-save'); await choose(x, 'w3', '222222222222');

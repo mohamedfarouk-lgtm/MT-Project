@@ -213,7 +213,8 @@
   }
   function regionTex(region, h) {
     // inlineTex writes a line break as \newline{}; in centred text \\ keeps the lines centred
-    const brk = s => s.replace(/\\newline\{\}\s*(?=([[*])?)/g, (m, next) => region.centred ? (next ? '\\\\{}' : '\\\\ ') : '\\newline ');
+    // (LaTeX refuses a break before the first line and two in a row: the first is dropped, an empty line gets an empty box)
+    const brk = s => s.replace(/^(?:\s*\\newline\{\})+\s*/, '').replace(/(\\newline\{\})\s*(?=\\newline\{\})/g, '$1\\mbox{}').replace(/\\newline\{\}\s*(?=([[*])?)/g, (m, next) => region.centred ? (next ? '\\\\{}' : '\\\\ ') : '\\newline ');
     const texOf = el => { for (let z; (z = el.lastChild) && ((z.nodeType === 1 && z.tagName === 'BR') || (z.nodeType === 3 && !z.nodeValue.trim()));) z.remove(); return brk(inlineTex(el)).trim(); };
     const els = parasOf(domOf(h)), used = new Set();
     if (region.kind !== 'flow') {  // one line, or a table cell: everything in it is one paragraph

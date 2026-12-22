@@ -2006,35 +2006,40 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const old = (w.content || {}).metadata || {}, md = { ...(added.metadata || {}) }; for (const k of SIZE_KEYS) if (old[k] !== undefined) md[k] = old[k];
     return { ...w, content: { ...w.content, src: added.src, alt: md.altText || '', metadata: md } };
   }
+  // the override with tex's file names, by position (null: its pictures are not the same ones, or nothing to change)
+  function namesOfTex(ov, tex) {
+    const want = picNames(tex), has = picNames(ov); if (!ov || want.length !== has.length || want.every((n, i) => n === has[i])) return null;
+    let k = 0; return ov.replace(/(\\includegraphics(?:\[[^\]]*\])?\{)[^{}]+\}/g, (m, a) => `${a}${want[k++]}}`);
+  }
   // reads the slide back and gives the override tex's file names → { g, again }: again = why that second save failed
   async function settlePictures(sid, slideId, save) {
-    const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`), ov = (g.widgetCanvas || {}).manualTexOverride, want = picNames(g.tex), has = picNames(ov);
-    if (!ov || want.length !== has.length || want.every((n, i) => n === has[i])) return { g };
-    let k = 0; const fixed = ov.replace(/(\\includegraphics(?:\[[^\]]*\])?\{)[^{}]+\}/g, (m, a) => `${a}${want[k++]}}`);
+    const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`), fixed = namesOfTex((g.widgetCanvas || {}).manualTexOverride, g.tex);
+    if (!fixed) return { g };
     g.widgetCanvas = { ...g.widgetCanvas, manualTexOverride: fixed };
     try { await save(g.widgetCanvas, g.tex, 'picture names put right in its code'); return { g }; } catch (e) { return { g, again: e }; }
   }
-  // Saves a slide whose changed pictures (changed: widget id → the new file's hash) are already in canvas and tex, then checks that every
-  // picture's file holds what it should → { g, again, wrong, unread }
-  async function savePictures({ sid, slideId, canvas, tex, changed, save, label }) {
-    const want = new Map(changed), pics = canvas.widgets.filter(w => w.type === 'image' && w.content && w.content.src);
-    await Promise.all(pics.filter(w => !want.has(w.id)).map(async w => { try { want.set(w.id, await blobHash(await pictureBytes(w.content.src))); } catch (e) { /* not readable: not compared */ } }));
+  // Saves a slide whose changed pictures are already in canvas and tex, then checks that every picture's file holds what it should
+  // (want: widget id → its file's hash) and that the code shows each widget's own file where it stood → { g, again, wrong, unread }
+  async function savePictures({ sid, slideId, canvas, tex, want, save, label }) {
+    const idOf = new Map(canvas.widgets.filter(w => w.type === 'image' && w.content && w.content.src).map(w => [fileName(w.content.src), w.id])), places = picNames(tex).map(n => idOf.get(n));
     await save(canvas, tex, label);
     let r; try { r = await settlePictures(sid, slideId, save); } catch (e) { return { unread: e }; }
-    try {
-      const now = await Promise.all(((r.g.widgetCanvas || {}).widgets || []).filter(w => want.has(w.id)).map(async w => (await blobHash(await pictureBytes(w.content.src))) === want.get(w.id)));
-      return { ...r, wrong: now.length !== want.size || now.includes(false) };
-    } catch (e) { return { ...r, unread: e }; }
+    const now = new Map(((r.g.widgetCanvas || {}).widgets || []).map(w => [w.id, w])), shown = picNames(r.g.tex);
+    if ([...want.keys()].some(id => !now.has(id)) || places.some((id, i) => id && now.has(id) && shown[i] !== fileName(now.get(id).content.src))) return { ...r, wrong: true };
+    try { return { ...r, wrong: (await Promise.all([...want].map(async ([id, h]) => (await blobHash(await pictureBytes(now.get(id).content.src))) === h))).includes(false) }; }
+    catch (e) { return { ...r, unread: e }; }
   }
-  // a slide put back with its old pictures (blobs: widget id → its bytes): each is uploaded again and takes its name's place
+  // a slide put back with its old pictures (blobs: widget id → its bytes): all are uploaded again first, then their names go into the
+  // code in one pass (a new name can be another picture's old one)
   async function putPictures({ sid, slideId, canvas, tex, blobs, save, label }) {
-    const c = JSON.parse(JSON.stringify(canvas)), changed = new Map();
+    const c = JSON.parse(JSON.stringify(canvas)), want = new Map(), to = new Map();
     for (const [id, blob] of blobs) {
-      const w = c.widgets.find(x => x.id === id), was = fileName(w.content.src), up = await uploadPicture(blob, was, sid, slideId), now = up.filename || fileName(up.src);
-      w.content.src = up.src; tex = tex.split(`{${was}}`).join(`{${now}}`); if (c.manualTexOverride) c.manualTexOverride = c.manualTexOverride.split(`{${was}}`).join(`{${now}}`);
-      changed.set(id, await blobHash(blob));
+      const w = c.widgets.find(x => x.id === id), was = fileName(w.content.src), up = await uploadPicture(blob, was, sid, slideId);
+      w.content.src = up.src; to.set(was, up.filename || fileName(up.src)); want.set(id, await blobHash(blob));
     }
-    return savePictures({ sid, slideId, canvas: c, tex, changed, save, label });
+    const named = s => s.replace(/\{([^{}]+)\}/g, (m, n) => to.has(n) ? `{${to.get(n)}}` : m);
+    if (c.manualTexOverride) c.manualTexOverride = named(c.manualTexOverride);
+    return savePictures({ sid, slideId, canvas: c, tex: named(tex), want, save, label });
   }
   const PICK_CSS = `#d2m-rv .pch{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;margin:0 12px 8px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155}#d2m-rv .pch [hidden]{display:none}#d2m-rv .pch input{width:13em;padding:4px 7px}#d2m-rv .pch img{max-height:110px;max-width:200px;background:#fff}#d2m-rv .pch #rv-pwhy{flex:1;min-width:8em}
 #d2m-rv .pch button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}`;
@@ -2061,7 +2066,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function pictureDesk(sid, slideId, g) {
     const copy = v => JSON.parse(JSON.stringify(v)), live = new Map(), orig = new Map(), added = new Map(), found = {}, urls = {};
     const real = w => w.type === 'image' && w.content && w.content.src, pickOf = w => (w.content && w.content.pick) || '';
-    let server = { canvas: copy(g.widgetCanvas || {}), tex: g.tex }, touched = false;
+    let server = { canvas: copy(g.widgetCanvas || {}), tex: g.tex }, touched = false, risked = false;  // risked: a save with a changed picture was sent, so any picture's file may differ
     for (const w of server.canvas.widgets || []) if (real(w)) live.set(w.id, { pick: '', content: w.content });
     const setPicks = picks => { for (const [id, pick] of picks) live.get(id).pick = pick; };
     const took = x => { server = { canvas: copy(x.widgetCanvas), tex: x.tex }; touched = true; desk.saves++; for (const w of server.canvas.widgets || []) if (real(w) && live.has(w.id)) live.get(w.id).content = w.content; };
@@ -2081,6 +2086,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       can: w => !!(w && live.has(w.id)),
       livePick: id => (live.get(id) || { pick: '' }).pick,
       opened: id => (live.get(id) || { content: {} }).content,
+      override: () => server.canvas.manualTexOverride,
       // the file on the server, or the picture chosen and not saved yet
       url(w) {
         const l = live.get(w.id), c = pickOf(w); if (!l || c === l.pick) return assetUrl((l ? l.content : w.content).src);
@@ -2089,17 +2095,22 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       // write(canvas) → { tex, assets } from the canvas with its new files. Answer: { ok, note, again } or { ok: false, msg, stop };
       // an error means that nothing was saved (e.say: what to tell the person)
       save: (canvas0, write, save, label) => held(save, async put => {
-        const canvas = merged(canvas0), need = canvas0.widgets.filter(w => real(w) && live.has(w.id) && pickOf(w) !== live.get(w.id).pick), before = new Map(), changed = new Map();
+        const canvas = merged(canvas0), need = canvas0.widgets.filter(w => real(w) && live.has(w.id) && pickOf(w) !== live.get(w.id).pick), before = new Map(), want = new Map();
+        // every picture's bytes as they are now: what the save must leave alone, and what is put back if it doesn't
+        if (need.length) await Promise.all(canvas.widgets.filter(w => real(w) && live.has(w.id)).map(async w => {
+          const l = live.get(w.id); try { const b = await pictureBytes(l.content.src); before.set(w.id, b); want.set(w.id, await blobHash(b)); if (!l.pick && !orig.has(w.id)) orig.set(w.id, { blob: b, content: l.content }); } catch (e) { /* not readable: a picture to be changed stops below, another is not compared */ }
+        }));
         for (const w of need) {
           try {
-            const l = live.get(w.id), b = await pictureBytes(l.content.src); before.set(w.id, b); if (!l.pick && !orig.has(w.id)) orig.set(w.id, { blob: b, content: l.content });
-            const a = await addFor(w), k = canvas.widgets.findIndex(x => x.id === w.id); canvas.widgets[k] = withPicture(canvas.widgets[k], a); changed.set(w.id, a.hash);
+            if (!before.has(w.id)) throw new Error('the picture on the slide could not be read, so it could not be put back later');
+            const a = await addFor(w), k = canvas.widgets.findIndex(x => x.id === w.id); canvas.widgets[k] = withPicture(canvas.widgets[k], a); want.set(w.id, a.hash);
           } catch (e) { e.say = 'The picture could not be changed, so nothing was saved. Choose another one, or press Undo.'; throw e; }
         }
         const { tex, assets = [] } = write(canvas);
         if (!need.length) { await put(canvas, tex, label, assets); server = { canvas, tex }; return { ok: true, note: '' }; }
         const old = server, was = need.map(w => [w.id, live.get(w.id).pick]);
-        const r = await savePictures({ sid, slideId, canvas, tex, changed, save: (c, x, l) => put(c, x, l, x === tex ? assets : []), label: label + ', with a changed picture' });
+        risked = true;
+        const r = await savePictures({ sid, slideId, canvas, tex, want, save: (c, x, l) => put(c, x, l, x === tex ? assets : []), label: label + ', with a changed picture' });
         for (const w of need) added.delete(w.id);  // the save gave the file its place's name
         setPicks(need.map(w => [w.id, pickOf(w)]));
         if (!r.g) return lost(r.unread);
@@ -2116,7 +2127,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       }),
       // the slide as it was when opened, with its own pictures
       restore: (backup, save) => held(save, async put => {
-        const mine = [...live].filter(([id, l]) => l.pick && orig.has(id)).map(([id]) => id);
+        const mine = risked ? [...orig.keys()] : [];
         if (!mine.length) { await put(backup.widgetCanvas, backup.tex, 'put back as it was'); server = { canvas: copy(backup.widgetCanvas || {}), tex: backup.tex }; return { ok: true }; }
         const r = await putPictures({ sid, slideId, canvas: backup.widgetCanvas, tex: backup.tex, blobs: new Map(mine.map(id => [id, orig.get(id).blob])), save: put, label: 'put back as it was' });
         if (!r.g) return lost(r.unread);
@@ -3311,6 +3322,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       editSlide(sid, slideId, listItem, meta, { g: { ...g, widgetCanvas: canvas }, backup, desk, converted: true });
     };
     const area = q('#rv-area');
+    const sized = new Map(); // Change picture: widget id → { wd, shape: before it, set: the width it gave }
     let sel = null;      // the selected block's id
     let typing = null;   // the block being typed in: one undo step per visit
     const clean = el => { const c = el.cloneNode(true); c.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable')); c.querySelectorAll('.on').forEach(x => { x.classList.remove('on'); if (!x.className) x.removeAttribute('class'); }); return c.innerHTML; };
@@ -3377,12 +3389,14 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         if (desk.can(w) && !tablePictures(st.widgets)) {
           const b = document.createElement('button'); b.dataset.a = 'pic'; b.textContent = 'Change picture'; b.title = 'Put another library picture in its place'; b.style.marginInlineStart = '10px'; d.appendChild(b);
           b.onclick = () => pictureChooser(q('#rv-choose'), async x => {
-            const shapeOf = f => f.asset && f.asset.height > 0 ? f.asset.width / f.asset.height : f.previewUrl ? picShape(f.previewUrl) : 0, pickNow = (st.widgets.find(z => z.id === w.id) || w).content.pick;
-            const [was, now] = await Promise.all([pickNow ? shapeOf(desk.found[pickNow]) : picShape(desk.opened(w.id).src), shapeOf(x)]), cur = st.widgets.find(z => z.id === w.id); if (!cur || !d.isConnected && !area.isConnected) return;
+            // the starting width and shape: the picture on the slide's, not those of one tried since (unless the width was set by hand)
+            const at0 = st.widgets.find(z => z.id === w.id) || w, wd0 = (at0.content.metadata || {}).widthValue || 60, s0 = sized.get(w.id), tried = (at0.content.pick || '') !== desk.livePick(w.id), keep0 = tried && s0 && s0.set === wd0;
+            const shapeOf = f => f.asset && f.asset.height > 0 ? f.asset.width / f.asset.height : f.previewUrl ? picShape(f.previewUrl) : 0;
+            const [was, now] = await Promise.all([keep0 ? s0.shape : tried && at0.content.pick ? shapeOf(desk.found[at0.content.pick]) : picShape(desk.opened(w.id).src), shapeOf(x)]), cur = st.widgets.find(z => z.id === w.id); if (!cur || !d.isConnected && !area.isConnected) return;
             // the same width, unless the new picture would then stand taller than the old one
-            const wd = (cur.content.metadata || {}).widthValue || 60, v = was > 0 && now > 0 && now < was ? Math.max(5, Math.floor(wd * now / was)) : wd;
-            desk.found[x.id] = x; typing = null; st.pushHistorySnapshot();
-            st.updateWidget(w.id, { content: { ...cur.content, pick: x.id, metadata: { ...cur.content.metadata, ...(v === wd ? {} : { widthValue: v, widthUnit: '%' }) } } }, true);
+            const now0 = (cur.content.metadata || {}).widthValue || 60, wd = keep0 ? s0.wd : now0, v = was > 0 && now > 0 && now < was ? Math.max(5, Math.floor(wd * now / was)) : wd;
+            desk.found[x.id] = x; sized.set(w.id, { wd, set: v, shape: was }); typing = null; st.pushHistorySnapshot();
+            st.updateWidget(w.id, { content: { ...cur.content, pick: x.id, metadata: { ...cur.content.metadata, ...(v === now0 ? {} : { widthValue: v, widthUnit: '%' }) } } }, true);
             render(); msg('Save & compile puts this picture on the slide.' + (v === wd ? '' : ` Its width is ${v} % now, so it is no taller than the old one.`));
           });
         }
@@ -3466,7 +3480,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       try {
         const r = await desk.save({ ...JSON.parse(st.serializeCanvas()), widgets: JSON.parse(JSON.stringify(st.widgets)) }, write, saveCanvas, 'saved from the editing window (blocks)');
         q('#rv-restore').disabled = false;
-        if (!r.ok) { stop = !!r.stop; for (const w of st.widgets) if (w.type === 'image' && desk.can(w)) st.updateWidget(w.id, { content: { ...w.content, pick: desk.livePick(w.id) } }, true); render(); return msg(r.msg, true); }
+        if (!r.ok) { stop = !!r.stop; for (const w of st.widgets) if (w.type === 'image' && desk.can(w) && (w.content.pick || '') !== desk.livePick(w.id)) {
+          const s = sized.get(w.id), m = w.content.metadata || {}; st.updateWidget(w.id, { content: { ...w.content, pick: desk.livePick(w.id), metadata: s && m.widthValue === s.set ? { ...m, widthValue: s.wd } : m } }, true);
+        } render(); return msg(r.msg, true); }
         const note = await recordEdits(editChanges(logBase, st.widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets));
         if (r.again) return msg(r.again, true);
         msg('Saved and compiled.' + note + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
@@ -3493,6 +3509,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       try { g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
       catch (e) { ed.innerHTML = `<div class="stage"><div class="err">${esc(e.message)}</div></div>`; return; }
     }
+    // the compiled slide shows tex's pictures: an override naming others (a picture change whose last step failed) takes tex's names
+    const right = !preset && namesOfTex((g.widgetCanvas || {}).manualTexOverride, g.tex); if (right) g = { ...g, widgetCanvas: { ...g.widgetCanvas, manualTexOverride: right } };
     const wc = JSON.parse(JSON.stringify(g.widgetCanvas || {})), widgets = wc.widgets || [];
     if (wc.exportMode !== 'absolute' && STRUCTURED.includes(wc.layoutKind) && !(wc.manualTexOverride || '').trim()) {
       if (SATX()) return editBlocks({ sid, slideId, listItem, meta, g, ed });
@@ -3930,9 +3948,6 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     function layoutEditor(parsed) {
       const L = window.D2M_LAYOUT, base = { ov: wc.manualTexOverride, tex: g.tex }, texParsed = L.parse(ovBody(g.tex) || '');
       const pair = texParsed.ok && texParsed.regions.length === parsed.regions.length && texParsed.pics.length === parsed.pics.length ? texParsed : parsed;
-      // the compiled slide shows tex's pictures: an override naming others (a picture change whose second save failed) takes tex's names
-      const stale = parsed.pics.map((p, i) => [p.id, pair.pics[i].file, p.file]).filter(x => x[1] && x[2] && x[1] !== x[2]);
-      if (stale.length) { base.ov = withBody(base.ov, L.write(parsed, { file: new Map(stale) })); parsed = L.parse(ovBody(base.ov)); backup.widgetCanvas = { ...backup.widgetCanvas, manualTexOverride: base.ov }; }
       const { regions, pics } = parsed, one = pics.length === 1, html0 = Object.fromEntries(regions.map(r => [r.id, L.html(r)]));
       const fresh = () => ({ text: {}, size: {}, pic: {} });  // pic: picture id → the library ID put in its place; size: picture id → [the picture whose opened size counts as 100%, %]
       let cur = fresh(), saved = JSON.stringify(cur), past = [], future = [], typing = null, picked = pics[0], only = false;
@@ -4042,7 +4057,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         try {
           const r = await desk.save({ ...wc, widgets: widgets.map(w => byId.has(w.id) ? marked(byId.get(w.id)) : w) }, write, async (c, ...a) => { await saveCanvas(c, ...a); wc.manualTexOverride = c.manualTexOverride; widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(c.widgets))); }, 'saved from the editing window');
           q('#rv-restore').disabled = false;
-          for (const w of widgets) if (desk.can(w)) w.content = { ...desk.opened(w.id) };  // “Edit code” saves these
+          for (const w of widgets) if (desk.can(w)) w.content = { ...desk.opened(w.id) };  // “Edit code” saves these, and opens this code
+          wc.manualTexOverride = desk.override() || wc.manualTexOverride;
           if (!r.ok) { stop = !!r.stop; for (const [id, p] of byId) { const k = desk.livePick(id); if (k) cur.pic[p.id] = k; else delete cur.pic[p.id]; } show(); return msg(r.msg, true); }
           const note = await recordEdits(changesSince(was)).catch(() => ''); saved = JSON.stringify(cur); show();
           if (r.again) return msg(r.again, true);

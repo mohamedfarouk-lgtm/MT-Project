@@ -103,6 +103,9 @@ const mid = edit('recap', 0, h => h.replace(/(<li data-k="2".*?<\/li>)/, '$1<li>
 ok(/\\item\[3\.\] Extra\n {2}\\item\[4\.\] /.test(mid) && /\\item\[8\.\] /.test(mid) && !/\\item\[9\.\]/.test(mid), 'an item added in the middle: the ones after it move on', mid);
 ok(/\\textcolor\[HTML\]\{0072B4\}\{Egg\} \(noun\)\\\\ two\n/.test(edit('egg-bread', 0, h => h.replace('(noun)', '(noun)<br>two'))), 'line break in a centred line');
 ok(/\(noun\)\\\\\{\}\[two\]/.test(edit('egg-bread', 0, h => h.replace('(noun)', '(noun)<br>[two]'))), 'a “[” after the line break is not read as an option');
+{ const two = edit('egg-bread', 0, h => h.replace('(noun)', '<br>(noun)<br><br>two')), top = edit('egg-bread', 0, h => h.replace(/^(<p[^>]*>)/, '$1<br>'));
+  ok(/\(noun\)\\\\ \\mbox\{\}\\\\ two\n/.test(two) && L.html(L.parse(two).regions[0]).endsWith('(noun)<br><br>two</p>'), 'Enter twice in centred text: an empty line LaTeX accepts, read back the same', two.slice(0, 300) + L.html(L.parse(two).regions[0]));
+  ok(top === body('egg-bread'), 'Enter at the start of a text: no line break before the first line', top.slice(0, 200)); }
 ok(/food\.”\\newline two/.test(edit('\\raggedright\nI like “food.”', 0, h => h.replace('</p>', '<br>two</p>'))), 'line break in a left text');
 ok(edit('recap', 0, () => '') === '\\raggedright\n\\mbox{}' && L.html(L.parse('\\raggedright\n\\mbox{}').regions[0]) === '<p data-k="0"></p>', 'emptied region keeps its place, and opens again');
 ok(edit('\\raggedright\n\\mbox{}', 0, () => '<p data-k="0">Back</p>') === '\\raggedright\nBack', 'text typed in an emptied region');
