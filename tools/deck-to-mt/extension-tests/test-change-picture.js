@@ -31,7 +31,7 @@ async function open(o = {}) {
     const J = (v, s = 200) => new Response(JSON.stringify(v), { status: s, headers: { 'content-type': 'application/json' } });
     if (P === '/asset') { const f = u.searchParams.get('path').split('/').pop(); return files[f] === undefined ? new Response('', { status: 404 }) : new Response(files[f], { headers: { 'content-type': 'image/png' } }); }
     if (init && init.method === 'POST') {
-      if (P === '/new-session/slide-canvas/upload-image') { const f = init.body.get('file'), name = free(); files[name] = await f.text(); x.posts.push({ P, body: { bytes: files[name] } }); return J({ ok: true, src: 'data/x/' + name, filename: name, metadata: { sourceType: 'upload' } }); }
+      if (P === '/new-session/slide-canvas/upload-image') { if (x.failUpload) return J({ ok: false, error: 'busy' }, 500); const f = init.body.get('file'), name = free(); files[name] = await f.text(); x.posts.push({ P, body: { bytes: files[name] } }); return J({ ok: true, src: 'data/x/' + name, filename: name, metadata: { sourceType: 'upload' } }); }
       const b = JSON.parse(init.body || '{}');
       if (P === '/content-assets/resolve') { x.resolves.push(b.sourceId); const l = LIB[b.sourceId]; return l && l[0] === b.sourceType ? J({ ok: true, asset: { sourceType: l[0], sourceId: b.sourceId, width: l[1], height: l[2], contentHash: 'sha256:x', previewUrl: '/api/content-assets/preview?token=' + b.sourceId } }) : J({ ok: false, error: 'The Content service denied access to this asset.' }, 403); }
       x.posts.push({ P, body: b });
@@ -51,6 +51,8 @@ async function open(o = {}) {
     if (P === '/new-session/slide-widget') return J({ ...JSON.parse(JSON.stringify(sv)), slideRef: { slideTitle: 'Words' }, previewPngPath: 'data/x/pv0.png' });
     return J({});
   };
+  let blobs = 0; w.URL.createObjectURL = () => 'blob:old-' + ++blobs;
+  w.Image = class { set src(u) { const id = (/token=(\d+)/.exec(u) || [])[1], l = LIB[id] || [0, 1000, 500]; this.naturalWidth = l[1]; this.naturalHeight = l[2]; setTimeout(() => this.onload && this.onload(), 0); } };
   w.localStorage.setItem('session-builder.last-active-session-id', SID);
   for (const f of ['sat-editor.js', 'layout-parts.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
   const R = x.R = w.document.getElementById('d2m-host').shadowRoot; x.q = s => R.querySelector(s); x.msg = () => x.q('#rv-msg').textContent;
@@ -112,7 +114,45 @@ const same = x => names(x.sv.tex) === names(x.sv.widgetCanvas.manualTexOverride)
 
   x = await open({ count: 1, body: `\\begin{center}\n%d2m-ph:imgq_1:width=0.72\\textwidth,height=200pt\n{\\fbox{x}}%\n%/d2m-ph\n\n\\end{center}`, setup: sv => { sv.widgetCanvas.widgets[0].content = { kind: 'image', src: '', metadata: { sourceType: 'image_placeholder', placeholderId: 'imgq_1' } }; } });
   ok(x.R.querySelector('[data-pic]') && x.q('#rv-pic').hidden, 'a picture waiting for Graphic has no Change picture');
-  // MORE (block and free slides)
+
+  // the putting back itself fails: it must say so, not “nothing was saved”
+  x = await open(); await x.change('_fig2', '111111111111'); x.corrupt = true; x.failUpload = true; await x.click('#rv-save');
+  ok(/could not be put back/.test(x.msg()) && !/nothing was saved/.test(x.msg()), 'a wrong picture that can\'t be put back is said plainly', x.msg());
+
+  /* ---- block slides (the Session tool's own layouts) and free slides ---- */
+  const pic = (n, extra = {}, widthValue = 60) => ({ id: 'w' + n, type: 'image', position: { x: 5 + 30 * (n - 1), y: 20, width: 25, height: 30 }, angle: 0, zIndex: n, locked: false, visible: true, style: {}, content: { kind: 'image', src: 'data/x/' + F(n), alt: '', metadata: { widthUnit: '%', widthValue, alignment: 'center', sourceType: 'nagwa_image', sourceId: '90000000000' + n } }, ...extra });
+  const text = (id, html, y) => ({ id, type: 'text', position: { x: 5, y, width: 90, height: 10 }, angle: 0, zIndex: 9, locked: false, visible: true, style: {}, content: { kind: 'text', html } });
+  const blocks = more => ({ version: 1, canvasAspect: '16:9', exportMode: 'flow', layoutKind: 'column', widgets: [text('t1', '<p>Look.</p>', 2), pic(1), pic(2), pic(3), ...(more || [])] });
+  const at = (x, id) => x.sv.widgetCanvas.widgets.find(z => z.id === id), clean = x => !/"pick"/.test(JSON.stringify(x.sv.widgetCanvas));
+  const blk = (x, id, s) => x.R.querySelector(`.blk[data-id="${id}"] ${s}`), choose = async (x, id, lib) => { blk(x, id, '[data-a="pic"]').click(); await x.find(lib); x.q('#rv-puse').click(); await wait(() => blk(x, id, 'img') && /token=/.test(blk(x, id, 'img').src)); };
+
+  x = await open({ canvas: blocks(), body: 'OLD' }); await choose(x, 'w2', '222222222222');
+  ok(blk(x, 'w2', 'input').value === '30' && blk(x, 'w1', 'input').value === '60' && !x.posts.length, 'block slide: a taller picture gets a smaller width, so it stands no higher; nothing sent yet', blk(x, 'w2', 'input').value);
+  await x.click('#rv-save');
+  ok(x.bytes() === 'old 1 | new 222222222222 | old 3' && at(x, 'w2').content.metadata.sourceId === '222222222222' && at(x, 'w2').content.metadata.widthValue === 30 && clean(x) && names(x.sv.tex) === [F(1), F(2), F(3)].join(' '), 'saved: in its own place, the others as they were', [x.bytes(), names(x.sv.tex), x.msg()]);
+  ok(/change it in the deck too/.test(x.msg()) && /picture\|[^|]*\|900000000002\|222222222222/.test(x.log()), 'the message and the edit log say it', x.log());
+  await x.click('#rv-save'); ok(!x.adds() && x.bytes() === 'old 1 | new 222222222222 | old 3' && at(x, 'w2').content.metadata.sourceId === '222222222222', 'saved again: nothing added, the picture stays', x.bytes());
+  x.q('#rv-undo').click(); await x.click('#rv-save'); ok(x.bytes() === 'old 1 | old 2 | old 3' && at(x, 'w2').content.metadata.sourceId === '900000000002' && at(x, 'w2').content.metadata.widthValue === 60, 'Undo then Save brings the old picture and width back', x.bytes());
+  await choose(x, 'w1', '333333333333'); ok(blk(x, 'w1', 'input').value === '60', 'a wider picture keeps the width'); await x.click('#rv-save'); await x.click('#rv-restore');
+  ok(x.bytes() === 'old 1 | old 2 | old 3' && at(x, 'w1').content.metadata.sourceId === '900000000001' && x.sv.tex === docOf('OLD', '03') && blk(x, 'w1', 'img').src.includes('_fig1'), 'Undo save: as it was when opened', [x.bytes(), x.msg()]);
+  x = await open({ canvas: blocks(), body: 'OLD' }); await choose(x, 'w2', '111111111111'); x.corrupt = true; await x.click('#rv-save');
+  ok(x.bytes() === 'old 1 | old 2 | old 3' && /put back/.test(x.msg()) && /_fig2/.test(blk(x, 'w2', 'img').src), 'block slide, the wrong picture after the save: put back, and shown so', [x.bytes(), x.msg()]);
+  x = await open({ canvas: blocks([{ ...text('tb', '', 80), type: 'table', content: { kind: 'table', html: `<table><tbody><tr><td><img src="data/x/${F(4)}"></td></tr></tbody></table>` } }]), body: 'OLD' });
+  ok(x.R.querySelectorAll('.blk').length === 5 && !x.R.querySelector('[data-a="pic"]'), 'a slide with pictures inside a table: no Change picture');
+
+  const free = () => ({ version: 1, canvasAspect: '16:9', exportMode: 'absolute', layoutKind: 'free', widgets: [text('t1', '<p>Look.</p>', 2), pic(1), pic(2), pic(3)] });
+  const wEl = (x, id) => x.R.querySelector(`.w[data-id="${id}"]`), hold = (x, id) => { for (const e of ['pointerdown', 'pointerup']) wEl(x, id).dispatchEvent(new x.w.MouseEvent(e, { bubbles: true, cancelable: true })); };
+  x = await open({ canvas: free(), body: 'OLD' }); const pos = JSON.stringify(at(x, 'w2').position);
+  x.q('#rv-pic').click(); ok(!x.q('#rv-pid') && /picture/.test(x.msg()), 'free slide: nothing picked, it asks for a picture', x.msg());
+  hold(x, 'w2'); await x.find('222222222222'); x.q('#rv-puse').click(); ok(/token=222222222222/.test(wEl(x, 'w2').innerHTML), 'free slide: the new picture is shown in its box');
+  await x.click('#rv-save'); ok(x.bytes() === 'old 1 | new 222222222222 | old 3' && JSON.stringify(at(x, 'w2').position) === pos && at(x, 'w2').content.metadata.sourceId === '222222222222' && clean(x), 'saved: right place, box unchanged', [x.bytes(), x.msg()]);
+  await x.click('#rv-restore'); ok(x.bytes() === 'old 1 | old 2 | old 3' && at(x, 'w2').content.metadata.sourceId === '900000000002' && x.sv.tex === docOf('OLD', '03'), 'free slide, Undo save: as it was', [x.bytes(), x.msg()]);
+
+  // Edit freely with a changed picture: it goes along, and Undo save there still brings back the slide as it was opened
+  x = await open({ canvas: blocks(), body: 'OLD' }); await choose(x, 'w2', '111111111111'); await x.click('#rv-save'); await choose(x, 'w3', '222222222222');
+  x.q('#rv-free').click(); await wait(() => wEl(x, 'w3')); ok(/token=222222222222/.test(wEl(x, 'w3').innerHTML) && /_fig2/.test(wEl(x, 'w2').innerHTML), 'Edit freely shows the changed pictures');
+  await x.click('#rv-save'); ok(x.bytes() === 'old 1 | new 111111111111 | new 222222222222' && same(x) && clean(x) && /picture\|[^|]*\|900000000003\|222222222222/.test(x.log()), 'and saves them', [x.bytes(), x.log(), x.msg()]);
+  await x.click('#rv-restore'); ok(x.bytes() === 'old 1 | old 2 | old 3' && x.sv.widgetCanvas.layoutKind === 'column', 'and Undo save there puts back the opened slide with its pictures', [x.bytes(), x.msg()]);
   console.log(fails ? `${fails} failed` : 'all passed');
   process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

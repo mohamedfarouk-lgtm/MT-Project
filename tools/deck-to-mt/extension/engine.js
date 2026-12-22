@@ -1940,7 +1940,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function picShape(src) {
     if (!src || typeof Image === 'undefined') return Promise.resolve(0);
     return new Promise(res => { const im = new Image(), t = setTimeout(() => res(0), 2500);
-      im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = assetUrl(src); });
+      im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = /^https?:/.test(src) ? src : assetUrl(src); });
   }
   // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
   // v1.33.7: the pictures are added in the order they stand on the built slide. The Session tool numbers a slide's picture
@@ -2034,8 +2034,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     return savePictures({ sid, slideId, canvas: c, tex, changed, save, label });
   }
+  const PICK_CSS = `#d2m-rv .pch{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;margin:0 12px 8px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155}#d2m-rv .pch [hidden]{display:none}#d2m-rv .pch input{width:13em;padding:4px 7px}#d2m-rv .pch img{max-height:110px;max-width:200px;background:#fff}#d2m-rv .pch #rv-pwhy{flex:1;min-width:8em}
+#d2m-rv .pch button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}`;
   // the small form: a library ID, its picture, Use this picture / Cancel
   function pictureChooser(host, onPick) {
+    if (!ROOT.getElementById('d2m-pick-css')) { const st = document.createElement('style'); st.id = 'd2m-pick-css'; st.textContent = PICK_CSS; ROOT.appendChild(st); }
     host.innerHTML = `<div class="pch"><input id="rv-pid" placeholder="Library ID (12 digits)" aria-label="Library ID" autocomplete="off"><button id="rv-pfind">Look up</button><img id="rv-pview" alt="" hidden><span id="rv-pwhy"></span><button id="rv-puse" class="go" disabled>Use this picture</button><button id="rv-pcancel">Cancel</button></div>`;
     const q = s => host.querySelector(s), close = () => { host.innerHTML = ''; }; let found = null;
     const look = async () => {
@@ -2047,10 +2050,83 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       finally { if (q('#rv-pfind')) q('#rv-pfind').disabled = false; }
     };
     q('#rv-pfind').onclick = look; q('#rv-pcancel').onclick = close; q('#rv-puse').onclick = () => { const f = found; close(); if (f) onPick(f); };
-    q('#rv-pid').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); look(); } if (e.key === 'Escape') close(); });
+    host.firstChild.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') return close(); if (e.key === 'Enter' && e.target.id === 'rv-pid') { e.preventDefault(); look(); } });
     q('#rv-pid').focus();
   }
-  const DECK_TOO = ' The picture is changed in this session only: change it in the deck too, or a rebuild brings the old picture back.';
+  /* A slide's changed pictures, for the three editing windows (layout, block and free slides). A window only marks a widget with the
+     library ID chosen for it (content.pick; none = the picture the slide opened with); undo and redo work on that mark. The desk knows
+     what is on the server, shows, adds, saves and checks the pictures, and never lets a mark reach the server. */
+  function pictureDesk(sid, slideId, g) {
+    const copy = v => JSON.parse(JSON.stringify(v)), live = new Map(), orig = new Map(), added = new Map(), found = {}, urls = {};
+    const real = w => w.type === 'image' && w.content && w.content.src, pickOf = w => (w.content && w.content.pick) || '';
+    let server = { canvas: copy(g.widgetCanvas || {}), tex: g.tex }, touched = false;
+    for (const w of server.canvas.widgets || []) if (real(w)) live.set(w.id, { pick: '', content: w.content });
+    const setPicks = picks => { for (const [id, pick] of picks) live.get(id).pick = pick; };
+    const took = x => { server = { canvas: copy(x.widgetCanvas), tex: x.tex }; touched = true; desk.saves++; for (const w of server.canvas.widgets || []) if (real(w) && live.has(w.id)) live.get(w.id).content = w.content; };
+    const strip = w => { if (w.content && 'pick' in w.content) delete w.content.pick; return w; };
+    // the canvas as the server has its pictures: after a picture change the window's own copy has older file names and IDs
+    const merged = canvas => { const c = copy(canvas); c.widgets = c.widgets.map(w => { const l = touched && real(w) && live.get(w.id); return strip(l ? { ...withPicture(w, l.content), content: { ...withPicture(w, l.content).content, alt: l.content.alt } } : w); }); return c; };
+    // the window can't be used until the whole save is over (saveCanvas frees it after each call)
+    const held = async (save, run) => { const el = REVIEW.el; el.inert = true; try { return await run(async (...a) => { try { return await save(...a); } finally { el.inert = true; } }); } finally { el.inert = false; } };
+    const lost = e => ({ ok: false, stop: true, msg: `Saved, but the slide could not be read back (${e.message}): open it again from the list before you change anything else.` });
+    async function addFor(w) {  // added once, kept for the next try if the save fails
+      const id = pickOf(w), a = added.get(w.id); if (a && a.pick === id) return a;
+      const o = orig.get(w.id), x = id ? await addPicture(found[id], sid, slideId) : { ...await uploadPicture(o.blob, fileName(o.content.src), sid, slideId), metadata: o.content.metadata };
+      const r = { ...x, pick: id, hash: await blobHash(await pictureBytes(x.src)) }; added.set(w.id, r); return r;
+    }
+    const desk = {
+      found, saves: 0,
+      can: w => !!(w && live.has(w.id)),
+      livePick: id => (live.get(id) || { pick: '' }).pick,
+      opened: id => (live.get(id) || { content: {} }).content,
+      // the file on the server, or the picture chosen and not saved yet
+      url(w) {
+        const l = live.get(w.id), c = pickOf(w); if (!l || c === l.pick) return assetUrl((l ? l.content : w.content).src);
+        return c ? found[c].previewUrl : urls[w.id] = urls[w.id] || URL.createObjectURL(orig.get(w.id).blob);
+      },
+      // write(canvas) → { tex, assets } from the canvas with its new files. Answer: { ok, note, again } or { ok: false, msg, stop };
+      // an error means that nothing was saved (e.say: what to tell the person)
+      save: (canvas0, write, save, label) => held(save, async put => {
+        const canvas = merged(canvas0), need = canvas0.widgets.filter(w => real(w) && live.has(w.id) && pickOf(w) !== live.get(w.id).pick), before = new Map(), changed = new Map();
+        for (const w of need) {
+          try {
+            const l = live.get(w.id), b = await pictureBytes(l.content.src); before.set(w.id, b); if (!l.pick && !orig.has(w.id)) orig.set(w.id, { blob: b, content: l.content });
+            const a = await addFor(w), k = canvas.widgets.findIndex(x => x.id === w.id); canvas.widgets[k] = withPicture(canvas.widgets[k], a); changed.set(w.id, a.hash);
+          } catch (e) { e.say = 'The picture could not be changed, so nothing was saved. Choose another one, or press Undo.'; throw e; }
+        }
+        const { tex, assets = [] } = write(canvas);
+        if (!need.length) { await put(canvas, tex, label, assets); server = { canvas, tex }; return { ok: true, note: '' }; }
+        const old = server, was = need.map(w => [w.id, live.get(w.id).pick]);
+        const r = await savePictures({ sid, slideId, canvas, tex, changed, save: (c, x, l) => put(c, x, l, x === tex ? assets : []), label: label + ', with a changed picture' });
+        for (const w of need) added.delete(w.id);  // the save gave the file its place's name
+        setPicks(need.map(w => [w.id, pickOf(w)]));
+        if (!r.g) return lost(r.unread);
+        if (r.wrong) {
+          const bad = why => ({ ok: false, stop: true, msg: `The Session tool put a wrong picture on this slide, and it could not be put back${why}: press Undo save, or check this slide in the Session tool.` });
+          let p; try { p = await putPictures({ sid, slideId, ...old, blobs: before, save: put, label: 'put back: a wrong picture came out' }); } catch (e) { return bad(` (${e.message})`); }
+          if (!p.g || p.wrong) return bad('');
+          took(p.g); setPicks(was);
+          return { ok: false, msg: 'The Session tool put a wrong picture on this slide, so the slide was put back as it was before this save. Your other changes are still here: save them again.' };
+        }
+        took(r.g);
+        return { ok: true, again: r.again && `The picture is on the slide, but the last step failed (${r.again.message}). Press Save & compile once more.`,
+          note: ' The picture is changed in this session only: change it in the deck too, or a rebuild brings the old picture back.' + (r.unread ? ' The picture\'s file could not be checked: look at it too.' : '') };
+      }),
+      // the slide as it was when opened, with its own pictures
+      restore: (backup, save) => held(save, async put => {
+        const mine = [...live].filter(([id, l]) => l.pick && orig.has(id)).map(([id]) => id);
+        if (!mine.length) { await put(backup.widgetCanvas, backup.tex, 'put back as it was'); server = { canvas: copy(backup.widgetCanvas || {}), tex: backup.tex }; return { ok: true }; }
+        const r = await putPictures({ sid, slideId, canvas: backup.widgetCanvas, tex: backup.tex, blobs: new Map(mine.map(id => [id, orig.get(id).blob])), save: put, label: 'put back as it was' });
+        if (!r.g) return lost(r.unread);
+        if (r.wrong) return { ok: false, msg: 'The slide\'s words are back, but not every picture is: press Undo save again.' };
+        took(r.g); setPicks(mine.map(id => [id, ''])); return r.again ? { ok: false, msg: `The slide is back, but the last step failed (${r.again.message}): press Undo save again.` } : { ok: true };
+      }),
+    };
+    return desk;
+  }
+  // The Session tool numbers a slide's picture files, also those inside a table; those are not followed by the desk, so such a slide's
+  // pictures are changed in the Session tool
+  const tablePictures = widgets => (widgets || []).some(w => w.type === 'table' && /<img/i.test((w.content && w.content.html) || ''));
   // the Session tool's Graphic calls (read from its code, release 707): a POST that answers with a progress stream (ndjson)
   // whose "result" line is the answer; an "error" line is a failure
   async function graphicCall(sid, path, what, key) {
@@ -2844,7 +2920,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // Card slides (absolute): drag, resize, edit text (bold / italic), add or delete text boxes. One-column slides:
   // edit the text. Save writes the code with the same writer as the build (absoluteTex / flowTex), compiles it for
   // real, and saves only if that worked; the slide as it was is kept so "Undo save" can put it back.
-  // Pictures can be moved and resized, not added, deleted or reordered: the server numbers picture files by their
+  // Pictures can be moved, resized and changed for another (v1.39.0), not added, deleted or reordered: the server numbers picture files by their
   // order in the slide, and a new order can copy one picture over another.
   const REVIEW_CSS = `
 #d2m-rv{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
@@ -3023,6 +3099,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (!near(p.x, q.x) || !near(p.y, q.y)) out.push(['moved', item, xy(p), xy(q)]);
       if (!near(p.width, q.width) || !near(p.height, q.height)) out.push(['resized', item, wh(p), wh(q)]);
       if ((b.zIndex || 0) !== (a.zIndex || 0)) out.push(['layer', item, String(b.zIndex || 0), String(a.zIndex || 0)]);
+      if (b.type === 'image' && ((b.content || {}).pick || '') !== ((a.content || {}).pick || '')) { const id = w => w.content.pick || (w.content.metadata || {}).sourceId || fileName(w.content.src); out.push(['picture', item, id(b), id(a)]); }
       if (!!b.locked !== !!a.locked) out.push([a.locked ? 'locked' : 'unlocked', item, '', '']);
       if (b.type === 'text' && b.content.html !== a.content.html) {
         const tb = widgetText(b), ta = widgetText(a);
@@ -3060,7 +3137,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // ---- v1.21: slides in the Session tool's block layouts (one column, two columns, columns, sections) are edited as
   // blocks with the tool's own canvas store and saved with its own code writer (extension/sat-editor.js, built from the
   // tool's frontend by tools/deck-to-mt/sat/): add, edit, move and delete text and table blocks; table cells, rows,
-  // columns, merges; picture width and order. Pictures are not added or deleted here (the server numbers picture files by order).
+  // columns, merges; picture width and order. Pictures are not added or deleted here (the server numbers picture files by order); one can be changed for another (v1.39.0).
   const SATX = () => window.D2M_SAT || null;
   // v1.26: the Session tool's frontend release (from its own script tag) against the one sat-editor.js was built from
   function toolRelease() {
@@ -3124,8 +3201,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // v1.39.0 a layout slide's blocks (layoutEditor), drawn at the widths in its code
   const LAYOUT_CSS = `#d2m-rv .laywrap{width:min(860px,100%)}#d2m-rv .laybar{display:flex;gap:6px;align-items:center;font-size:12px;color:#334155;margin-bottom:8px}
 #d2m-rv .laybar [hidden]{display:none}#d2m-rv .laybar .sz{display:inline-flex;gap:6px;align-items:center}#d2m-rv .laybar .grow{flex:1}#d2m-rv .laybar b{min-width:3.2em;text-align:center}
-#d2m-rv .pch{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;margin:0 0 8px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155}#d2m-rv .pch [hidden]{display:none}#d2m-rv .pch input{width:13em;padding:4px 7px}#d2m-rv .pch img{max-height:110px;max-width:200px;background:#fff}#d2m-rv .pch #rv-pwhy{flex:1;min-width:8em}
-#d2m-rv .laybar button,#d2m-rv .pch button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}
+#d2m-rv .laybar button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}
 #d2m-rv #rv-lay{container-type:inline-size;background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:14px;font-size:17px;line-height:1.35}
 #d2m-rv .lr{display:flex;justify-content:space-between;gap:6px;margin:6px 0}#d2m-rv .lc{min-width:0}#d2m-rv .lt{border:1px dashed #cbd5e1;border-radius:6px;padding:4px 7px;margin:4px 0;min-height:1.4em;outline:0}
 #d2m-rv .lt:focus{border:1px solid #6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.25)}#d2m-rv .lt.mid{text-align:center}#d2m-rv .lt p{margin:0 0 .35em}#d2m-rv .lt p:last-child{margin:0}#d2m-rv .lt ul,#d2m-rv .lt ol{margin:.2em 0;padding-inline-start:1.7em}
@@ -3146,7 +3222,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     await Promise.all(vis.filter(w => w.type === 'image' && w.content && w.content.src).map(w => new Promise(res => {
       const im = new Image(), done = r => { shape.set(w.id, r > 0 && isFinite(r) ? r : 4 / 3); res(); };
       const t = setTimeout(() => done(0), 1500); im.onload = () => { clearTimeout(t); done(im.naturalWidth / im.naturalHeight); }; im.onerror = () => { clearTimeout(t); done(0); };
-      im.src = assetUrl(w.content.src);
+      im.src = w.content.url || assetUrl(w.content.src);
     })));
     const widthOf = w => { const m = (w.content && w.content.metadata) || {}; return m.widthUnit === '%' && m.widthValue > 0 ? Math.min(100, m.widthValue) : 60; };
     const size = (w, colW) => { // [width, height] in slide units
@@ -3199,7 +3275,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const low = gradeStyle(meta && meta.grade) === 'low', ref = g.slideRef || {};
     if (!ROOT.getElementById('d2m-blk-css')) { const st = document.createElement('style'); st.id = 'd2m-blk-css'; st.textContent = BLOCK_CSS; ROOT.appendChild(st); }
     const st = S.newCanvas(); st.hydrateFromJson(JSON.stringify(g.widgetCanvas || {}));
-    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex };
+    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex }, desk = pictureDesk(sid, slideId, g);
     let logBase = JSON.parse(JSON.stringify(st.widgets));
     const B = (id, label, title, cls) => `<button id="${id}" title="${title}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
     ed.innerHTML = `<div class="bar2">
@@ -3213,22 +3289,23 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         ${B('rv-restore', 'Undo save', 'Put back the slide as it was when you opened it')}
         ${B('rv-save', 'Save &amp; compile', 'Compile with the Session tool’s own code, and save only if it compiles', 'go')}</div>
       <div class="tbar" id="rv-tbar">${B('tb-ra', '+ Row above', 'Insert a row above')}${B('tb-rb', '+ Row below', 'Insert a row below')}${B('tb-cl', '+ Column left', 'Insert a column on the left')}${B('tb-cr', '+ Column right', 'Insert a column on the right')}${B('tb-dr', '− Row', 'Delete the row')}${B('tb-dc', '− Column', 'Delete the column')}${B('tb-m', 'Merge', 'Merge the selected cells (Shift+click to select)')}${B('tb-u', 'Unmerge', 'Split a merged cell')}</div>
-      <div class="lowbar" id="rv-low" hidden></div>
+      <div class="lowbar" id="rv-low" hidden></div><div id="rv-choose"></div>
       <div class="stage"><div id="rv-area" class="blocks"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
     const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
     q('#rv-restore').disabled = true;
     if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
     // v1.33 Edit freely: the same blocks on the free canvas, where the Session tool's layout puts them, to arrange by hand
     q('#rv-free').onclick = async () => {
-      if (st.widgets.some(w => w.type === 'table' && /<img/i.test((w.content && w.content.html) || ''))) return msg('This slide has pictures inside a table: the free layout can\'t draw a table\'s pictures, so it stays in the Session tool\'s layout.', true);
+      if (tablePictures(st.widgets)) return msg('This slide has pictures inside a table: the free layout can\'t draw a table\'s pictures, so it stays in the Session tool\'s layout.', true);
       if (st.widgets.some(w => w.type !== 'text' && w.type !== 'image' && w.type !== 'table')) return msg('This slide has blocks the free layout can\'t draw (math, a diagram…): it stays in the Session tool\'s layout.', true);
       q('#rv-free').disabled = true; msg('Placing the blocks where the Session tool puts them…');
       let widgets;
       const now = JSON.parse(JSON.stringify({ layoutKind: st.layoutKind, layoutColumns: st.layoutColumns || [], layoutSections: st.layoutSections || [], columnVerticalAlign: st.columnVerticalAlign, widgets: st.widgets }));
-      try { widgets = await freeFromLayout(now); }
+      for (const w of now.widgets) if (w.type === 'image' && w.content.src) w.content.url = desk.url(w);
+      try { widgets = await freeFromLayout(now); for (const w of widgets) delete w.content.url; }
       catch (e) { q('#rv-free').disabled = false; return msg(`Could not place the blocks: ${e.message}`, true); }
       const canvas = { version: 1, canvasAspect: '16:9', exportMode: 'absolute', layoutKind: 'free', widgets, manualTexOverride: FREE_MARK };
-      editSlide(sid, slideId, listItem, meta, { g: { ...g, widgetCanvas: canvas }, backup: { widgetCanvas: g.widgetCanvas, tex: g.tex }, converted: true });
+      editSlide(sid, slideId, listItem, meta, { g: { ...g, widgetCanvas: canvas }, backup, desk, converted: true });
     };
     const area = q('#rv-area');
     let sel = null;      // the selected block's id
@@ -3290,12 +3367,24 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         }
       } else if (w.type === 'image') {
         const m = w.content.metadata || {}, wv = m.widthValue || 60;
-        d.insertAdjacentHTML('beforeend', w.content.src ? `<img src="${assetUrl(w.content.src)}" alt="" style="width:${wv}%">` : '<div class="other">[picture waiting for Graphic]</div>');
+        d.insertAdjacentHTML('beforeend', w.content.src ? `<img src="${esc(desk.url(w))}" alt="" style="width:${wv}%">` : '<div class="other">[picture waiting for Graphic]</div>');
         const r = document.createElement('label'); r.className = 'other'; r.innerHTML = `Width <input type="number" min="5" max="100" step="5" value="${wv}" style="width:4em"> %`;
         r.querySelector('input').onchange = e => { const v = Math.max(5, Math.min(100, +e.target.value || wv)); st.setWidgetImageFlowSettings(w.id, { widthPercent: v }); render(); };
         d.appendChild(r);
+        if (desk.can(w) && !tablePictures(st.widgets)) {
+          const b = document.createElement('button'); b.dataset.a = 'pic'; b.textContent = 'Change picture'; b.title = 'Put another library picture in its place'; b.style.marginInlineStart = '10px'; d.appendChild(b);
+          b.onclick = () => pictureChooser(q('#rv-choose'), async x => {
+            const shapeOf = f => f.asset && f.asset.height > 0 ? f.asset.width / f.asset.height : f.previewUrl ? picShape(f.previewUrl) : 0, pickNow = (st.widgets.find(z => z.id === w.id) || w).content.pick;
+            const [was, now] = await Promise.all([pickNow ? shapeOf(desk.found[pickNow]) : picShape(desk.opened(w.id).src), shapeOf(x)]), cur = st.widgets.find(z => z.id === w.id); if (!cur || !d.isConnected && !area.isConnected) return;
+            // the same width, unless the new picture would then stand taller than the old one
+            const wd = (cur.content.metadata || {}).widthValue || 60, v = was > 0 && now > 0 && now < was ? Math.max(5, Math.floor(wd * now / was)) : wd;
+            desk.found[x.id] = x; typing = null; st.pushHistorySnapshot();
+            st.updateWidget(w.id, { content: { ...cur.content, pick: x.id, metadata: { ...cur.content.metadata, ...(v === wd ? {} : { widthValue: v, widthUnit: '%' }) } } }, true);
+            render(); msg('Save & compile puts this picture on the slide.' + (v === wd ? '' : ` Its width is ${v} % now, so it is no taller than the old one.`));
+          });
+        }
       } else { const o = document.createElement('div'); o.className = 'other'; o.textContent = `[${w.type}: edit it in the Session tool; it can be moved here]`; d.appendChild(o); }
-      d.addEventListener('mousedown', e => { if (e.target.closest('.tools') || sel === w.id) return; sel = w.id; area.querySelectorAll('.blk').forEach(x => x.classList.toggle('sel', x.dataset.id === sel)); q('#rv-tbar').classList.toggle('on', w.type === 'table'); }, true);
+      d.addEventListener('mousedown', e => { if (e.target.closest('.tools') || sel === w.id) return; sel = w.id; q('#rv-choose').innerHTML = ''; area.querySelectorAll('.blk').forEach(x => x.classList.toggle('sel', x.dataset.id === sel)); q('#rv-tbar').classList.toggle('on', w.type === 'table'); }, true);
       return d;
     }
     function addRow(insert, i) {
@@ -3369,22 +3458,25 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     q('#rv-save').onclick = async () => {
       ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
-      const canvas = JSON.parse(st.serializeCanvas());
-      let tex, assets;
-      try { ({ tex, assets } = satSlideTex(canvas, ref, meta, sid, g.tex)); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); }
-      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…'); let stop = false;
+      const write = c => { try { return satSlideTex(c, ref, meta, sid, g.tex); } catch (e) { e.say = `The Session tool's code writer refused this slide: ${e.message}`; throw e; } };
       try {
-        await saveCanvas(canvas, tex, 'saved from the editing window (blocks)', assets);
+        const r = await desk.save({ ...JSON.parse(st.serializeCanvas()), widgets: JSON.parse(JSON.stringify(st.widgets)) }, write, saveCanvas, 'saved from the editing window (blocks)');
         q('#rv-restore').disabled = false;
+        if (!r.ok) { stop = !!r.stop; for (const w of st.widgets) if (w.type === 'image' && desk.can(w)) st.updateWidget(w.id, { content: { ...w.content, pick: desk.livePick(w.id) } }, true); render(); return msg(r.msg, true); }
         const note = await recordEdits(editChanges(logBase, st.widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets));
-        msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
-      } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
-      finally { q('#rv-save').disabled = false; }
+        if (r.again) return msg(r.again, true);
+        msg('Saved and compiled.' + note + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+      } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg(e.say || 'The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
+      finally { q('#rv-save').disabled = stop; }
     };
     q('#rv-restore').onclick = async () => {
       q('#rv-restore').disabled = true; msg('Putting the slide back…');
-      try { await saveCanvas(backup.widgetCanvas, backup.tex, 'put back as it was'); st.hydrateFromJson(JSON.stringify(backup.widgetCanvas || {})); sel = null; render(); const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets)); msg('The slide is back as it was when you opened it.' + note); }
-      catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
+      try {
+        const r = await desk.restore(backup, saveCanvas); if (!r.ok) { q('#rv-restore').disabled = false; return msg(r.msg, true); }
+        st.hydrateFromJson(JSON.stringify(backup.widgetCanvas || {})); sel = null; render(); q('#rv-save').disabled = false;
+        const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets)); msg('The slide is back as it was when you opened it.' + note);
+      } catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
     };
     return { st, render, save: () => q('#rv-save').onclick() };
   }
@@ -3405,7 +3497,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     const absolute = wc.exportMode === 'absolute', low = gradeStyle(meta && meta.grade) === 'low';
     const backup = preset && preset.backup ? preset.backup : { widgetCanvas: g.widgetCanvas, tex: g.tex }; // the slide as it was when opened
+    const desk = (preset && preset.desk) || pictureDesk(sid, slideId, g), canPick = absolute && !tablePictures(widgets);
     let logBase = JSON.parse(JSON.stringify(widgets)); // what the edit log compares the next save with
+    if (preset && preset.desk) for (const w of logBase) if (w.type === 'image') w.content.pick = desk.livePick(w.id);  // a picture changed and not saved before “Edit freely” is still to be logged
     const logRows = changes => changes.map(c => [VERSION, String(sid), String(slideId), String((g.slideRef || {}).slideTitle || ''), String((meta && meta.grade) || ''),
       String((meta && meta.subject) || ''), absolute ? 'cards' : 'one-column', ...c].map(x => String(x).slice(0, 2000)));
     async function recordEdits(changes) {
@@ -3420,7 +3514,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         ${B('rv-i', '<i>I</i>', 'Italic (Ctrl+I)')}${B('rv-u', '<u>U</u>', 'Underline (Ctrl+U)')}
         <span class="sw" title="Text colour (the Session tool’s colours)">${[['Black','000000'],...SAT_PALETTE].map(([n,h])=>`<button class="swb" data-col="#${h}" title="${n}" style="background:#${h}"></button>`).join('')}</span>
         ${B('rv-al', '⯇', 'Align left')}${B('rv-ac', '≡', 'Align center')}${B('rv-ar', '⯈', 'Align right')}${B('rv-aj', '☰', 'Justify')}
-        ${absolute ? B('rv-add', '+ Text', 'Add a text box') + B('rv-dup', 'Duplicate', 'Duplicate (Ctrl+D)') + B('rv-front', 'Front', 'Bring to front') + B('rv-back', 'Back', 'Send to back') + B('rv-lock', 'Lock', 'Lock / unlock: a locked item does not move') + B('rv-del', 'Delete', 'Delete (Delete key)') : ''}
+        ${absolute ? B('rv-add', '+ Text', 'Add a text box') + B('rv-dup', 'Duplicate', 'Duplicate (Ctrl+D)') + B('rv-front', 'Front', 'Bring to front') + B('rv-back', 'Back', 'Send to back') + B('rv-lock', 'Lock', 'Lock / unlock: a locked item does not move') + B('rv-del', 'Delete', 'Delete (Delete key)') + (canPick ? B('rv-pic', 'Change picture', 'Put another library picture in the picked picture’s place') : '') : ''}
         ${B('rv-undo', 'Undo', 'Undo (Ctrl+Z)')}${B('rv-redo', 'Redo', 'Redo (Ctrl+Shift+Z)')}
         <span class="msg" id="rv-msg">${absolute ? (preset && preset.converted ? 'Free layout, starting where the Session tool puts the blocks. Arrange them, then Save &amp; compile. Undo save puts the Session tool’s layout back.' : 'Drag to move · corner to resize · Shift+click or drag a box to pick several · lines show when edges or middles line up · arrows 1 % (Shift 5 %)') : 'One-column slide: click a text to edit it. Tables are edited in the Session tool.'}</span>
         ${B('rv-restore', 'Undo save', 'Put back the slide as it was when you opened it')}
@@ -3432,7 +3526,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         ${B('ar-da', 'Spread across', 'Equal gaps between them, left to right (3 or more)')}${B('ar-dd', 'Spread down', 'Equal gaps between them, top to bottom (3 or more)')}<span class="sep"></span>
         ${B('ar-tidy', 'Tidy', 'Pictures of about the same size made one size; rows levelled, columns lined up, gaps evened (the picked items, or the whole slide)', 'go')}</div>` : ''}
       <div class="lowbar" id="rv-low" hidden></div>
-      <div class="stage"><div id="rv-area"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
+      <div id="rv-choose"></div><div class="stage"><div id="rv-area"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
     const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
     q('#rv-restore').disabled = true;
     if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
@@ -3498,6 +3592,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     let group = [];
     const mark = () => area.querySelectorAll('.w').forEach(x => x.classList.toggle('sel', group.some(w => w.id === x.dataset.id)));
     function select(w, add) {
+      if (w !== sel) q('#rv-choose').innerHTML = '';
       if (add && w) group = group.includes(w) ? group.filter(x => x !== w) : [...group, w]; else group = w ? [w] : [];
       sel = group[group.length - 1] || null; mark();
       if (absolute) q('#rv-lock').textContent = sel && sel.locked ? 'Unlock' : 'Lock';
@@ -3519,7 +3614,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       for (const w of widgets) {
         const d = document.createElement('div'); d.className = 'w' + (group.includes(w) ? ' sel' : '') + (w.locked ? ' locked' : ''); d.dataset.id = w.id;
         const p = w.position; Object.assign(d.style, { left: p.x + '%', top: p.y + '%', width: p.width + '%', height: p.height + '%', zIndex: w.zIndex || 1 });
-        if (w.type === 'image') d.innerHTML = w.content.src ? `<img src="${assetUrl(w.content.src)}" alt="">` : '<div class="ph">waiting for Graphic</div>';
+        if (w.type === 'image') d.innerHTML = w.content.src ? `<img src="${esc(desk.url(w))}" alt="">` : '<div class="ph">waiting for Graphic</div>';
         else if (w.type === 'table') { d.innerHTML = w.content.html; d.style.fontSize = fs * 0.8 + 'px'; d.style.overflow = 'hidden'; }
         else if (isFrame(w)) {
           const f = doc(w.content.html).querySelector('[data-frame]'), a = k => f.getAttribute('data-d2m-' + k);
@@ -3541,7 +3636,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           if (e.target.closest('[contenteditable=true]')) return;
           ed.focus({ preventScroll: true }); e.stopPropagation();
           if (e.shiftKey) { select(w, true); e.preventDefault(); return; } // Shift+click: add to (or take out of) the picked items
-          if (!group.includes(w)) select(w); else { sel = w; q('#rv-lock').textContent = w.locked ? 'Unlock' : 'Lock'; }
+          if (!group.includes(w)) select(w); else { if (w !== sel) q('#rv-choose').innerHTML = ''; sel = w; q('#rv-lock').textContent = w.locked ? 'Unlock' : 'Lock'; }
           if (w.locked) { msg('This item is locked. Press Unlock to move it.'); return; }
           const r = area.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, p0 = { ...w.position }, resize = e.target === h;
           const keepShape = w.type === 'image' && ((w.content.metadata || {}).lockAspect !== false) && p0.width > 0 && p0.height > 0;
@@ -3593,7 +3688,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (const [id, c] of [['rv-al', 'justifyLeft'], ['rv-ac', 'justifyCenter'], ['rv-ar', 'justifyRight'], ['rv-aj', 'justifyFull']]) q('#' + id).onmousedown = e => { e.preventDefault(); fmt(c); };
     q('#rv-undo').onclick = () => restoreFrom(past, future);
     q('#rv-redo').onclick = () => restoreFrom(future, past);
-    const picNote = 'Pictures cannot be added, deleted or duplicated here: the Session tool numbers picture files by their order, and a change can put one picture in place of another. Do that in the Session tool.';
+    const picNote = 'Pictures cannot be added, deleted or duplicated here: the Session tool numbers picture files by their order, and a change can put one picture in place of another. Do that in the Session tool. To put another picture in this one\'s place, use Change picture.';
     const actions = {
       duplicate() { if (!sel) return msg('Select an item first.'); if (sel.type === 'image') return msg(picNote, true); snap(); const c = JSON.parse(JSON.stringify(sel)); c.id = uuid(); c.position.x = Math.min(95, c.position.x + 2); c.position.y = Math.min(95, c.position.y + 2); c.zIndex = Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1; clampPos(c); widgets.push(c); group = [c]; sel = c; render(); },
       remove() {
@@ -3687,6 +3782,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (absolute) {
       q('#rv-add').onclick = () => { snap(); const w = { id: uuid(), type: 'text', position: { x: 30, y: 45, width: 40, height: 10 }, angle: 0, zIndex: Math.max(0, ...widgets.map(x => x.zIndex || 0)) + 1, locked: false, visible: true, style: {}, content: { kind: 'text', html: '<p style="text-align: center" data-d2m-anchor="c" data-d2m-ins="0.6,0.3,0.6,0.3">New text</p>' } }; widgets.push(w); group = [w]; sel = w; render(); };
       q('#rv-dup').onclick = () => actions.duplicate();
+      if (canPick) q('#rv-pic').onclick = () => {
+        if (!sel || !desk.can(sel)) return msg(sel && sel.type === 'image' ? 'This picture is waiting for Graphic.' : 'Pick a picture on the slide first.', true);
+        const id = sel.id; pictureChooser(q('#rv-choose'), x => { const w = widgets.find(z => z.id === id); if (!w) return; snap(); desk.found[x.id] = x; w.content.pick = x.id; render(); msg('Save & compile puts this picture on the slide, in the same box.'); });
+      };
       q('#rv-front').onclick = () => actions.edge(true); q('#rv-back').onclick = () => actions.edge(false);
       q('#rv-lock').onclick = () => actions.lock(); q('#rv-del').onclick = () => actions.remove();
       for (const k of ['l', 'c', 'r', 't', 'm', 'b']) q('#ar-' + k).onclick = () => actions.align(k);
@@ -3751,28 +3850,35 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     q('#rv-save').onclick = async () => {
       ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
-      const canvas = { ...wc, widgets };
       // Deck → MT card slides (v1.18) keep their drawn code as a TeX override; any other free slide gets the Session tool's own code
       const cards = absolute && widgets.some(w => /data-d2m-frame/.test((w.content && w.content.html) || '')) || !!(wc.manualTexOverride || '').trim();
-      let tex, assets = [];
-      if (absolute && !cards && SATX()) { delete canvas.manualTexOverride; try { ({ tex, assets } = satSlideTex(canvas, g.slideRef || {}, meta, sid, g.tex)); } catch (e) { return msg(`The Session tool's code writer refused this slide: ${e.message}`, true); } }
-      else tex = withBody(g.tex, absolute ? absoluteTex(widgets) : flowTex(widgets, g.tex));
-      if (!tex) return msg('The slide\'s stored code has an unexpected shape; edit this one in the Session tool.', true);
-      // a card slide keeps its drawing through the editor's TeX override; not while a picture waits for Graphic
-      if (absolute && cards && !widgets.some(w => w.type === 'image' && !w.content.src)) canvas.manualTexOverride = tex; else delete canvas.manualTexOverride;
-      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+      const write = c => {
+        const no = (why, e = new Error(why)) => { e.say = why; throw e; };
+        if (absolute && !cards && SATX()) { delete c.manualTexOverride; try { return satSlideTex(c, g.slideRef || {}, meta, sid, g.tex); } catch (e) { no(`The Session tool's code writer refused this slide: ${e.message}`, e); } }
+        const tex = withBody(g.tex, absolute ? absoluteTex(c.widgets) : flowTex(c.widgets, g.tex));
+        if (!tex) no('The slide\'s stored code has an unexpected shape; edit this one in the Session tool.');
+        // a card slide keeps its drawing through the editor's TeX override; not while a picture waits for Graphic
+        if (absolute && cards && !c.widgets.some(w => w.type === 'image' && !w.content.src)) c.manualTexOverride = tex; else delete c.manualTexOverride;
+        return { tex };
+      };
+      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…'); let stop = false;
       try {
-        await saveCanvas(canvas, tex, 'saved from the editing window', assets);
+        const r = await desk.save({ ...wc, widgets }, write, saveCanvas, 'saved from the editing window');
         q('#rv-restore').disabled = false;
+        if (!r.ok) { stop = !!r.stop; for (const w of widgets) if (desk.can(w)) w.content.pick = desk.livePick(w.id); render(); return msg(r.msg, true); }
         const note = await recordEdits(editChanges(logBase, widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets));
-        msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
-      } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
-      finally { q('#rv-save').disabled = false; }
+        if (r.again) return msg(r.again, true);
+        msg('Saved and compiled.' + note + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+      } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg(e.say || 'The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
+      finally { q('#rv-save').disabled = stop; }
     };
     q('#rv-restore').onclick = async () => {
       q('#rv-restore').disabled = true; msg('Putting the slide back…');
-      try { await saveCanvas(backup.widgetCanvas, backup.tex, 'put back as it was'); widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(backup.widgetCanvas.widgets || []))); render(); const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets)); msg('The slide is back as it was when you opened it.' + note); }
-      catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
+      try {
+        const r = await desk.restore(backup, saveCanvas); if (!r.ok) { q('#rv-restore').disabled = false; return msg(r.msg, true); }
+        widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(backup.widgetCanvas.widgets || []))); render(); q('#rv-save').disabled = false;
+        const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets)); msg('The slide is back as it was when you opened it.' + note);
+      } catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
     };
     // v1.39.0 a layout slide opens as its texts and pictures (layout-parts.js reads its code); code it doesn't know, as code
     if (codeEdit) { const p = window.D2M_LAYOUT ? window.D2M_LAYOUT.parse(ovBody(wc.manualTexOverride)) : { ok: false, why: '' }; if (p.ok) layoutEditor(p); else codeEditor(p.why); }
@@ -3827,9 +3933,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const { regions, pics } = parsed, one = pics.length === 1, html0 = Object.fromEntries(regions.map(r => [r.id, L.html(r)]));
       const fresh = () => ({ text: {}, size: {}, pic: {} });  // pic: picture id → the library ID put in its place; size: picture id → [the picture whose opened size counts as 100%, %]
       let cur = fresh(), saved = JSON.stringify(cur), past = [], future = [], typing = null, picked = pics[0], only = false;
-      // each picture's widget (by its file), the file names now on the server, the old pictures' bytes, files added and not yet saved
-      const widgetId = {}, files = {}, orig = {}, added = {}, found = {}; let nowTex = base.tex, saves = 0;
-      for (const [i, p] of pics.entries()) { files[p.id] = pair.pics[i].file; const x = p.file && widgets.find(z => z.type === 'image' && z.content && fileName(z.content.src) === files[p.id] && !Object.values(widgetId).includes(z.id)); if (x) widgetId[p.id] = x.id; }
+      const widgetId = {};  // each picture's widget, found by its file
+      for (const [i, p] of pics.entries()) { const x = p.file && widgets.find(z => z.type === 'image' && z.content && fileName(z.content.src) === pair.pics[i].file && !Object.values(widgetId).includes(z.id)); if (x) widgetId[p.id] = x.id; }
       const widgetOf = p => widgets.find(z => z.id === widgetId[p.id]), oldId = Object.fromEntries(pics.map(p => { const x = widgetOf(p), m = (x && x.content.metadata) || {}; return [p.id, m.sourceId || p.file || '']; }));
       const keep = () => { past.push(JSON.stringify(cur)); if (past.length > 100) past.shift(); future = []; typing = null; };
       const boxNow = (p, st = cur) => { const s = st.size[p.id]; return s ? L.boxAt(pics.find(x => x.id === s[0]), s[1]) : { k: p.width.k, height: p.height }; };
@@ -3839,10 +3944,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (q('#rv-arr')) q('#rv-arr').hidden = true;
       const area = q('#rv-area'); area.hidden = true;
       if (!ROOT.getElementById('d2m-lay-css')) { const st = document.createElement('style'); st.id = 'd2m-lay-css'; st.textContent = LAYOUT_CSS; ROOT.appendChild(st); }
+      const free = q('#rv-pic'); if (free) free.remove();  // the free slide's button: this view has its own
       const wrap = document.createElement('div'); wrap.className = 'laywrap';
       wrap.innerHTML = `<div class="laybar"><span class="sz">Picture size ${B('rv-size-minus', '−', 'Smaller')}<b id="rv-size">100%</b>${B('rv-size-plus', '+', 'Larger')}
           <label title="Off: all the slide's pictures keep one size"><input type="checkbox" id="rv-only"> Only this picture</label></span>${B('rv-pic', 'Change picture', 'Put another library picture in its place')}
-          <span class="grow"></span>${B('rv-codeview', 'Edit code', 'Edit this slide as LaTeX code')}</div><div id="rv-choose"></div><div id="rv-lay"></div>`;
+          <span class="grow"></span>${B('rv-codeview', 'Edit code', 'Edit this slide as LaTeX code')}</div><div id="rv-lay"></div>`;
       area.parentNode.insertBefore(wrap, area);
       const lay = q('#rv-lay'); if (/directions\s*=\s*rtl/.test(base.ov)) lay.dir = 'rtl';
       wrap.querySelector('.sz').hidden = !pics.length; q('#rv-only').closest('label').hidden = pics.length < 2;
@@ -3873,10 +3979,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         return mk(n.type === 'box' ? 'lb ' + n.style : 'lg ' + n.type, ...n.children.map(draw));
       };
       lay.append(...parsed.tree.map(draw));
-      const showPic = (p, im) => {  // the file on the server, or the picture chosen and not saved yet
-        const c = cur.pic[p.id] || '', s = JSON.parse(saved).pic[p.id] || '', x = widgetOf(p), key = `${c}|${s}|${saves}`; if (im.dataset.key === key) return; im.dataset.key = key;
-        im.src = c === s ? (x ? assetUrl(x.content.src) : '') : c ? found[c].previewUrl : URL.createObjectURL ? URL.createObjectURL(orig[p.id]) : '';
-      };
+      const marked = p => { const x = widgetOf(p); return { ...x, content: { ...x.content, pick: cur.pic[p.id] || '' } }; };
+      const showPic = (p, im) => { const key = `${cur.pic[p.id] || ''}|${desk.saves}`; if (!widgetId[p.id] || im.dataset.key === key) return; im.dataset.key = key; im.src = desk.url(marked(p)); };
       function show(texts) {
         if (!wrap.isConnected) return;  // Edit code is open
         if (texts) for (const r of regions) { const d = lay.querySelector(`[data-region="${r.id}"]`), h = htmlNow(r); if (d.innerHTML !== h) d.innerHTML = h; }
@@ -3898,7 +4002,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       };
       q('#rv-size-minus').onclick = () => step(-5); q('#rv-size-plus').onclick = () => step(5);
       q('#rv-only').onchange = () => { only = q('#rv-only').checked; if (!only && pics.some(p => { const a = boxNow(p), b = boxNow(picked); return a.k !== b.k || a.height !== b.height; })) { setSize(pctNow(picked)); msg('All the pictures have one size again. Save & compile to apply it.'); } };
-      q('#rv-pic').onclick = () => { const p = picked; pictureChooser(q('#rv-choose'), x => { keep(); found[x.id] = x; cur.pic[p.id] = x.id; show(); msg('Save & compile puts this picture on the slide, in the same box.'); }); };
+      q('#rv-pic').onclick = () => { const p = picked; pictureChooser(q('#rv-choose'), x => { keep(); desk.found[x.id] = x; cur.pic[p.id] = x.id; show(); msg('Save & compile puts this picture on the slide, in the same box.'); }); };
       const back = (from, to, word) => { if (!from.length) return msg(`Nothing to ${word}.`); to.push(JSON.stringify(cur)); cur = JSON.parse(from.pop()); typing = null; show(true); };
       const undo = () => back(past, future, 'undo'), redo = () => back(future, past, 'redo');
       q('#rv-undo').onclick = undo; q('#rv-redo').onclick = redo;
@@ -3922,66 +4026,31 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const swaps = pics.map((p, i) => ['picture', `picture ${i + 1}`, was.pic[p.id] || oldId[p.id], cur.pic[p.id] || oldId[p.id]]).filter(x => x[2] !== x[3]);
         return [...editChanges(fake(was), fake(cur)), ...swaps, ...(together ? [['resized', 'pictures', sized[0][1], sized[0][2]]] : sized.map(x => ['resized', `picture ${x[0] + 1}`, x[1], x[2]]))];
       };
-      // the picture's new file, added once (kept if the compile fails, for the next try): the library's, or the old picture's own bytes
-      async function addFor(p) {
-        const id = cur.pic[p.id] || '', a = added[p.id]; if (a && a.id === id) return a;
-        const x = id ? await addPicture(found[id], sid, slideId) : { ...await uploadPicture(orig[p.id], p.file, sid, slideId), metadata: ((backup.widgetCanvas.widgets || []).find(z => z.id === widgetId[p.id]) || { content: {} }).content.metadata };
-        return added[p.id] = { ...x, id, hash: await blobHash(await pictureBytes(x.src)) };
-      }
-      // what the server has after a save with pictures becomes this window's state
-      const taken = r => { widgets.splice(0, widgets.length, ...r.g.widgetCanvas.widgets); wc.manualTexOverride = r.g.widgetCanvas.manualTexOverride; nowTex = r.g.tex; const now = L.parse(ovBody(nowTex) || ''); if (now.ok && now.pics.length === pics.length) now.pics.forEach((p, i) => { files[pics[i].id] = p.file; }); saves++; };
-      const reopen = e => { q('#rv-save').title = 'Open the slide again first'; noSave = true; msg(`Saved, but the slide could not be read back (${e.message}): open it again from the list before you change anything else.`, true); };
-      let noSave = false;
       q('#rv-save').onclick = async () => {
-        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
-        const was = JSON.parse(saved), need = pics.filter(p => (cur.pic[p.id] || '') !== (was.pic[p.id] || '')), before = new Map(), names = { ...files }, next = JSON.parse(JSON.stringify(widgets));
+        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…'); let stop = false;
+        const was = JSON.parse(saved), byId = new Map(pics.filter(p => widgetId[p.id]).map(p => [widgetId[p.id], p]));
+        const write = c => {  // the edited texts and sizes, and each picture's file as its widget now has it
+          const edits = editsOf(cur), name = i => { const x = c.widgets.find(z => z.id === widgetId[pics[i].id]); return x && fileName(x.content.src); };
+          const code = (d, whole) => withBody(whole, L.write(d, { ...edits, file: new Map(d.pics.map((p, i) => [p.id, name(i), p.file]).filter(x => x[1] && x[2] && x[1] !== x[2])) }));
+          c.manualTexOverride = code(parsed, base.ov); const tex = code(pair, base.tex);
+          if (!c.manualTexOverride || !tex) { const e = new Error('unexpected code'); e.say = 'The slide\'s code has an unexpected shape; edit this one in the Session tool.'; throw e; }
+          return { tex };
+        };
         try {
-          for (const p of need) {
-            try { const b = await pictureBytes(widgetOf(p).content.src); before.set(widgetId[p.id], b); if (!was.pic[p.id]) orig[p.id] = b; const a = await addFor(p); names[p.id] = a.filename || fileName(a.src); }
-            catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}`; return msg('The picture could not be changed, so nothing was saved. Choose another one, or press Undo.', true); }
-            const k = next.findIndex(z => z.id === widgetId[p.id]); next[k] = withPicture(next[k], added[p.id]);
-          }
-          const edits = editsOf(cur), named = d => ({ ...edits, file: new Map(d.pics.map((p, i) => [p.id, names[pics[i].id], p.file]).filter(x => x[1] && x[2] && x[1] !== x[2])) });
-          const ov = withBody(base.ov, L.write(parsed, named(parsed))), tex = withBody(base.tex, L.write(pair, named(pair))), canvas = { ...wc, widgets: next, manualTexOverride: ov };
-          if (!ov || !tex) return msg('The slide\'s code has an unexpected shape; edit this one in the Session tool.', true);
-          let r = null;
-          if (!need.length) { await saveCanvas(canvas, tex, 'saved from the editing window'); wc.manualTexOverride = ov; nowTex = tex; }
-          else {
-            const old = { canvas: { ...wc, widgets: JSON.parse(JSON.stringify(widgets)) }, tex: nowTex };
-            r = await savePictures({ sid, slideId, canvas, tex, changed: new Map(need.map(p => [widgetId[p.id], added[p.id].hash])), save: saveCanvas, label: 'saved from the editing window, with a changed picture' });
-            for (const p of need) delete added[p.id];  // the save gave the file its place's name
-            q('#rv-restore').disabled = false;
-            if (!r.g) return reopen(r.unread);
-            if (r.wrong) {
-              const p = await putPictures({ sid, slideId, ...old, blobs: before, save: saveCanvas, label: 'put back: a wrong picture came out' }); if (!p.g) return reopen(p.unread);
-              taken(p); for (const x of need) if (was.pic[x.id]) cur.pic[x.id] = was.pic[x.id]; else delete cur.pic[x.id]; show();
-              return msg(p.wrong ? 'The Session tool put a wrong picture on this slide, and it could not be put back: check this slide in the Session tool.' : 'The Session tool put a wrong picture on this slide, so the slide was put back as it was before this save. Your other changes are still here: save them again.', true);
-            }
-            taken(r);
-          }
+          const r = await desk.save({ ...wc, widgets: widgets.map(w => byId.has(w.id) ? marked(byId.get(w.id)) : w) }, write, async (c, ...a) => { await saveCanvas(c, ...a); wc.manualTexOverride = c.manualTexOverride; widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(c.widgets))); }, 'saved from the editing window');
           q('#rv-restore').disabled = false;
+          for (const w of widgets) if (desk.can(w)) w.content = { ...desk.opened(w.id) };  // “Edit code” saves these
+          if (!r.ok) { stop = !!r.stop; for (const [id, p] of byId) { const k = desk.livePick(id); if (k) cur.pic[p.id] = k; else delete cur.pic[p.id]; } show(); return msg(r.msg, true); }
           const note = await recordEdits(changesSince(was)).catch(() => ''); saved = JSON.stringify(cur); show();
-          if (r && r.again) return msg(`The picture is on the slide, but the last step failed (${r.again.message}). Press Save & compile once more.`, true);
-          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off.' + (r ? DECK_TOO : '') + (r && r.unread ? ' The picture\'s file could not be checked: look at it too.' : '') + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
-        } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
-        finally { q('#rv-save').disabled = noSave; }
+          if (r.again) return msg(r.again, true);
+          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off.' + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+        } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg(e.say || 'The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
+        finally { q('#rv-save').disabled = stop; }
       };
       const putBack = q('#rv-restore').onclick;
       q('#rv-restore').onclick = async () => {
-        const mine = pics.filter(p => orig[p.id] && JSON.parse(saved).pic[p.id]);
-        if (!mine.length) {
-          await putBack(); if (!q('#rv-restore').disabled) return;  // not put back
-          wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride; nowTex = backup.tex;
-        } else {
-          q('#rv-restore').disabled = q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Putting the slide back, with its old picture…');
-          try {
-            const r = await putPictures({ sid, slideId, canvas: backup.widgetCanvas, tex: backup.tex, blobs: new Map(mine.map(p => [widgetId[p.id], orig[p.id]])), save: saveCanvas, label: 'put back as it was' });
-            if (!r.g) return reopen(r.unread);
-            taken(r); if (r.wrong || r.again) { q('#rv-restore').disabled = false; return msg('The slide\'s words are back, but not every picture is: press Undo save again.', true); }
-            const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); msg('The slide is back as it was when you opened it.' + note);
-          } catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; return msg('Could not put it back.', true); }
-          finally { q('#rv-save').disabled = noSave; }
-        }
+        await putBack(); if (!q('#rv-restore').disabled) return;  // not put back
+        wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride;
         cur = fresh(); saved = JSON.stringify(cur); past = []; future = []; show(true);
       };
       q('#rv-codeview').onclick = () => {
