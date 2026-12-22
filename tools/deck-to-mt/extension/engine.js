@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.37.4, single sessions and batches)
+/* Deck → MT  (v1.37.5, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -146,6 +146,7 @@
  * v1.6: picture IDs are read from the deck's comments by the script itself (no comments page to run).
  * v1.37.4: the deck check's section rules (worksheet count, examples, MCQ share) run on decks with question_status: update and
  *       new questions too, and name the White-Glove rows; Continue creates questions added after the build; a reused new01 is new.
+ * v1.37.5: the editing window's copy of the Session tool's code rebuilt from its frontend release 799.09e36edd (was 794; same code).
  */
 (async () => {
   'use strict';
@@ -251,7 +252,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.37.4';
+  const VERSION = 'v1.37.5';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
