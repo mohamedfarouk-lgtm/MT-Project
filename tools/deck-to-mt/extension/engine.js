@@ -2925,6 +2925,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // Pictures can be moved, resized and changed for another (v1.39.0), not added, deleted or reordered: the server numbers picture files by their
   // order in the slide, and a new order can copy one picture over another.
   const REVIEW_CSS = `
+#d2m-rv .bar2[hidden]{display:none!important}
 #d2m-rv{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
 #d2m-rv .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
 #d2m-rv .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
@@ -3201,7 +3202,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 #d2m-rv .add{display:flex;gap:4px}#d2m-rv .add button{flex:1;border:1px dashed #cbd5e1;background:none;border-radius:6px;font-size:11px;color:#64748b;cursor:pointer;padding:2px}
 #d2m-rv .tbar{display:none;gap:4px;flex-wrap:wrap;margin:0 12px}#d2m-rv .tbar.on{display:flex}#d2m-rv .tbar button{font-size:12px}`;
   // v1.39.0 a layout slide's blocks (layoutEditor), drawn at the widths in its code
-  const LAYOUT_CSS = `#d2m-rv .laywrap{width:min(860px,100%)}#d2m-rv .laybar{display:flex;gap:6px;align-items:center;font-size:12px;color:#334155;margin-bottom:8px}
+  const LAYOUT_CSS = `#d2m-rv .laywrap{width:min(860px,100%)}#d2m-rv .laybar{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--text);margin-bottom:8px}#d2m-rv .laybar label{display:inline-flex;gap:4px;align-items:center;margin:0;color:inherit}#d2m-rv .laybar label input{width:auto;margin:0}
 #d2m-rv .laybar [hidden]{display:none}#d2m-rv .laybar .sz{display:inline-flex;gap:6px;align-items:center}#d2m-rv .laybar .grow{flex:1}#d2m-rv .laybar b{min-width:3.2em;text-align:center}
 #d2m-rv .laybar button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}
 #d2m-rv #rv-lay{container-type:inline-size;background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:14px;font-size:17px;line-height:1.35}
@@ -3370,7 +3371,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       } else if (w.type === 'image') {
         const m = w.content.metadata || {}, wv = m.widthValue || 60;
         d.insertAdjacentHTML('beforeend', w.content.src ? `<img src="${esc(desk.url(w))}" alt="" style="width:${wv}%">` : '<div class="other">[picture waiting for Graphic]</div>');
-        const r = document.createElement('label'); r.className = 'other'; r.innerHTML = `Width <input type="number" min="5" max="100" step="5" value="${wv}" style="width:4em"> %`;
+        const r = document.createElement('label'); r.className = 'other'; r.innerHTML = `Width <input type="number" min="5" max="100" step="5" value="${wv}" style="width:5em;padding:3px 6px"> %`;
         r.querySelector('input').onchange = e => { const v = Math.max(5, Math.min(100, +e.target.value || wv)); st.setWidgetImageFlowSettings(w.id, { widthPercent: v }); render(); };
         d.appendChild(r);
         if (desk.can(w) && !tablePictures(st.widgets)) {
