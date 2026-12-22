@@ -154,6 +154,8 @@
  *       script), or gives the exact values to add by hand.
  * v1.38.2: slide pictures are read from MT Sessions Figures (the sheet the Graphics team uses now; READY / APPLIED = done). After a
  *   failed Send to Graphic the pictures are looked up there and the missing ones named; Deck → MT no longer writes rows on a sheet.
+ * v1.39.0: Check & edit slides opens a layout slide as its texts and pictures, not as code (layout-parts.js reads the code and writes
+ *   only what was edited); its pictures are resized together; a picture is changed for another by its library ID on any slide.
  */
 (async () => {
   'use strict';
@@ -266,7 +268,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.38.2';
+  const VERSION = 'v1.39.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
