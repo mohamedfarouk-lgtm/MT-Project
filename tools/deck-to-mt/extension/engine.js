@@ -1906,7 +1906,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const png = await (window.__d2mSvgToPng || svgToPng)(cleanSvg(r.text));
     if (RUN.stop && !RUN.critical) throw stoppedHere();
     RUN.last = Date.now(); RUN.lastCall = '/new-session/slide-canvas/upload-image';
-    const fd = new FormData(); fd.set('sessionId', sid); fd.set('slideId', slideId); fd.set('file', new File([png], `${id}.png`, { type: 'image/png' }));
+    return uploadPicture(png, `${id}.png`, sid, slideId);
+  }
+  // a picture's bytes put on the slide with the Session tool's own “upload image” call
+  async function uploadPicture(blob, name, sid, slideId) {
+    const fd = new FormData(); fd.set('sessionId', sid); fd.set('slideId', slideId); fd.set('file', new File([blob], name, { type: blob.type || 'image/png' }));
     const res = await fetch(SAT + '/new-session/slide-canvas/upload-image', { method: 'POST', credentials: 'include', body: fd });
     const j = await res.json().catch(() => ({}));
     if (!res.ok || j.ok === false || !j.src) throw new Error(`the upload was refused (${String(j.error || j.detail || 'HTTP ' + res.status)})`);
@@ -1969,6 +1973,84 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     return { imgs, placeholders };
   }
+  /* v1.39.0 a slide's picture changed by its library ID (Check & edit slides). What the Session tool does with the files (tried in the test
+     session 999999000001, 2026-12-22): an added file gets the next free _figN; a save renames it to its widget's place, in the widgets
+     and in tex but NOT in the TeX override, and overwrites the file that was there. So: after a save the slide is read back and the
+     override given tex's names, and an old picture only comes back if its own bytes are uploaded again. */
+  const pictureId = t => { const m = /^(\d{12})$/.exec(String(t || '').trim()) || /^https?:\/\/(?:images|content)\.nagwa\.com\/(?:[\w-]+\/)*(\d{12})(?:\.\w+)?(?:[?#]\S*)?$/.exec(String(t || '').trim()); return m ? m[1] : null; };
+  async function findPicture(id) {
+    const src = { kind: 'auto', id }, r = await resolveAsset(src);
+    if (r) return { id, kind: r.kind, asset: r.asset, previewUrl: r.asset.previewUrl ? SAT + String(r.asset.previewUrl).replace(/^\/api/, '') : '' };
+    // an old Illustrator pictogram: the Session tool can't read it, addPicture makes a PNG of it
+    if (/pictogram: [^;]*decod/i.test(src.why)) return { id, kind: 'pictogram', asset: null, previewUrl: `https://images.nagwa.com/pictogram/${id}.svg` };
+    throw new Error(`${id} was not found in the library (${src.why})`);
+  }
+  async function addPicture(found, sid, slideId) {
+    if (!found.asset) return uploadPictogramPng(found.id, sid, slideId);
+    const add = await api('/new-session/slides/assets/add-from-content', { sessionId: sid, slideId, sourceType: found.kind, sourceId: found.id, resolvedContentHash: found.asset.contentHash, altText: '' });
+    if (!add || !add.src) throw new Error(`the Session tool gave no picture for ${found.id}`);
+    return { src: add.src, filename: add.filename, metadata: add.metadata || {} };
+  }
+  async function pictureBytes(src) {  // same-origin: with 'include' the CDN's redirect is blocked
+    const r = await fetch(assetUrl(src), { credentials: 'same-origin' }); if (!r.ok) throw new Error(`the picture's file could not be read (HTTP ${r.status})`);
+    return r.blob();
+  }
+  const blobHash = async b => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
+  const fileName = src => String(src || '').split('/').pop();
+  const picNames = tex => [...String(tex || '').matchAll(/\\includegraphics(?:\[[^\]]*\])?\{([^{}]+)\}/g)].map(m => m[1]);
+  // a widget's picture replaced in place: same id, same place in the list, same size settings
+  const SIZE_KEYS = ['widthUnit', 'widthValue', 'alignment', 'wrap', 'caption', 'angle', 'placement', 'lockAspect'];
+  function withPicture(w, added) {
+    const old = (w.content || {}).metadata || {}, md = { ...(added.metadata || {}) }; for (const k of SIZE_KEYS) if (old[k] !== undefined) md[k] = old[k];
+    return { ...w, content: { ...w.content, src: added.src, alt: md.altText || '', metadata: md } };
+  }
+  // reads the slide back and gives the override tex's file names → { g, again }: again = why that second save failed
+  async function settlePictures(sid, slideId, save) {
+    const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`), ov = (g.widgetCanvas || {}).manualTexOverride, want = picNames(g.tex), has = picNames(ov);
+    if (!ov || want.length !== has.length || want.every((n, i) => n === has[i])) return { g };
+    let k = 0; const fixed = ov.replace(/(\\includegraphics(?:\[[^\]]*\])?\{)[^{}]+\}/g, (m, a) => `${a}${want[k++]}}`);
+    g.widgetCanvas = { ...g.widgetCanvas, manualTexOverride: fixed };
+    try { await save(g.widgetCanvas, g.tex, 'picture names put right in its code'); return { g }; } catch (e) { return { g, again: e }; }
+  }
+  // Saves a slide whose changed pictures (changed: widget id → the new file's hash) are already in canvas and tex, then checks that every
+  // picture's file holds what it should → { g, again, wrong, unread }
+  async function savePictures({ sid, slideId, canvas, tex, changed, save, label }) {
+    const want = new Map(changed), pics = canvas.widgets.filter(w => w.type === 'image' && w.content && w.content.src);
+    await Promise.all(pics.filter(w => !want.has(w.id)).map(async w => { try { want.set(w.id, await blobHash(await pictureBytes(w.content.src))); } catch (e) { /* not readable: not compared */ } }));
+    await save(canvas, tex, label);
+    let r; try { r = await settlePictures(sid, slideId, save); } catch (e) { return { unread: e }; }
+    try {
+      const now = await Promise.all(((r.g.widgetCanvas || {}).widgets || []).filter(w => want.has(w.id)).map(async w => (await blobHash(await pictureBytes(w.content.src))) === want.get(w.id)));
+      return { ...r, wrong: now.length !== want.size || now.includes(false) };
+    } catch (e) { return { ...r, unread: e }; }
+  }
+  // a slide put back with its old pictures (blobs: widget id → its bytes): each is uploaded again and takes its name's place
+  async function putPictures({ sid, slideId, canvas, tex, blobs, save, label }) {
+    const c = JSON.parse(JSON.stringify(canvas)), changed = new Map();
+    for (const [id, blob] of blobs) {
+      const w = c.widgets.find(x => x.id === id), was = fileName(w.content.src), up = await uploadPicture(blob, was, sid, slideId), now = up.filename || fileName(up.src);
+      w.content.src = up.src; tex = tex.split(`{${was}}`).join(`{${now}}`); if (c.manualTexOverride) c.manualTexOverride = c.manualTexOverride.split(`{${was}}`).join(`{${now}}`);
+      changed.set(id, await blobHash(blob));
+    }
+    return savePictures({ sid, slideId, canvas: c, tex, changed, save, label });
+  }
+  // the small form: a library ID, its picture, Use this picture / Cancel
+  function pictureChooser(host, onPick) {
+    host.innerHTML = `<div class="pch"><input id="rv-pid" placeholder="Library ID (12 digits)" aria-label="Library ID" autocomplete="off"><button id="rv-pfind">Look up</button><img id="rv-pview" alt="" hidden><span id="rv-pwhy"></span><button id="rv-puse" class="go" disabled>Use this picture</button><button id="rv-pcancel">Cancel</button></div>`;
+    const q = s => host.querySelector(s), close = () => { host.innerHTML = ''; }; let found = null;
+    const look = async () => {
+      const id = pictureId(q('#rv-pid').value); found = null; q('#rv-puse').disabled = true; q('#rv-pview').hidden = true;
+      if (!id) { q('#rv-pwhy').textContent = 'Enter the picture\'s 12-digit library ID, or its images.nagwa.com link.'; return; }
+      q('#rv-pfind').disabled = true; q('#rv-pwhy').textContent = 'Looking…';
+      try { const f = await findPicture(id); if (!q('#rv-pid')) return; found = f; q('#rv-pview').src = f.previewUrl; q('#rv-pview').hidden = !f.previewUrl; q('#rv-pwhy').textContent = `${f.kind} ${id}`; q('#rv-puse').disabled = false; }
+      catch (e) { if (q('#rv-pwhy')) q('#rv-pwhy').textContent = e.message; }
+      finally { if (q('#rv-pfind')) q('#rv-pfind').disabled = false; }
+    };
+    q('#rv-pfind').onclick = look; q('#rv-pcancel').onclick = close; q('#rv-puse').onclick = () => { const f = found; close(); if (f) onPick(f); };
+    q('#rv-pid').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); look(); } if (e.key === 'Escape') close(); });
+    q('#rv-pid').focus();
+  }
+  const DECK_TOO = ' The picture is changed in this session only: change it in the deck too, or a rebuild brings the old picture back.';
   // the Session tool's Graphic calls (read from its code, release 707): a POST that answers with a progress stream (ndjson)
   // whose "result" line is the answer; an "error" line is a failure
   async function graphicCall(sid, path, what, key) {
@@ -3042,7 +3124,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // v1.39.0 a layout slide's blocks (layoutEditor), drawn at the widths in its code
   const LAYOUT_CSS = `#d2m-rv .laywrap{width:min(860px,100%)}#d2m-rv .laybar{display:flex;gap:6px;align-items:center;font-size:12px;color:#334155;margin-bottom:8px}
 #d2m-rv .laybar [hidden]{display:none}#d2m-rv .laybar .sz{display:inline-flex;gap:6px;align-items:center}#d2m-rv .laybar .grow{flex:1}#d2m-rv .laybar b{min-width:3.2em;text-align:center}
-#d2m-rv .laybar button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}
+#d2m-rv .pch{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;margin:0 0 8px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155}#d2m-rv .pch [hidden]{display:none}#d2m-rv .pch input{width:13em;padding:4px 7px}#d2m-rv .pch img{max-height:110px;max-width:200px;background:#fff}#d2m-rv .pch #rv-pwhy{flex:1;min-width:8em}
+#d2m-rv .laybar button,#d2m-rv .pch button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}
 #d2m-rv #rv-lay{container-type:inline-size;background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:14px;font-size:17px;line-height:1.35}
 #d2m-rv .lr{display:flex;justify-content:space-between;gap:6px;margin:6px 0}#d2m-rv .lc{min-width:0}#d2m-rv .lt{border:1px dashed #cbd5e1;border-radius:6px;padding:4px 7px;margin:4px 0;min-height:1.4em;outline:0}
 #d2m-rv .lt:focus{border:1px solid #6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.25)}#d2m-rv .lt.mid{text-align:center}#d2m-rv .lt p{margin:0 0 .35em}#d2m-rv .lt p:last-child{margin:0}#d2m-rv .lt ul,#d2m-rv .lt ol{margin:.2em 0;padding-inline-start:1.7em}
@@ -3738,9 +3821,16 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     function layoutEditor(parsed) {
       const L = window.D2M_LAYOUT, base = { ov: wc.manualTexOverride, tex: g.tex }, texParsed = L.parse(ovBody(g.tex) || '');
       const pair = texParsed.ok && texParsed.regions.length === parsed.regions.length && texParsed.pics.length === parsed.pics.length ? texParsed : parsed;
+      // the compiled slide shows tex's pictures: an override naming others (a picture change whose second save failed) takes tex's names
+      const stale = parsed.pics.map((p, i) => [p.id, pair.pics[i].file, p.file]).filter(x => x[1] && x[2] && x[1] !== x[2]);
+      if (stale.length) { base.ov = withBody(base.ov, L.write(parsed, { file: new Map(stale) })); parsed = L.parse(ovBody(base.ov)); backup.widgetCanvas = { ...backup.widgetCanvas, manualTexOverride: base.ov }; }
       const { regions, pics } = parsed, one = pics.length === 1, html0 = Object.fromEntries(regions.map(r => [r.id, L.html(r)]));
-      const fresh = () => ({ text: {}, size: {} });  // size: picture id → [the picture whose opened size counts as 100%, %]
+      const fresh = () => ({ text: {}, size: {}, pic: {} });  // pic: picture id → the library ID put in its place; size: picture id → [the picture whose opened size counts as 100%, %]
       let cur = fresh(), saved = JSON.stringify(cur), past = [], future = [], typing = null, picked = pics[0], only = false;
+      // each picture's widget (by its file), the file names now on the server, the old pictures' bytes, files added and not yet saved
+      const widgetId = {}, files = {}, orig = {}, added = {}, found = {}; let nowTex = base.tex, saves = 0;
+      for (const [i, p] of pics.entries()) { files[p.id] = pair.pics[i].file; const x = p.file && widgets.find(z => z.type === 'image' && z.content && fileName(z.content.src) === files[p.id] && !Object.values(widgetId).includes(z.id)); if (x) widgetId[p.id] = x.id; }
+      const widgetOf = p => widgets.find(z => z.id === widgetId[p.id]), oldId = Object.fromEntries(pics.map(p => { const x = widgetOf(p), m = (x && x.content.metadata) || {}; return [p.id, m.sourceId || p.file || '']; }));
       const keep = () => { past.push(JSON.stringify(cur)); if (past.length > 100) past.shift(); future = []; typing = null; };
       const boxNow = (p, st = cur) => { const s = st.size[p.id]; return s ? L.boxAt(pics.find(x => x.id === s[0]), s[1]) : { k: p.width.k, height: p.height }; };
       const pctNow = (p, st = cur) => { const s = st.size[p.id]; return !s ? 100 : s[0] === p.id ? s[1] : Math.round(100 * boxNow(p, st).height / p.height); };
@@ -3752,12 +3842,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const wrap = document.createElement('div'); wrap.className = 'laywrap';
       wrap.innerHTML = `<div class="laybar"><span class="sz">Picture size ${B('rv-size-minus', '−', 'Smaller')}<b id="rv-size">100%</b>${B('rv-size-plus', '+', 'Larger')}
           <label title="Off: all the slide's pictures keep one size"><input type="checkbox" id="rv-only"> Only this picture</label></span>${B('rv-pic', 'Change picture', 'Put another library picture in its place')}
-          <span class="grow"></span>${B('rv-codeview', 'Edit code', 'Edit this slide as LaTeX code')}</div><div id="rv-lay"></div>`;
+          <span class="grow"></span>${B('rv-codeview', 'Edit code', 'Edit this slide as LaTeX code')}</div><div id="rv-choose"></div><div id="rv-lay"></div>`;
       area.parentNode.insertBefore(wrap, area);
       const lay = q('#rv-lay'); if (/directions\s*=\s*rtl/.test(base.ov)) lay.dir = 'rtl';
-      q('#rv-pic').hidden = true;
       wrap.querySelector('.sz').hidden = !pics.length; q('#rv-only').closest('label').hidden = pics.length < 2;
-      const fileOf = p => { const f = pair.pics[pics.indexOf(p)].file, x = widgets.find(z => z.type === 'image' && z.content && String(z.content.src || '').split('/').pop() === f); return x ? x.content.src : ''; };
       const mk = (cls, ...kids) => { const d = document.createElement('div'); d.className = cls; d.append(...kids); return d; };
       const draw = n => {
         if (n.type === 'region') {
@@ -3772,8 +3860,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         }
         if (n.type === 'pic') {
           const p = pics.find(x => x.id === n.id), d = mk('lp'); d.dataset.pic = p.id; d.tabIndex = 0;
-          if (p.placeholder) d.append(mk('ph', 'Waiting for Graphic')); else { const im = document.createElement('img'); im.alt = ''; im.src = assetUrl(fileOf(p)); d.append(im); }
-          d.onclick = d.onfocus = () => { picked = p; show(); };
+          if (p.placeholder) d.append(mk('ph', 'Waiting for Graphic')); else { const im = document.createElement('img'); im.alt = ''; d.append(im); }
+          d.onclick = d.onfocus = () => { if (picked !== p) q('#rv-choose').innerHTML = ''; picked = p; show(); };
           return d;
         }
         if (n.type === 'row') { const d = mk('lr'); for (const c of n.cols) { const x = mk('lc', ...c.children.map(draw)); x.style.width = c.frac * 100 + '%'; x.style.alignSelf = c.valign === 'c' ? 'center' : 'flex-start'; d.append(x); } return d; }
@@ -3785,14 +3873,20 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         return mk(n.type === 'box' ? 'lb ' + n.style : 'lg ' + n.type, ...n.children.map(draw));
       };
       lay.append(...parsed.tree.map(draw));
+      const showPic = (p, im) => {  // the file on the server, or the picture chosen and not saved yet
+        const c = cur.pic[p.id] || '', s = JSON.parse(saved).pic[p.id] || '', x = widgetOf(p), key = `${c}|${s}|${saves}`; if (im.dataset.key === key) return; im.dataset.key = key;
+        im.src = c === s ? (x ? assetUrl(x.content.src) : '') : c ? found[c].previewUrl : URL.createObjectURL ? URL.createObjectURL(orig[p.id]) : '';
+      };
       function show(texts) {
+        if (!wrap.isConnected) return;  // Edit code is open
         if (texts) for (const r of regions) { const d = lay.querySelector(`[data-region="${r.id}"]`), h = htmlNow(r); if (d.innerHTML !== h) d.innerHTML = h; }
         for (const p of pics) {
           const d = lay.querySelector(`[data-pic="${p.id}"]`), b = boxNow(p), box = d.firstChild;
-          d.classList.toggle('sel', p === picked); box.style.maxWidth = box.className === 'ph' ? '' : b.k * 100 + '%'; box.style.width = box.className === 'ph' ? b.k * 100 + '%' : '';
+          d.classList.toggle('sel', p === picked); if (!p.placeholder) showPic(p, box); box.style.maxWidth = box.className === 'ph' ? '' : b.k * 100 + '%'; box.style.width = box.className === 'ph' ? b.k * 100 + '%' : '';
           box.style[box.className === 'ph' ? 'height' : 'maxHeight'] = `calc(${b.height} / 700 * 100cqw)`;  // the slide's text is about 700pt wide
         }
         if (picked) q('#rv-size').textContent = pctNow(picked) + '%';
+        q('#rv-pic').hidden = !picked || !!picked.placeholder || !widgetId[picked.id];
       }
       show(true);
       const setSize = pct => { keep(); for (const p of only ? [picked] : pics) cur.size[p.id] = [picked.id, pct]; show(); };
@@ -3804,6 +3898,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       };
       q('#rv-size-minus').onclick = () => step(-5); q('#rv-size-plus').onclick = () => step(5);
       q('#rv-only').onchange = () => { only = q('#rv-only').checked; if (!only && pics.some(p => { const a = boxNow(p), b = boxNow(picked); return a.k !== b.k || a.height !== b.height; })) { setSize(pctNow(picked)); msg('All the pictures have one size again. Save & compile to apply it.'); } };
+      q('#rv-pic').onclick = () => { const p = picked; pictureChooser(q('#rv-choose'), x => { keep(); found[x.id] = x; cur.pic[p.id] = x.id; show(); msg('Save & compile puts this picture on the slide, in the same box.'); }); };
       const back = (from, to, word) => { if (!from.length) return msg(`Nothing to ${word}.`); to.push(JSON.stringify(cur)); cur = JSON.parse(from.pop()); typing = null; show(true); };
       const undo = () => back(past, future, 'undo'), redo = () => back(future, past, 'redo');
       q('#rv-undo').onclick = undo; q('#rv-redo').onclick = redo;
@@ -3824,25 +3919,69 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const fake = st => regions.map(r => ({ id: r.id, type: 'text', position: { x: 0, y: 0, width: 0, height: 0 }, content: { html: htmlNow(r, st) } }));
         const sized = pics.map((p, i) => [i, pctNow(p, was) + '%', pctNow(p) + '%', JSON.stringify(boxNow(p, was)) !== JSON.stringify(boxNow(p))]).filter(x => x[3]);
         const together = sized.length > 1 && sized.length === pics.length && new Set(sized.map(x => x[1] + x[2])).size === 1;
-        return [...editChanges(fake(was), fake(cur)), ...(together ? [['resized', 'pictures', sized[0][1], sized[0][2]]] : sized.map(x => ['resized', `picture ${x[0] + 1}`, x[1], x[2]]))];
+        const swaps = pics.map((p, i) => ['picture', `picture ${i + 1}`, was.pic[p.id] || oldId[p.id], cur.pic[p.id] || oldId[p.id]]).filter(x => x[2] !== x[3]);
+        return [...editChanges(fake(was), fake(cur)), ...swaps, ...(together ? [['resized', 'pictures', sized[0][1], sized[0][2]]] : sized.map(x => ['resized', `picture ${x[0] + 1}`, x[1], x[2]]))];
       };
+      // the picture's new file, added once (kept if the compile fails, for the next try): the library's, or the old picture's own bytes
+      async function addFor(p) {
+        const id = cur.pic[p.id] || '', a = added[p.id]; if (a && a.id === id) return a;
+        const x = id ? await addPicture(found[id], sid, slideId) : { ...await uploadPicture(orig[p.id], p.file, sid, slideId), metadata: ((backup.widgetCanvas.widgets || []).find(z => z.id === widgetId[p.id]) || { content: {} }).content.metadata };
+        return added[p.id] = { ...x, id, hash: await blobHash(await pictureBytes(x.src)) };
+      }
+      // what the server has after a save with pictures becomes this window's state
+      const taken = r => { widgets.splice(0, widgets.length, ...r.g.widgetCanvas.widgets); wc.manualTexOverride = r.g.widgetCanvas.manualTexOverride; nowTex = r.g.tex; const now = L.parse(ovBody(nowTex) || ''); if (now.ok && now.pics.length === pics.length) now.pics.forEach((p, i) => { files[pics[i].id] = p.file; }); saves++; };
+      const reopen = e => { q('#rv-save').title = 'Open the slide again first'; noSave = true; msg(`Saved, but the slide could not be read back (${e.message}): open it again from the list before you change anything else.`, true); };
+      let noSave = false;
       q('#rv-save').onclick = async () => {
-        const edits = editsOf(cur), ov = withBody(base.ov, L.write(parsed, edits)), tex = withBody(base.tex, L.write(pair, edits));
-        if (!ov || !tex) return msg('The slide\'s code has an unexpected shape; edit this one in the Session tool.', true);
         q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+        const was = JSON.parse(saved), need = pics.filter(p => (cur.pic[p.id] || '') !== (was.pic[p.id] || '')), before = new Map(), names = { ...files }, next = JSON.parse(JSON.stringify(widgets));
         try {
-          await saveCanvas({ ...wc, widgets, manualTexOverride: ov }, tex, 'saved from the editing window');
-          wc.manualTexOverride = ov; q('#rv-restore').disabled = false;
-          const note = await recordEdits(changesSince(JSON.parse(saved))).catch(() => ''); saved = JSON.stringify(cur);
-          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off. If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+          for (const p of need) {
+            try { const b = await pictureBytes(widgetOf(p).content.src); before.set(widgetId[p.id], b); if (!was.pic[p.id]) orig[p.id] = b; const a = await addFor(p); names[p.id] = a.filename || fileName(a.src); }
+            catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}`; return msg('The picture could not be changed, so nothing was saved. Choose another one, or press Undo.', true); }
+            const k = next.findIndex(z => z.id === widgetId[p.id]); next[k] = withPicture(next[k], added[p.id]);
+          }
+          const edits = editsOf(cur), named = d => ({ ...edits, file: new Map(d.pics.map((p, i) => [p.id, names[pics[i].id], p.file]).filter(x => x[1] && x[2] && x[1] !== x[2])) });
+          const ov = withBody(base.ov, L.write(parsed, named(parsed))), tex = withBody(base.tex, L.write(pair, named(pair))), canvas = { ...wc, widgets: next, manualTexOverride: ov };
+          if (!ov || !tex) return msg('The slide\'s code has an unexpected shape; edit this one in the Session tool.', true);
+          let r = null;
+          if (!need.length) { await saveCanvas(canvas, tex, 'saved from the editing window'); wc.manualTexOverride = ov; nowTex = tex; }
+          else {
+            const old = { canvas: { ...wc, widgets: JSON.parse(JSON.stringify(widgets)) }, tex: nowTex };
+            r = await savePictures({ sid, slideId, canvas, tex, changed: new Map(need.map(p => [widgetId[p.id], added[p.id].hash])), save: saveCanvas, label: 'saved from the editing window, with a changed picture' });
+            for (const p of need) delete added[p.id];  // the save gave the file its place's name
+            q('#rv-restore').disabled = false;
+            if (!r.g) return reopen(r.unread);
+            if (r.wrong) {
+              const p = await putPictures({ sid, slideId, ...old, blobs: before, save: saveCanvas, label: 'put back: a wrong picture came out' }); if (!p.g) return reopen(p.unread);
+              taken(p); for (const x of need) if (was.pic[x.id]) cur.pic[x.id] = was.pic[x.id]; else delete cur.pic[x.id]; show();
+              return msg(p.wrong ? 'The Session tool put a wrong picture on this slide, and it could not be put back: check this slide in the Session tool.' : 'The Session tool put a wrong picture on this slide, so the slide was put back as it was before this save. Your other changes are still here: save them again.', true);
+            }
+            taken(r);
+          }
+          q('#rv-restore').disabled = false;
+          const note = await recordEdits(changesSince(was)).catch(() => ''); saved = JSON.stringify(cur); show();
+          if (r && r.again) return msg(`The picture is on the slide, but the last step failed (${r.again.message}). Press Save & compile once more.`, true);
+          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off.' + (r ? DECK_TOO : '') + (r && r.unread ? ' The picture\'s file could not be checked: look at it too.' : '') + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
         } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
-        finally { q('#rv-save').disabled = false; }
+        finally { q('#rv-save').disabled = noSave; }
       };
       const putBack = q('#rv-restore').onclick;
       q('#rv-restore').onclick = async () => {
-        await putBack();
-        if (!q('#rv-restore').disabled) return;  // not put back
-        wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride;
+        const mine = pics.filter(p => orig[p.id] && JSON.parse(saved).pic[p.id]);
+        if (!mine.length) {
+          await putBack(); if (!q('#rv-restore').disabled) return;  // not put back
+          wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride; nowTex = backup.tex;
+        } else {
+          q('#rv-restore').disabled = q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Putting the slide back, with its old picture…');
+          try {
+            const r = await putPictures({ sid, slideId, canvas: backup.widgetCanvas, tex: backup.tex, blobs: new Map(mine.map(p => [widgetId[p.id], orig[p.id]])), save: saveCanvas, label: 'put back as it was' });
+            if (!r.g) return reopen(r.unread);
+            taken(r); if (r.wrong || r.again) { q('#rv-restore').disabled = false; return msg('The slide\'s words are back, but not every picture is: press Undo save again.', true); }
+            const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); msg('The slide is back as it was when you opened it.' + note);
+          } catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; return msg('Could not put it back.', true); }
+          finally { q('#rv-save').disabled = noSave; }
+        }
         cur = fresh(); saved = JSON.stringify(cur); past = []; future = []; show(true);
       };
       q('#rv-codeview').onclick = () => {

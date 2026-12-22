@@ -67,7 +67,7 @@ async function open(b, { grade = '3', dir, tex } = {}) {
 
   // sizes
   const boxes = t => [...t.matchAll(/includegraphics\[width=([\d.]*)\\linewidth,height=(\d+)pt/g)].map(m => m[1] + '/' + m[2]).join(' ');
-  ok(x.q('#rv-size').textContent === '100%' && x.q('#rv-pic').hidden, 'size starts at 100%');
+  ok(x.q('#rv-size').textContent === '100%' && !x.q('#rv-pic').hidden, 'size starts at 100%');
   x.q('#rv-size-minus').click(); x.q('#rv-size-minus').click(); s = await x.save();
   ok(x.q('#rv-size').textContent === '90%' && boxes(s.tex) === '0.765/216 0.765/216' && boxes(s.widgetCanvas.manualTexOverride) === '0.765/216 0.765/216', 'smaller: both pictures, one box', boxes(s.tex));
   x.pics()[1].click(); x.q('#rv-only').click(); x.q('#rv-size-minus').click(); s = await x.save();
