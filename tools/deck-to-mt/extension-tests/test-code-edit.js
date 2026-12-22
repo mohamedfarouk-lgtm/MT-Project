@@ -34,7 +34,7 @@ const wait = async (f, n = 200) => { for (let i = 0; i < n && !f(); i++) await n
     return J({});
   };
   w.localStorage.setItem('session-builder.last-active-session-id', SID);
-  for (const f of ['sat-editor.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+  for (const f of ['sat-editor.js', 'layout-parts.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
   const R = w.document.getElementById('d2m-host').shadowRoot;
   R.getElementById('d2m-review').click();
   await wait(() => R.querySelector('#d2m-rv .item'));

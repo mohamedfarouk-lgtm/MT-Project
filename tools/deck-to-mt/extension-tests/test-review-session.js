@@ -23,7 +23,7 @@ async function open(runs) {
   };
   w.localStorage.setItem('session-builder.last-active-session-id', OLD);
   if (runs) w.localStorage.setItem('d2m-runs', JSON.stringify(runs));
-  for (const f of ['sat-editor.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+  for (const f of ['sat-editor.js', 'layout-parts.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
   const R = w.document.getElementById('d2m-host').shadowRoot;
   R.getElementById('d2m-review').click();
   for (let i = 0; i < 100 && !R.querySelector('#d2m-rv .item'); i++) await new Promise(r => setTimeout(r, 10));

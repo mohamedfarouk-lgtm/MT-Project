@@ -26,7 +26,7 @@ const T0 = Date.now();
 
 const FRAME_SRC = '/session-authoring-tool/api/auth/session';
 const ENGINE_SRC = fs.readFileSync(path.join(extDir, 'engine.js'), 'utf8');
-const ENGINE = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'].filter(f => fs.existsSync(path.join(extDir, f))).map(f => fs.readFileSync(path.join(extDir, f), 'utf8'));
+const ENGINE = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js'].filter(f => fs.existsSync(path.join(extDir, f))).map(f => fs.readFileSync(path.join(extDir, f), 'utf8'));
 const mtZip = fs.readFileSync(path.join(__dirname, '../../mt-validation/data/input/issue/132175607851_mt.zip'));
 const link = id => `https://docs.google.com/presentation/d/${id}/edit`;
 const SID_NATIVE = '111122223333';  // the session ID on the fixtures' title slides

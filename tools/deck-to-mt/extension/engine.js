@@ -3722,6 +3722,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       };
     }
   }
+  if (window.D2M_LAYOUT) window.D2M_LAYOUT.use({ inlineTex, TEX_PALETTE });  // v1.39.0 layout-parts.js reads and writes layout slides' code
   $('d2m-review').onclick = () => openReview().catch(e => log(esc(e.message), 'err'));
 
   /* ---------- main flow ---------- */
