@@ -101,5 +101,7 @@ node tools/deck-to-mt/extension-tests/test-graphics.js tools/deck-to-mt/extensio
 node tools/deck-to-mt/extension-tests/test-batch.js tools/deck-to-mt/extension   # batch page (Phase 2): rows, missing/duplicate session ID, draft choice, Clear confirm clears nothing
 node tools/deck-to-mt/extension-tests/test-build-all.js tools/deck-to-mt/extension   # Build all (Phase 3): parallel decks, one OK per live step type, status column, label table; v1.37.0: Download MT package per exported deck
 GFX=1 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # Graphics status… button end to end (v1.34)
+DECK=deck-update.pptx MMT_SHAPES=real node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # section rules on a deck with update tags (v1.37.4); also DECK=deck-new.pptx, deck-question-alt.pptx
+CONTINUE=1 DECK_LATER=deck-new.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Questions in the session'   # a question added after the build (v1.37.4)
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.37.3, single sessions and batches)
+/* Deck → MT  (v1.37.4, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -144,6 +144,8 @@
  * v1.8: multi-part questions (BASE.1 … BASE.n, one slide per part) become one question; line breaks inside a paragraph are kept.
  * v1.7: a slide with only question_id + question_role is an existing question.
  * v1.6: picture IDs are read from the deck's comments by the script itself (no comments page to run).
+ * v1.37.4: the deck check's section rules (worksheet count, examples, MCQ share) run on decks with question_status: update and
+ *       new questions too, and name the White-Glove rows; Continue creates questions added after the build; a reused new01 is new.
  */
 (async () => {
   'use strict';
@@ -249,7 +251,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.37.3';
+  const VERSION = 'v1.37.4';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2269,11 +2271,19 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // Each route checks that the answer has the shape MMT reads; if not, the check is "not checked" (never a false issue).
   // A wrong shape answers 404 so MMT doesn't retry with waits; the results are then cleaned (see validatePackage / validateDeckMmt).
   async function mmtQuestion(id) {
+    const own = deckStandIns.get(id);
+    if (own) {
+      const type = questionTypes(own), parts = questionCount([own]);
+      while (type.length && type.length < parts) type.push(type[type.length - 1]);  // a part without its own type: line has the one before it
+      return { q: { question_id: id, type, number_of_parts: parts, section_id: own.sec && own.sec.sectionId } };
+    }
     const j = await api(`/fetch-parent-question/${id}`, undefined, QAT).catch(e => { if (e.status === 404) return null; throw e; });
     const q = j && (isObj(j.data) ? j.data : j);
     if (!q || (!q.section_id && !q.type && !q.question_id)) return { notFound: true };
     const m = mmtQuestionFromQat(q);
     if (!Array.isArray(m.type) || !m.type.length) return { bad: true, sample: j };
+    const upd = deckUpdates.get(id), types = upd ? questionTypes(upd) : [];
+    if (types.length === m.type.length) m.type = types;  // the types it will have once its update is published
     return { q: { question_id: id, ...m } };
   }
   // The Session tool gives the session details flat (seen 2026-12-03: grade "3", term "1", language "en", subject "English", country "eg");
@@ -2319,7 +2329,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         if (!d) return { notFound: true };
         if (!Array.isArray(d.question_ids)) return { bad: true, sample: d };
         if (!d.question_ids.length) mmtApi.emptyLists.add(m[1]);  // the Questions tool gives an empty list (see mmtSectionLists)
-        return { body: d }; } },
+        const own = [...deckStandIns].filter(([, q]) => q.sec && q.sec.sectionId === m[1]).map(([id]) => id);
+        return { body: own.length && d.question_ids.length ? { ...d, question_ids: [...d.question_ids, ...own] } : d }; } },
     // QMS question (MMT: qms-api.nagwa.com/v1/questions/{id}) — the Questions tool's fetch-parent-question
     { kind: 'question', re: /^https:\/\/qms-api\.nagwa\.com\/v1\/questions\/(\d{12})$/,
       get: async m => { const r = await mmtQuestion(m[1]); return r.q ? { body: r.q } : r; } },
@@ -2365,6 +2376,44 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   let deckUpdateSlides = null;
   // slides of new questions (temporary IDs like new01, created in QMS by the run)
   let deckNewSlides = null;
+  // v1.37.4 MMT stops at its first look at the tags on a question_status: update slide, so its section rules (worksheet count,
+  // examples, MCQ share) never ran and the check still said PASSED (EG G9 T2 S03: refused only at Export). MMT now reads a copy of
+  // the deck without the question_status lines and with a 12-digit stand-in for each temporary ID; the deck itself is not changed.
+  let deckStandIns = new Map();  // stand-in ID → the new question (answered from the deck, never looked up in QMS)
+  let deckUpdates = new Map();   // question ID → the question with its updated text
+  const questionTypes = q => [...String(q.text || '').matchAll(/^type\s*:\s*([\w-]+)/gim)].map(m => m[1].toLowerCase());
+  async function deckForMmt(bytes) {
+    const JSZip = window.JSZip, standIn = new Map([...deckStandIns].map(([id, q]) => [q.tmp, id]));
+    if (!JSZip || (!standIn.size && !(deckUpdateSlides && deckUpdateSlides.size))) return bytes;
+    const zip = await JSZip.loadAsync(bytes), A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+    for (const name of Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))) {
+      const xml = await zip.file(name).async('string');
+      if (!/question_(status|id)\s*:/i.test(xml.replace(/<[^>]+>/g, ''))) continue;
+      const doc = new DOMParser().parseFromString(xml, 'application/xml'); let changed = false;
+      for (const p of [...doc.getElementsByTagNameNS(A, 'p')]) {
+        const lines = [{ br: null, ts: [] }];  // a paragraph's lines: soft breaks (a:br) split it
+        for (const c of [...p.childNodes]) {
+          if (c.localName === 'br') lines.push({ br: c, ts: [] });
+          else if (c.localName === 'r' || c.localName === 'fld') lines[lines.length - 1].ts.push(...c.getElementsByTagNameNS(A, 't'));
+        }
+        for (const { br, ts } of lines) {
+          const text = ts.map(t => t.textContent).join('');
+          if (/^\s*question_status\s*:/i.test(text)) { ts.forEach(t => { t.textContent = ''; }); if (br) br.remove(); changed = true; continue; }
+          const m = /^(\s*question_id\s*:\s*)(.+?)(\.\d{1,2})?\s*$/i.exec(text);
+          if (m && standIn.has(m[2])) { ts.forEach((t, i) => { t.textContent = i ? '' : m[1] + standIn.get(m[2]) + (m[3] || ''); }); changed = true; }
+        }
+      }
+      if (changed) zip.file(name, new XMLSerializer().serializeToString(doc));
+    }
+    return zip.generateAsync({ type: 'uint8array' });
+  }
+  // The White-Glove Queue (skipping_validations sheet): the rows that would excuse these issues, once the exception is approved
+  function whiteGloveNote(errs, sid, after = '') {
+    const rows = new Set();
+    for (const e of errs) for (const m of String(e).matchAll(/section (\d{12}): (worksheet has \d+ question|regular section must have a worksheet|missing at least two (example|interactive_example) question)/g))
+      rows.add(`${m[1]} | ${m[3] === 'example' ? 'no_examples' : m[3] ? 'no_interactive_examples' : 'free_worksheet_question_count'}`);
+    if (rows.size) log(`Export will be refused for these sections. Add what is missing to the deck, or, if the exception is approved (a writing section, for example), add to <a href="https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/edit" target="_blank" rel="noopener">The White-Glove Queue</a> (metasession_id | section_id | permission_tag): ${[...rows].map(r => `<b class="mono">${esc(sid)} | ${r}</b>`).join(' · ')}.${after}`, 'warn');
+  }
   // v1.34.3 slides with a layout: line (Maria's layout tags) that the tool read as slides: MMT doesn't know the tag and reads
   // the slide_id as “new” + the layout line, so it reports the slide_id missing or malformed there (EG G6 S02 slide 11)
   let deckLayoutSlides = null;
@@ -2555,14 +2604,15 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     return counts;
   }
-  async function validateDeckMmt(slides) {
+  async function validateDeckMmt(slides, sid = '') {
     if (!window.MMTValidate) { log(`The MMT validations are not loaded. Reload the page and ${HOW} again.`, 'err'); return null; }
     if (!slides.pptx) return null;
     mmtReset();
     const line = log('Checking the deck with the MMT tool\'s rules…');
     const sk = await loadSkips();
-    const r = await window.MMTValidate.validateDeck(slides.pptx, { name: slides.title || '', fetchFn: mmtFetch, permissionRows: sk.rows || null, log: (...a) => console.debug('[MMT]', ...a) });
+    const r = await window.MMTValidate.validateDeck(await deckForMmt(slides.pptx), { name: slides.title || '', fetchFn: mmtFetch, permissionRows: sk.rows || null, log: (...a) => console.debug('[MMT]', ...a) });
     line.remove();
+    for (const k of Object.keys(r)) if (Array.isArray(r[k])) r[k] = r[k].map(e => typeof e === 'string' ? e.replace(/\b0{9}\d{3}\b/g, id => deckStandIns.has(id) ? deckStandIns.get(id).tmp : id) : e);
     // what depends on an API answer that couldn't be used is "not checked", not an issue
     if (mmtUnusable(['questions-metadata']).length && r.missingQuestionErrors.length) {
       log(`Not checked: whether ${r.missingQuestionErrors.length} question(s) exist in QMS (and so the package XML, which MMT only builds when none are missing).`, 'warn');
@@ -2600,6 +2650,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const verdict = !r.passed ? `${n} issue(s)` : r.notChecked ? 'NOT CHECKED' : 'PASSED';
     log(`Deck check (MMT rules, deck name “${esc(r.pptxName.replace(/\.pptx$/, ''))}”): ${verdict}`, !r.passed ? 'err' : r.notChecked ? 'warn' : 'ok');
     showIssues('deck', groups);
+    whiteGloveNote([...r.csvErrors, ...r.sectionErrors, ...r.xmlOutputErrors], r.metasessionId || sid, ' This check reads the sheet again after 10 minutes, or when the page is reloaded.');
     mmtSectionListNote(); mmtApiReport(); skipsNote();
     const rows = groups.flatMap(([stage, errs, kind]) => errs.map(m => ({ stage: stage + (kind ? ' (warning)' : ''), message: m })));
     if (rows.length) csvLink(`${r.metasessionId || 'deck'}_deck_check.csv`, rows);
@@ -3898,11 +3949,19 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (d?.status === 'exported' || runsGet()[r.sid]?.exported) return 'the Session tool shows this session as exported already.';
     if (!d || d.kind === 'none') return 'this session has no draft any more: build it again with Build all.';
     if (!['built','part-built'].includes(d.kind)) return "the draft doesn't match this deck: check the session in the Session tool.";
+    // v1.37.4 Continue batch only fetches Graphic's pictures and exports; a question added since is created with Continue… or Build all
+    if (d.news) return 'the deck has ' + d.news + ' new question(s) or part(s) that are not in QMS yet: use Continue… for this deck, or its Continue choice in Build all.';
     return '';
   }
+  // v1.37.4 The IDs this browser remembers for temporary IDs (new01 → …). One whose question already has its real ID in the deck is
+  // left out: its new01 was written back, so a new01 in the deck now is another question, added since (EG G9 T2 S03 slide 27).
+  function rememberedIds(saved, items) {
+    const inDeck = new Set(items.filter(q => q.kind === 'q' && q.id).map(q => String(q.id)));
+    return Object.fromEntries(Object.entries(saved || {}).filter(([, v]) => v && !inDeck.has(String(v.id))));
+  }
   function continuationQuestions(r) {
-    const saved = JSON.parse(localStorage.getItem('d2m-ids:' + r.sid + ':' + deckIdOf(r.url)) || '{}');
-    const jobs = new Map(Object.values(saved).filter(x => x?.id).map(x => [String(x.id),String(x.jobId || '')]));
+    const all = JSON.parse(localStorage.getItem('d2m-ids:' + r.sid + ':' + deckIdOf(r.url)) || '{}'), saved = rememberedIds(all, r.pl.items);
+    const jobs = new Map(Object.values(all).filter(x => x?.id).map(x => [String(x.id),String(x.jobId || '')]));
     const questions = new Map();
     for (const q of r.pl.items.filter(x => x.kind === 'q')) {
       const id = String(q.id || saved[q.tmp]?.id || '');
@@ -4247,7 +4306,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   // The session's draft and whether it was built from this deck (D-11), with the same rule as run() (read only; run() is not
   // changed): a question's ID is its deck ID, else the ID this browser remembers for its temporary ID, else its 12-digit
-  // temporary ID if QMS already has it. From this deck = no new question left, no more slides than the deck, no question that
+  // temporary ID if QMS already has it. From this deck = no new question left (or, v1.37.4, some of the deck's questions already in it), no more slides than the deck, no question that
   // isn't in the deck. Known difference: run() also leaves out questions it finds blocked during the run (not in QMS / wrong
   // subject), which only the run itself knows. Build checks again before it changes anything, so this is never unsafe.
   async function draftMatch(sid, pl, url) {
@@ -4256,6 +4315,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const items = (s && s.items) || [];
     if (!items.length) return { kind: 'none' };  // run() treats an empty draft as a new one
     let mem = {}; try { mem = JSON.parse(localStorage.getItem(`d2m-ids:${sid}:${deckIdOf(url)}`) || '{}') || {}; } catch (e) { mem = {}; }
+    mem = rememberedIds(mem, pl.items);
     const qs = pl.items.filter(i => i.kind === 'q'), sl = pl.items.filter(i => i.kind === 's');
     const ids = [];  // a copy: the plan's questions are never changed here
     for (const q of qs) {
@@ -4267,12 +4327,12 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const inSess = new Set(items.filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));
     const slidesIn = items.filter(x => x.kind === 'slide').length, foreign = [...inSess].filter(id => id && !deckSet.has(id));
     const qIn = deckQs.filter(id => inSess.has(id)).length;
-    const fromDeck = newCount === 0 && slidesIn <= sl.length && !foreign.length;
-    return { kind: fromDeck ? (qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built') : 'other',
-      slidesIn, slides: sl.length, qIn, qs: deckQs.length, items: items.length, status: s.status || '', by: s.updatedBy || s.createdBy || '', updatedAt: s.updatedAt || '' };
+    const fromDeck = (newCount === 0 || qIn > 0) && slidesIn <= sl.length && !foreign.length;
+    return { kind: fromDeck ? (!newCount && qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built') : 'other',
+      slidesIn, slides: sl.length, qIn, qs: deckQs.length, news: newCount, items: items.length, status: s.status || '', by: s.updatedBy || s.createdBy || '', updatedAt: s.updatedAt || '' };
   }
   const draftText = d => !d ? '' : (d.kind === 'none' ? 'Draft: none' : d.kind === 'unknown' ? 'Draft: couldn\'t look it up'
-    : d.kind === 'other' ? `Draft: from something else (${d.items} items)` : `Draft: ${d.kind} ${d.slidesIn}/${d.slides} slides, ${d.qIn}/${d.qs} questions`)
+    : d.kind === 'other' ? `Draft: from something else (${d.items} items)` : `Draft: ${d.kind} ${d.slidesIn}/${d.slides} slides, ${d.qIn}/${d.qs} questions${d.news ? `, ${d.news} new` : ''}`)
     + (d.status === 'exported' ? ' · exported' : '');
   // D-12: what can be done with each draft; Skip is always the first and the default
   const CHOICES = { 'part-built': ['skip', 'continue', 'clear'], built: ['skip', 'continue', 'clear'], other: ['skip', 'clear'], unknown: ['skip'] };
@@ -5386,10 +5446,13 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     // the deck against the MMT tool's rules, before anything changes
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
+    deckUpdates = new Map(pl.items.filter(i => i.kind === 'q' && i.update && i.text).map(q => [q.id, q]));
+    deckStandIns = new Map(pl.items.filter(i => i.kind === 'q' && i.tmp && !/^\d{12}$/.test(i.tmp)).map((q, k) => [String(k + 1).padStart(12, '0'), q]));
     deckNewSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.tmp).flatMap(i => i.slides));
     { const asSlide = new Set(pl.items.filter(i => i.kind === 's').map(i => i.n));
       deckLayoutSlides = new Set(slides.filter(x => asSlide.has(x.n) && x.shapes.flat().some(p => /^\s*layout\s*:/im.test(p.text))).map(x => x.n)); }
-    const deckCheck = await validateDeckMmt(slides).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
+    const deckCheck = await validateDeckMmt(slides, sid).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
+    deckStandIns = new Map(); deckUpdates = new Map();  // for the deck check only: the package after Export is checked against QMS itself
     if (deckCheck) for (const k of ['pptxErrors', 'csvErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors']) for (const e of (deckCheck[k] || [])) if (!/could not (fetch|read|load)|not checked|\bAPI\b|HTTP \d/i.test(e)) wr(slideOf(e), `MMT check: ${e}`);
     if (deckCheck && !deckCheck.passed && !dry &&
       !await checkpoint('Deck checked with the MMT rules: issues found (above).', 'build anyway, or stop and fix the deck first', 'build anyway', 'Nothing was changed. Fix the deck, then press Read deck again.')) return;
@@ -5399,6 +5462,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     // 1) questions this browser already sent to QMS for this deck + session reuse their real IDs;
     let remembered = {};
     try { remembered = JSON.parse(localStorage.getItem(`d2m-ids:${sid}:${deckIdOf(url)}`) || '{}'); } catch (e) { remembered = {}; }
+    { const all = remembered; remembered = rememberedIds(all, qs);
+      const again = qs.filter(q => !q.id && q.tmp && all[q.tmp] && !remembered[q.tmp]);
+      if (again.length) log(`${again.map(q => `<span class="mono">${esc(q.tmp)}</span> (slide ${q.n}) was the name of question <b class="mono">${esc(all[q.tmp].id)}</b> in an earlier run, which is already in the deck with its real ID`).join('; ')}. So ${again.length > 1 ? 'these are new questions' : 'this is a new question'} and will be created in QMS.`, 'warn'); }
     for (const q of qs) if (!q.id && q.tmp && remembered[q.tmp]) { q.id = remembered[q.tmp].id; q.fromMemory = remembered[q.tmp]; }
     const reused = qs.filter(q => q.fromMemory);
     if (reused.length) log(`${reused.length} question(s) were already sent to QMS by an earlier run, so they are reused, not created again: ${reused.map(q => `<span class="mono">${esc(q.tmp)}</span> → <b class="mono">${q.id}</b>`).join(' · ')}.`, 'ok');
@@ -5643,11 +5709,12 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       // Built (fully or part-way) from this deck by an earlier run: slides are built in deck order (their relative order
       // stays the same after the order save), so the session's slides are the deck's first N explanation slides.
       // Every later step checks first, so continuing does only what is missing (slides, questions, order & notes, title, Export).
-      if (newQs.length || slidesIn > sl.length || foreign.length)
-        throw new Error(`Session ${sid} already has ${sess.items.length} item(s), and they don't match this deck (${slidesIn} slide(s) for ${sl.length} in the deck${foreign.length ? `; questions not in this deck: ${foreign.slice(0, 5).join(', ')}` : ''}${newQs.length ? `; the deck still has ${newQs.length} new question(s)` : ''}). Press “Clear draft…” in this panel (or Clear Draft in the tool) first, or pick another session.`);
       const qIn = deckQs.filter(id => inSess.has(id)).length;
-      if (!await checkpoint(`found session ${sid} already ${qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built'} from this deck: ${slidesIn} of ${sl.length} slide(s), ${qIn} of ${deckQs.length} question(s).`,
-        'continue it: build only the missing slides, add only the missing questions, save the order and teacher notes, set the title, then Export. Nothing is done twice.',
+      // v1.37.4 new questions are fine when the session is clearly this deck's (it has some of its questions, and none from elsewhere)
+      if ((newQs.length && !qIn) || slidesIn > sl.length || foreign.length)
+        throw new Error(`Session ${sid} already has ${sess.items.length} item(s), and they don't match this deck (${slidesIn} slide(s) for ${sl.length} in the deck${foreign.length ? `; questions not in this deck: ${foreign.slice(0, 5).join(', ')}` : ''}${newQs.length ? `; the deck still has ${newQs.length} new question(s)` : ''}). Press “Clear draft…” in this panel (or Clear Draft in the tool) first, or pick another session.`);
+      if (!await checkpoint(`found session ${sid} already ${!newQs.length && qIn === deckQs.length && slidesIn === sl.length ? 'built' : 'part-built'} from this deck: ${slidesIn} of ${sl.length} slide(s), ${qIn} of ${deckQs.length} question(s).${newQs.length ? ` ${newQs.length} new question(s) in the deck are not in QMS yet: ${newQs.map(q => `<span class="mono">${esc(q.tmp)}</span> (slide ${q.n})`).join(', ')}.` : ''}`,
+        (newQs.length ? 'prepare the new question(s) in the Questions tool (it asks before sending), then ' : '') + 'continue it: build only the missing slides, add only the missing questions, save the order and teacher notes, set the title, then Export. Nothing is done twice.',
         'continue this session', 'Nothing was changed.')) return;
       sl.slice(0, slidesIn).forEach((s, k) => { s.slideId = slideItems[k].slideId; });
     }
@@ -6362,7 +6429,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     function rememberIds(pairs, jobId) {
       try {
         const k = `d2m-ids:${sid}:${deckIdOf(url)}`, m = JSON.parse(localStorage.getItem(k) || '{}');
-        for (const [tmp, id] of pairs) m[tmp] = { id, jobId, at: new Date().toISOString() };
+        for (const [tmp, id] of pairs) {
+          if (m[tmp] && m[tmp].id !== id) m[`${tmp}#${m[tmp].id}`] = m[tmp];  // the name was used before: keep that question's ID and job too
+          m[tmp] = { id, jobId, at: new Date().toISOString() };
+        }
         localStorage.setItem(k, JSON.stringify(m));
       } catch (e) { /* storage blocked: the deck write-back and CSV still record them */ }
     }
@@ -6527,6 +6597,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const ux = r.rd.uxSummary || {};
       log(`Ready to export: ${ux.compileSlides || 0} slide(s) to compile, ${ux.questionsReferenced || 0} question(s), ${(r.rd.blockers || []).length} blocker(s).`, 'h');
       (r.rd.validationWarnings || []).forEach(w => log('Session tool (warning, Export still allowed): ' + esc(w.message || JSON.stringify(w)), 'warn'));
+      whiteGloveNote((r.rd.blockers || []).map(blockerText), sid, ' Then press Retry. The Session tool decides; if it still refuses, ask its maintainers.');
       if ((r.rd.blockers || []).length) throw new Error('Session tool blocker(s): ' + r.rd.blockers.map(blockerText).join(' · ').replace(/\.$/, '') +
         (r.rd.blockers.some(b => /asset is missing/i.test((b.safeDiagnostics || []).join(' '))) ? '. This is usually a Graphic placeholder still waiting for the graphics team: put the picture in it (or replace it) in the Session tool.' : ''));
       return r.rd;

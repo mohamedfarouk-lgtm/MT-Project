@@ -697,7 +697,7 @@ function engineLabels(src) {
     for (const [i,mode] of modes.entries()) {
       const sid = String(700000000001+i), id = ID1+i, tag = 'S0'+(i+1), url = link(id);
       ids.push(sid); links.push(url);
-      decks[id] = await swap(fx(['A','B'].includes(mode) ? 'deck-new.pptx' : 'deck.pptx'),sid,tag);
+      decks[id] = await swap(fx(['A','B','added'].includes(mode) ? 'deck-new.pptx' : 'deck.pptx'),sid,tag);
       const items = [{kind:'slide',slideId}];
       if (['A','B','C','fail','bad'].includes(mode)) {
         const qid = ['A','B'].includes(mode) ? '555500000001' : '777788889999';
@@ -706,6 +706,7 @@ function engineLabels(src) {
         delete sim.Q[qid];
         if (mode==='fail') sim.qmsFailure = qid;
       }
+      if (mode==='added') items.push({kind:'question',questionId:'777788889999',role:'example'});
       seed[sid] = {items:mode==='empty'?[]:items,status:mode==='exported'?'exported':'draft'};
       if (mode!=='paste') records[sid] = {deck:url,deckName:tag,outcome:'waiting for Graphic',at:Date.now()-i*10000,
         graphicSent:mode==='lost'?null:1,graphicSlides:['fetch','failed','pending','fetched','recompile'].includes(mode)?[slideId]:[],graphicFetched:mode==='fetched'?2:null};
@@ -776,6 +777,10 @@ function engineLabels(src) {
     b.okBlock('export').querySelector('button').click(); await b.until(b.ended);
     ok(b.cell(1).startsWith('Exported') && b.posts().filter(x=>x.line.includes('new-session/export')).length===1,'one simulated export after approval');
 
+  }));
+  await step('CONT added question',()=>continuation(['added'],async b=>{
+    await b.until(b.ended);
+    ok(b.cell(1)==='Stopped: not started' && /1 new question.*not in QMS yet: use Continue…/.test(b.detail(1)) && !b.posts().length,'v1.37.4: Continue batch leaves a deck with a question added since alone, and says what to use',[b.cell(1),b.detail(1)]);
   }));
   for (const mode of ['A','B','C','bad','fail']) await step('CONT QMS '+mode,()=>continuation([mode],async b=>{
     if (mode==='fail') {
@@ -1412,6 +1417,24 @@ function engineLabels(src) {
     if (o.mark === undefined) return ok(false, 'Continue row: Build all was pressed', o.gate);
     ok(o.prompts[1].has('Continue: continue this session'), 'Continue row: the deck reached “Continue: continue this session” and the batch answered it', [...o.prompts[1]]);
     ok(o.final[0].startsWith('Exported – package ') && o.logs[0].some(l => /^found session .*part-built from this deck/i.test(l) || /part-built/.test(l)), 'Continue row: the deck finishes (Exported) from its part-built draft', [o.final[0], o.details[0]]);
+  });
+  await step('Continue row, question added since', async () => {  // v1.37.4 (EG G9 T2 S03): new01 is the name of a question already in the deck with its real ID
+    const old = await deckQids(fx('deck.pptx')), NSL = await deckSlides(fx('deck.pptx'));
+    const built = [...Array.from({ length: NSL }, (_, i) => ({ kind: 'slide', slideId: 'SLD9000001' + String(i).padStart(2, '0') })), ...old.map(q => ({ kind: 'question', questionId: q, role: 'practice' }))];
+    const b = await trio(['deck-new', 'deck'], { [SID_1]: { items: built }, [SID_2]: { items: built.slice(0, 1) } });
+    b.w.localStorage.setItem('d2m-ids:' + SID_1 + ':' + ID1, JSON.stringify({ new01: { id: old[0], jobId: 'oldjob' } }));
+    b.q('#bt-read').click(); await waitUntil(() => !b.q('#bt-read').disabled && b.q('#bt-table tr[data-k="1"] .bt-draft'), 15000);
+    const draft = b.q('#bt-table tr[data-k="1"] .bt-draft').textContent;
+    await b.checkAll([1, 2]); b.tickAll();
+    ok(/^Draft: part-built .*, 1 new/.test(draft) && b.choose(1, 'continue') && b.choose(2, 'skip'), 'the draft is this deck\'s, with 1 new question, and Continue is offered', draft);
+    const from = b.all.length, sends = () => b.all.slice(from).filter(c => /^POST .*qms-jobs/.test(c.line)).length, exports = () => b.all.slice(from).filter(c => /^POST SAT\/new-session\/export /.test(c.line + ' ')).length;
+    b.buildBtn().click();
+    const asked = await waitUntil(() => b.okBlock('send'), 60000);
+    ok(asked && !sends() && !exports(), 'it waits for the Send to QMS OK before anything is sent', [asked, sends(), exports()]);
+    await b.drive(90000);
+    const items = b.sim.S[SID_1].sess.items.filter(x => x.kind === 'question').map(x => x.questionId), added = items.filter(x => !old.includes(x));
+    ok(b.cell(1).startsWith('Exported') && added.length === 1 && items.length === old.length + 1 && sends() === 1 && b.sim.S[SID_1].sess.items.filter(x => x.kind === 'slide').length === NSL,
+      'only the added question is created and added, nothing twice, then exported', [b.cell(1), b.detail(1), items, sends()]);
   });
   await step('fetch images', async () => {
     const o = await runF();

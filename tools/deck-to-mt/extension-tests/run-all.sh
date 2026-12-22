@@ -55,6 +55,8 @@ TOOL_RELEASE="$(grep -oE 'release: "[^"]+"' $E/sat-editor.js | cut -d'"' -f2)" r
 DECK=deck-report.pptx EXPECT_REPORT='^9: Unknown tag @GUILDELINES → Did you mean @GUIDELINES|^9: Tag GRAPHIC_NOTE written without its @|^10: .*Bobby|^10: question new05: the audio_script is not inside @STEM|^10: question new05: write audio_script: \(not audi_script:\)|^11: A picture has no ID or link' run node $T/test-run.js $E --dry
 DECK=deck.pptx EXPECT_REPORT=none run node $T/test-run.js $E --dry
 DECK=deck-update.pptx CONTINUE=1 run node $T/test-run.js $E --stop-when '^Slide [0-9]+ \(1/'   # v1.31.3: published updates not published again
+for d in deck-update deck-new deck-question-alt; do DECK=$d.pptx MMT_SHAPES=real run node $T/test-run.js $E --dry; done   # v1.37.4: the section rules run on decks with update tags / new questions, multi-part ones too
+CONTINUE=1 DECK_LATER=deck-new.pptx run node $T/test-run.js $E --stop-when '^Questions in the session'   # v1.37.4: a question added after the build, its new01 used before
 [ -n "$EXTRA_RUNS" ] && eval "$EXTRA_RUNS"
 run node $T/test-background.js $E
 run node $T/test-userscript.js $U

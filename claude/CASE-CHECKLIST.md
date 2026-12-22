@@ -92,6 +92,8 @@ Two input modes are kept in the script: **Deck → MT** (Google Slides) and **Dr
 | 82 | **Words on a layout-template slide can't be edited in Check & edit slides** (“TeX override written in the Session tool”; phonics_list, G3 T2 S02 slides 6–9) | **Built (v1.37.2)**: opens as its code; words saved, layout and pictures kept | `test-code-edit.js` | offline, not run in Chrome | |
 | 83 | **Batch: download each exported deck's PDF** | **Built (v1.37.3)**: Download PDF next to Download MT package in each exported row | `test-build-all.js` | offline, not run in Chrome | |
 | 84 | **Questions on a section's slides that QMS keeps in another section** (not named outside Full Curriculum; Temp line gave only section IDs) | **Built (v1.37.3)**: named with slide in every session type; Temp line lists its questions | `COURSE_TYPE='Exam Models'` (`deck.pptx`, `deck-two.pptx`) | offline, not run in Chrome | |
+| 85 | **Section below the minimum practice questions / examples, deck check PASSED, Export refused** (writing section; deck with `question_status: update`) | **Built (v1.37.4)**: checked before building, with the White-Glove rows to add if approved | `DECK=deck-update.pptx MMT_SHAPES=real … --dry`, `DECK=deck-new.pptx …` | offline, not run in Chrome | G9 T2 S03 254163481839; whether the Session tool reads the sheet is unconfirmed |
+| 86 | **Question added to the deck after the build, with a temporary ID used before** (`new01`) | **Built (v1.37.4)**: a new question; Continue creates it and adds only what is missing | `CONTINUE=1 DECK_LATER=deck-new.pptx …` | offline, not run in Chrome | G9 T2 S03 slide 27 |
 | 46 | **Question IDs not found in QMS / not in the same subject** | Handled (stops, names them) | — | S21 dry run: none | |
 
 ## How to update

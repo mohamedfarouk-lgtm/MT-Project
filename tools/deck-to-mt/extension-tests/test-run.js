@@ -18,7 +18,7 @@ const extDir = path.resolve(userscript ? path.join(__dirname, '../extension') : 
 const dry = process.argv.includes('--dry');
 const outIdx = process.argv.indexOf('--out'), outFile = outIdx > 0 ? process.argv[outIdx + 1] : null;
 const stopIdx = process.argv.indexOf('--stop-when'), stopWhen = stopIdx > 0 ? new RegExp(process.argv[stopIdx + 1]) : null;  // press ■ Stop when a log line matches
-const deckBytes = fs.readFileSync(path.join(__dirname, 'fixtures', process.env.DECK || 'deck.pptx'));  // DECK=deck-more.pptx: picture + two-part question
+let deckBytes = fs.readFileSync(path.join(__dirname, 'fixtures', process.env.DECK || 'deck.pptx'));  // DECK=deck-more.pptx: picture + two-part question
 const mtZip = fs.readFileSync(path.join(__dirname, '../../mt-validation/data/input/issue/132175607851_mt.zip'));
 
 const SID = '111122223333', SEC = '444455556666', OTHER = '555566667777';
@@ -38,6 +38,7 @@ function route(method, p, body) {
   const bump = () => { sess.revision++; };
   if (P === 'SAT/auth/session') return { ok: true, user: { email: 'tester@nagwa.com' } };
   if (P === 'QAT/session-tags') return {};
+  if (P === 'QAT/qms-jobs/JOBLATE') return { job: { job_status: 'completed', job_status_payload: { questions: qmsJob.map(id => ({ id, status: 'passed' })) } } };
   if (P === 'SAT/session-metadata') {  // MMT_SHAPES=1: the MMT deck check's read (the 2nd) gets MMT's nested shape, so the deck rules really run
     metaReads++;
     // MMT_SHAPES=real: the layout the Session tool really sends (sample from a Chrome run, 2026-12-03; session id/title changed to the test session)
@@ -234,7 +235,7 @@ if (userscript) {
   w.eval(fs.readFileSync(userscript, 'utf8'));
   w.document.querySelector('#d2m-launcher').shadowRoot.querySelector('#go').click();
 } else {
-  if (process.env.PNG_UPLOAD) {
+  if (process.env.PNG_UPLOAD || process.env.DECK_LATER) {
     // the extension's bridge.js + background.js, for the pictogram SVG only (a deck download is answered "not here" → plain fetch)
     w.document.documentElement.dataset.d2mBridge = '1';
     w.postMessage = (data, origin) => realSetTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
@@ -242,6 +243,7 @@ if (userscript) {
       const t = e.data && e.data.__d2m;
       if (t === 'skips-fetch') { skipsFetches++; return w.postMessage({ __d2m: 'skips-fetch-result', id: e.data.id, ok: true, text: SKIPS_CSV }); }
       if (t === 'graphics-fetch') return w.postMessage({ __d2m: 'graphics-fetch-result', id: e.data.id, ok: true, tabs: {}, errors: {} });
+      if (t === 'writer-call' && process.env.DECK_LATER) return w.postMessage({ __d2m: 'writer-call-result', id: e.data.id, ok: true, data: { ok: true, results: Object.fromEntries((e.data.payload.pairs || []).map(([tmp]) => [tmp, { slides: [9] }])) } });
       if (t !== 'picture-fetch' && t !== 'deck-fetch') return;
       const ok = t === 'picture-fetch' && /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(e.data.url);
       if (ok) pictureFetches.push(e.data.url);
@@ -257,6 +259,14 @@ if (userscript) {
 class FakeDataTransfer { constructor() { this.d = {}; } setData(k, v) { this.d[k] = v; } getData(k) { return this.d[k] || ''; } }
 w.DataTransfer = FakeDataTransfer;
 w.ClipboardEvent = class extends w.Event { constructor(t, o = {}) { super(t, o); this.clipboardData = o.clipboardData; } };
+let qmsJob = [], mmtFetchFn = null;
+// DECK_LATER: the added question goes in the middle of its section (S03 slide 27), so its slide and the last question's change places
+let laterBytes = null;
+const laterReady = !process.env.DECK_LATER ? null : (async () => {
+  const z = await JSZip.loadAsync(fs.readFileSync(path.join(__dirname, 'fixtures', process.env.DECK_LATER))), f = n => `ppt/slides/slide${n}.xml`;
+  const a = await z.file(f(8)).async('string'), b = await z.file(f(9)).async('string');
+  z.file(f(8), b); z.file(f(9), a); laterBytes = await z.generateAsync({ type: 'nodebuffer' });
+})();
 function fakeQat(f) {
   const fw = f.contentWindow, d = f.contentDocument;
   if (!d.body) { if (!d.documentElement) d.appendChild(d.createElement('html')); d.documentElement.innerHTML = '<head></head><body></body>'; }
@@ -289,6 +299,11 @@ function fakeQat(f) {
     m.textContent = JSON.stringify(made.length === 1 ? made[0] : made, null, 2) + ' Copy JSON';
     const c = d.createElement('button'); c.id = 'json-modal-close-btn'; c.onclick = () => m.remove(); m.appendChild(c);
   };
+  if (process.env.DECK_LATER) {  // Send to QMS, published at once
+    const b = d.createElement('button'); b.id = 'sendToQmsBtn'; d.body.appendChild(b);
+    fw.fetch = async () => { made.forEach(j => { QS[j.question_id] = j.section_id; }); qmsJob = made.map(j => j.question_id); calls.push('POST QAT/qms-jobs ' + qmsJob.join(',')); return Response.json({ job_id: 'JOBLATE' }); };
+    b.onclick = () => fw.fetch('/questions-authoring-tool/api/qms-jobs', { method: 'POST' });
+  }
   fw.URL.createObjectURL = () => 'blob:fake';
   d.getElementById('downloadZipBtn').onclick = async () => {
     qatLog.push('download zip');
@@ -314,6 +329,8 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
 (async () => {
   await new Promise(r => realSetTimeout(r, 50));
   q('#d2m-url').value = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/edit';
+  if (w.MMTValidate && w.MMTValidate.validateDeck) { const real = w.MMTValidate.validateDeck; w.MMTValidate.validateDeck = (b, o) => { mmtFetchFn = o.fetchFn; return real(b, o); }; }
+  if (laterReady) await laterReady;
   if (q('#d2m-dryrun')) (dry ? q('#d2m-dryrun') : q('#d2m-build')).click();  // v1.12 panel
   else { q('#d2m-dry').checked = dry; q('#d2m-read').click(); }                // v1.11 panel
   let failed = null, lastLines = 0, stopped = 0, continued = 0;
@@ -321,7 +338,10 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     await new Promise(r => realSetTimeout(r, 20));
     if (stopWhen && !stopped && [...root().querySelectorAll('#d2m-log .d2m-line')].some(l => stopWhen.test(text(l)))) { stopped = calls.length; q('#d2m-stop').click(); }
     // CONTINUE=1 (with --stop-when): once the stopped run has ended, press Continue… and pick the session (v1.25)
-    if (process.env.CONTINUE && stopped && !continued && !q('#d2m-build').disabled) { continued = calls.length; q('#d2m-continue').click(); await new Promise(r => realSetTimeout(r, 20));
+    if (process.env.CONTINUE && stopped && !continued && !q('#d2m-build').disabled) { continued = calls.length;
+      // DECK_LATER=<deck> (v1.37.4): the writer changed the deck after the build; its new01 was the name of a question an earlier run already created (its ID is in the deck)
+      if (process.env.DECK_LATER) { deckBytes = laterBytes; w.localStorage.setItem(`d2m-ids:${SID}:1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx`, JSON.stringify({ new01: { id: '777788889999', jobId: 'oldjob', at: 'then' } })); }
+      q('#d2m-continue').click(); await new Promise(r => realSetTimeout(r, 20));
       const pick = [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === `Continue ${SID}`); if (!pick) { failed = 'Continue… listed no session'; break; } pick.click(); lastActivity = Date.now(); continue; }
     // GRAPHIC=1: each time the run ends waiting for Graphic, press Continue… and pick the session (twice: pending, then filled)
     if (process.env.GRAPHIC && graphicRound < 2 && !q('#d2m-build').disabled && /Waiting for Graphic/.test(text(q('#d2m-ptxt')))) {
@@ -513,6 +533,37 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : notes > (userscript ? 0 : 1) ? `told ${notes} times to publish the same update job`
       : !log.some(l => /already published in QMS/.test(l)) ? 'the log does not say the updates are already published' : '';
     console.log(updIssue ? `FAIL continue after updates: ${updIssue}` : 'PASS continue after updates: already-published updates are neither sent nor published again');
+  }
+  // v1.37.4 (EG G9 T2 S03): MMT stopped at question_status: update / temporary IDs, so the section rules never ran and the check said PASSED
+  if (dry && process.env.MMT_SHAPES === 'real' && /^deck-(update|new|question-alt)\.pptx$/.test(process.env.DECK || '')) {
+    const has = re => log.some(l => re.test(l));
+    const g = !has(new RegExp(`^• section 444455556666: worksheet has ${process.env.DECK === 'deck-new.pptx' ? 2 : process.env.DECK === 'deck-question-alt.pptx' ? '\\d+' : 1} question\\(s\\); expected 20`)) ? 'the worksheet count was not checked'
+      : !has(/^• section 444455556666: missing at least two example question slides/) ? 'the examples were not checked'
+      : has(/Deck check .*PASSED/) ? 'the check says PASSED'
+      : !has(/White-Glove Queue.*111122223333 \| 444455556666 \| free_worksheet_question_count/) || !has(/White-Glove Queue.*444455556666.*no_examples/) ? 'the White-Glove rows are not shown'
+      : has(/^•.*API type array/) ? 'a false line about the types of a multi-part new question'
+      : log.some(l => /^•.*(question_status|0000000000\d\d)/.test(l)) ? `a line about a tag or a stand-in ID: ${log.find(l => /^•.*(question_status|0000000000\d\d)/.test(l))}` : '';
+    console.log(g ? `FAIL section rules on ${process.env.DECK}: ${g}` : `PASS section rules on ${process.env.DECK}: worksheet count and examples checked, White-Glove rows shown`);
+    if (g) process.exitCode = 1;
+  }
+  // v1.37.4: what the deck says about its questions is for the deck check only; the package after Export is checked against QMS
+  if (dry && process.env.MMT_SHAPES === 'real' && process.env.DECK === 'deck-update.pptx') {
+    QCONTENT['777788889999'] = { parts: [{ n: 1, type: 'ordering', stem: '<p>…</p>' }] };
+    const a = await (await mmtFetchFn('https://qms-api.nagwa.com/v1/questions/777788889999')).json();
+    console.log(String(a.type) === 'ordering' ? 'PASS after the deck check a question\'s type comes from QMS' : `FAIL after the deck check a question's type still comes from the deck: ${a.type}`);
+    if (String(a.type) !== 'ordering') process.exitCode = 1;
+  }
+  if (process.env.DECK_LATER) {
+    const ids = sess.items.filter(x => x.kind === 'question').map(x => x.questionId), dup = ids.filter((x, i) => ids.indexOf(x) !== i);
+    const added = ids.filter(x => !/^(777788889999|777788880000|999900001111)$/.test(x)), rem = JSON.parse(w.localStorage.getItem(`d2m-ids:${SID}:1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx`) || '{}');
+    const slideSaves = saves.filter(b => b.addToSession).map(b => b.slideId);
+    const g = failed ? `stopped at ${failed}` : !continued ? 'never continued' : added.length !== 1 ? `${added.length} new question(s) in the session, expected 1; log: ${log.slice(-2).join(' | ')}`
+      : ids.join() !== ['777788889999', '777788880000', added[0], '999900001111'].join() ? `not in deck order: ${ids.join(', ')}`
+      : calls.filter(c => /^POST QAT\/qms-jobs/.test(c)).length !== 1 ? 'not sent to QMS exactly once' : dup.length ? `twice in the session: ${dup.join(', ')}` : new Set(slideSaves).size !== slideSaves.length || slideSaves.length !== sess.items.filter(x => x.kind === 'slide').length ? 'a slide was built twice'
+      : (rem.new01 || {}).id !== added[0] ? 'new01 is not remembered with its new ID' : !Object.values(rem).some(x => x.id === '777788889999') ? 'the earlier question is forgotten'
+      : !log.some(l => /new01.*777788889999.*already in the deck/.test(l)) ? 'no note that new01 was used before' : !exportBody ? 'not exported' : '';
+    console.log(g ? `FAIL question added after the build: ${g}` : 'PASS question added after the build: new01 created as a new question, added once, exported');
+    if (g) process.exitCode = 1;
   }
   // HANG (v1.31.3): a save that never answers. lost/landed: after the time limit the tool checks the draft and retries only if
   // the slide isn't there; every slide ends up in the session once and the run finishes. stop: Stop ends the run at once.
@@ -784,7 +835,7 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   // v1.20: after the package validation the log says whether the approved skips were used (or why they couldn't be read)
   let skipIssue = '';
   if (log.some(l => /^Validation of /.test(l))) {
-    const bridged = userscript || process.env.PNG_UPLOAD;
+    const bridged = userscript || process.env.PNG_UPLOAD || process.env.DECK_LATER;
     const want = !bridged ? /approved skips \(skipping_validations sheet\) could not be read \(the extension \/ Tampermonkey bridge is not on this page\)/
       // the simulated package's XML is another session's (132175607851), so no skip applies here; test-skips.js checks one that does
       : process.env.SKIPS === 'none' ? /^Approved skips loaded \(skipping_validations sheet, 1 row\(s\)\); none for this session\.$/
