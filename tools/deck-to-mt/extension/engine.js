@@ -199,7 +199,7 @@
   });
   const critical = async fn => { RUN.critical++; try { return await fn(); } finally { RUN.critical--; } };
   const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const texEsc = s => String(s).replace(/\\/g, '\\textbackslash{}').replace(/([&%$#_{}])/g, '\\$1').replace(/~/g, '\\textasciitilde{}').replace(/\^/g, '\\textasciicircum{}');
+  const texEsc = s => String(s).replace(/[\\&%$#_{}~^]/g, c => ({ '\\': '\\textbackslash{}', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' }[c] || '\\' + c));
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Math.random().toString(16).slice(2) + Date.now());
   // v1.31.3 (Mohamed: stuck 105 s on a slide save): calls still waiting for an answer. Stop cancels the ones that are not
   // critical; a call given a time limit (`limit`, ms) is cancelled when it runs out and fails like a server timeout (504),

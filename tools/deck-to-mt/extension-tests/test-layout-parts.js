@@ -90,5 +90,56 @@ ok(['\\begin{center}\nA', 'A } B', '\\includegraphics[scale=2]{a.png}', '{\\ragg
 const odd = L.parse('\\raggedright\nA \\strange{x}\\par\\vspace{6pt}\nB\n\\begin{center}\nC\n\\end{center}');
 ok(odd.ok && !!odd.regions[0].locked && !odd.regions[1].locked, 'an unknown command locks its text only', odd);
 
+/* ---------- texts edited ---------- */
+const edit = (name, i, fn) => { const src = BODIES.some(s => s.name === name) ? body(name) : name, p = L.parse(src), r = p.regions[i]; return L.write(p, { text: new Map([[r.id, fn(L.html(r))]]) }); };
+const milk = edit('milk-cheese', 1, h => h.replace('Milk', 'Yogurt'));
+ok(milk === body('milk-cheese').replace('{Milk} (noun)', '{Yogurt} (noun)'), 'one word changed, every other byte the same', milk.slice(0, 300));
+const spec = edit('recap', 0, h => h.replace('</p>', ' 5% of A &amp; B #1 _x {y} \\z ~ ^</p>'));
+ok(/5\\% of A \\& B \\#1 \\_x \\\{y\\\} \\textbackslash\{\}z \\textasciitilde\{\} \\textasciicircum\{\}/.test(spec) && L.html(L.parse(spec).regions[0]).includes(' 5% of A &amp; B #1 _x {y} \\z ~ ^</p>'), 'special characters: escaped in the code, read back as typed', spec.slice(0, 200));
+ok(edit('sounds', 1, h => h.replace(/^<p[^>]*>.*?<\/p>/, '<p>مرحبا بكم</p>')).includes('مرحبا بكم'), 'Arabic kept');
+ok(/\n {2}\\item\[3\.\] New line\n\\end\{itemize\}/.test(edit('talk-about', 0, h => h.replace('</ol>', '<li>New line</li></ol>'))), 'new list item numbered');
+ok(/\\item\[1\.\] What healthy food[^\n]*\n\\end/.test(edit('talk-about', 0, h => h.replace(/<li.*?<\/li>/, ''))), 'an item removed: the numbers follow on');
+const mid = edit('recap', 0, h => h.replace(/(<li data-k="2".*?<\/li>)/, '$1<li>Extra</li>'));
+ok(/\\item\[3\.\] Extra\n {2}\\item\[4\.\] /.test(mid) && /\\item\[8\.\] /.test(mid) && !/\\item\[9\.\]/.test(mid), 'an item added in the middle: the ones after it move on', mid);
+ok(/\\textcolor\[HTML\]\{0072B4\}\{Egg\} \(noun\)\\\\ two\n/.test(edit('egg-bread', 0, h => h.replace('(noun)', '(noun)<br>two'))), 'line break in a centred line');
+ok(/\(noun\)\\\\\{\}\[two\]/.test(edit('egg-bread', 0, h => h.replace('(noun)', '(noun)<br>[two]'))), 'a “[” after the line break is not read as an option');
+ok(/food\.”\\newline two/.test(edit('\\raggedright\nI like “food.”', 0, h => h.replace('</p>', '<br>two</p>'))), 'line break in a left text');
+ok(edit('recap', 0, () => '') === '\\raggedright\n\\mbox{}' && L.html(L.parse('\\raggedright\n\\mbox{}').regions[0]) === '<p data-k="0"></p>', 'emptied region keeps its place, and opens again');
+ok(edit('\\raggedright\n\\mbox{}', 0, () => '<p data-k="0">Back</p>') === '\\raggedright\nBack', 'text typed in an emptied region');
+ok(edit('sounds', 1, h => h.replace(/<p data-k="1".*?<\/p>/, '')) === body('sounds').replace(/“ea” is usually[^\n]*\n\\vspace\{1\\baselineskip\}\n/, ''), 'a paragraph removed goes with its gap');
+ok(edit('ee-sound', 1, h => h.replace('</p>', '</p><p>New</p>')).includes('\\par\\vspace{40pt}\nNew\\par\\vspace{40pt}\nGr'), 'a new paragraph gets the gap of its neighbours');
+ok(edit('countable', 1, h => h.replace(/<p data-k="1".*?<\/p>/, '$&<p>New</p>')).includes('Nouns}\\par\\vspace{6pt}\nNew\\par\\vspace{6pt}\nWe can'), 'and is written between them');
+ok(edit('countable', 1, h => h.replace('<li data-k="4">', '<li>top</li><li data-k="4">')).includes('one item.\\par\\vspace{6pt}\n\\begin{itemize}\n  \\item[\\bullet] top\n  \\item[\\bullet] a carrot'), 'a bullet added at the top of a list');
+ok(edit('talk-about', 0, h => h.replace('</ol>', '</ol><p>After</p>')).includes('\n\\end{itemize}\\par\\vspace{6pt}\nAfter\n\\end{minipage}'), 'a paragraph after a list, without the empty line');
+ok(edit('recap', 0, h => h.replace('</p>', '</p><div>In a div</div>loose <b>text</b>')).includes('\nIn a div\\par\\vspace{6pt}\nloose \\textbf{text}\\par'), 'what the browser makes on Enter (a div, loose text) is read as paragraphs');
+const cellAt = (i, fn) => { const p = L.parse(built.table_2col0), c = p.regions.filter(r => r.kind === 'cell')[i]; return L.write(p, { text: new Map([[c.id, fn(L.html(c))]]) }); };
+ok(cellAt(2, () => '<p>In<br>it</p>') === built.table_2col0.replace(/\\hline\n & /, '\\hline\n In\\newline it& '), 'an empty table cell filled, with a line break', cellAt(2, () => '<p>In<br>it</p>'));
+ok(cellAt(1, () => '<p></p>') === built.table_2col0.replace('\\textbf{Head 1}', ''), 'a table cell emptied');
+ok(L.html(L.parse('\\raggedright\n\\textcolor{Red}{{a}}\\newline b').regions[0]) === '<p data-k="0"><span style="color:#e14b3b">a</span><br>b</p>', "the build's own forms are read");
+{ const bad = [];
+  for (const [name, src] of [...BODIES.map(s => [s.name, s.body]), ...Object.entries(built)]) {
+    const p = L.parse(src);
+    if (L.write(p, { text: new Map(p.regions.map(r => [r.id, L.html(r)])) }) !== src) bad.push(name + ': not edited');
+    for (const r of p.regions) {
+      const h = L.html(r), one = L.write(p, { text: new Map([[r.id, h.replace(/<\/(p|li)>/g, 'QQ</$1>')]]) }), q = L.parse(one), r2 = q.ok && q.regions.find(x => x.id === r.id);
+      if (!r2 || q.regions.length !== p.regions.length || L.html(r2) !== h.replace(/<\/(p|li)>/g, 'QQ</$1>')) { bad.push(`${name} ${r.id}: ${q.why || (r2 && L.html(r2))}`); continue; }
+      const back = L.parse(L.write(q, { text: new Map([[r.id, h]]) }));
+      if (!back.ok || L.html(back.regions.find(x => x.id === r.id)) !== h) bad.push(`${name} ${r.id}: not restored`);
+    }
+  }
+  ok(!bad.length, 'every text of every slide and layout: edited, read back, restored', bad.slice(0, 4)); }
+
+/* ---------- picture sizes ---------- */
+const ree = L.parse(body('ee-sound')), one = L.parse(body('talk-food'));
+ok(same(L.boxAt(egg.pics[0], 50, false), { k: 0.425, height: 120 }), '50% scales width and height');
+ok(L.maxPct(egg.pics[0], false) === 117 && L.maxPct(ree.pics[0], false) === 100, 'several pictures stop at the block width', [L.maxPct(egg.pics[0], false), L.maxPct(ree.pics[0], false)]);
+ok(L.maxPct(one.pics[0], true) === 136 && L.boxAt(one.pics[0], 136, true).k === 1 && L.boxAt(one.pics[0], 136, true).height === 299, 'one picture (220pt) may grow to about 300pt');
+const all = L.write(egg, { box: new Map(egg.pics.map(p => [p.id, { k: 0.5, height: 141 }])) });
+ok((all.match(/width=0\.5\\linewidth,height=141pt/g) || []).length === 2 && all.replace(/width=0\.5\\linewidth,height=141pt/g, 'width=0.85\\linewidth,height=240pt') === body('egg-bread'), 'both pictures get one box, nothing else changes');
+ok(L.write(egg, { box: new Map([['p1', { k: 1, height: 282 }]]) }).includes('[width=\\linewidth,height=282pt,'), 'full width is written as the build does');
+const phSrc = built['words_images_row+ph1'], ph = L.parse(phSrc), phW = L.write(ph, { box: new Map(ph.pics.map(p => [p.id, { k: 0.5, height: 141 }])) });
+ok(/%d2m-ph:imgq_1:width=0\.5\\linewidth,height=141pt\n/.test(phW) && (phW.match(/>141pt\\dtmph=141pt/g) || []).length === 2 && !/0\.85\\linewidth/.test(phW) && L.parse(phW).pics[0].height === 141, "a Graphic placeholder's marker and frame both change", phW);
+ok(L.write(egg, { file: new Map([['p1', 'S04_fig3.png']]) }) === body('egg-bread').replace('S04_fig2.png', 'S04_fig3.png'), 'a file name changed at its own place');
+
 console.log(fails ? `${fails} failed` : 'all passed');
 process.exit(fails ? 1 : 0);

@@ -98,9 +98,10 @@
         let q = k + m[0].length; const a = q;
         for (; q < e && !at(S, /\s*\\item\[/y, q); q++) { if (S[q] === '\\') { if (at(S, /\\(?:begin|end)\{/y, q)) throw new Error('a list inside a list'); q++; } else if (S[q] === '{') q = closing(S, q); }
         const [s, t] = trim(a, Math.min(q, e));
-        items.push({ type: num ? 'ol' : 'ul', ...(num ? { num: +num[1] } : {}), start: s, end: t, tex: S.slice(s, t), gap: 0, sep: '', gapSrc: '' }); k = q;
+        items.push({ type: num ? 'ol' : 'ul', ...(num ? { num: +num[1] } : {}), start: s, end: t, tex: S.slice(s, t), gap: 0, sep: '', gapSrc: '', lead: S.slice(items.length ? items[items.length - 1].end : from, s) }); k = q;
       }
       Object.assign(items[0], { gap: sep, gapSrc: sepSrc, first: true });
+      items[items.length - 1].close = S.slice(items[items.length - 1].end, e) + '\\end{itemize}';
       return { items, next: e + '\\end{itemize}'.length };
     };
     const readRegion = (i, end, align) => {
@@ -178,10 +179,97 @@
     } catch (e) { return { ok: false, why: `The slide's code has a part this window does not know: ${e.message}` }; }
   }
 
-  function write(parsed, edits) {
-    const cuts = [];
-    return cuts.sort((a, b) => b.start - a.start).reduce((s, c) => s.slice(0, c.start) + c.tex + s.slice(c.end), parsed.body);
+  /* ---------- a text as HTML, and back ---------- */
+  const paraHtml = p => { const h = texHtml(p.tex); return h.why ? esc(p.tex) : h.html; };
+  function html(region) {
+    let out = '', list = '';
+    for (const [k, p] of region.paras.entries()) {
+      const tag = p.type === 'p' ? '' : p.type;
+      if (list && (list !== tag || p.first)) { out += `</${list}>`; list = ''; }
+      if (tag && !list) { out += tag === 'ol' ? `<ol start="${p.num}">` : '<ul>'; list = tag; }
+      out += tag ? `<li data-k="${k}">${paraHtml(p)}</li>` : `<p data-k="${k}">${paraHtml(p)}</p>`;
+    }
+    return out + (list ? `</${list}>` : '');
+  }
+  const domOf = h => new DOMParser().parseFromString(`<body>${h}</body>`, 'text/html').body;
+  const BLOCK = /^(P|DIV|H[1-6]|BLOCKQUOTE|PRE|LI)$/;
+  // the edited HTML → its paragraphs: { type, el, list } (the browser may leave divs and loose text among them)
+  function parasOf(root) {
+    const out = []; let loose = null, lists = 0;
+    const walk = (node, list, type) => {
+      for (const c of [...node.childNodes]) {
+        if (c.nodeType === 1 && /^(UL|OL)$/.test(c.tagName)) { loose = null; walk(c, ++lists, c.tagName.toLowerCase()); loose = null; continue; }
+        if (c.nodeType === 1 && BLOCK.test(c.tagName)) {
+          loose = null;
+          if ([...c.children].some(x => BLOCK.test(x.tagName) || /^(UL|OL)$/.test(x.tagName))) walk(c, list, type); else out.push({ type, el: c, list });
+          loose = null; continue;
+        }
+        if (c.nodeType !== 1 && (c.nodeType !== 3 || (!loose && !c.nodeValue.trim()))) continue;
+        if (!loose) { loose = root.ownerDocument.createElement('p'); out.push({ type, el: loose, list }); }
+        loose.appendChild(c);
+      }
+    };
+    walk(root, 0, 'p'); return out;
+  }
+  function regionTex(region, h) {
+    // inlineTex writes a line break as \newline{}; in centred text \\ keeps the lines centred
+    const brk = s => s.replace(/\\newline\{\}\s*(?=([[*])?)/g, (m, next) => region.centred ? (next ? '\\\\{}' : '\\\\ ') : '\\newline ');
+    const texOf = el => { for (let z; (z = el.lastChild) && ((z.nodeType === 1 && z.tagName === 'BR') || (z.nodeType === 3 && !z.nodeValue.trim()));) z.remove(); return brk(inlineTex(el)).trim(); };
+    const els = parasOf(domOf(h)), used = new Set();
+    if (region.kind !== 'flow') {  // one line, or a table cell: everything in it is one paragraph
+      const p = region.paras[0], was = domOf(paraHtml(p)).innerHTML;
+      if (els.length === 1 && els[0].el.innerHTML === was) return p.tex;
+      return els.map(e => texOf(e.el)).filter(Boolean).join(region.centred ? '\\\\ ' : '\\newline ') || (region.kind === 'cell' ? '' : '\\mbox{}');
+    }
+    const items = els.map(({ type, el, list }) => {
+      const k = el.getAttribute('data-k'), p = k !== null && !used.has(k) ? region.paras[+k] : null; if (p) used.add(k);
+      const kept = p && el.innerHTML === domOf(paraHtml(p)).innerHTML;
+      return { type, list, p: p && p.type === type ? p : null, tex: kept ? p.tex : texOf(el) };
+    }).filter(x => x.tex);
+    if (!items.length) return '\\mbox{}';
+    // numbers: each run of numbers in the slide (1. 2. 3., also across an empty line) goes on counting; a new item joins its list's run
+    const run = new Map(); { let last = null; for (const p of region.paras) if (p.type === 'ol') { run.set(p, last && p.num === last.num + 1 ? run.get(last) : { next: p.num }); last = p; } }
+    items.forEach((x, i) => {
+      if (x.type !== 'ol') return;
+      const mate = d => { for (let j = i + d; items[j] && items[j].list === x.list; j += d) if (items[j].run || items[j].p) return items[j].run || run.get(items[j].p); return null; };
+      x.run = (x.p && run.get(x.p)) || mate(-1) || mate(1) || { next: 1 }; x.num = x.run.next++;
+    });
+    const plain = g => g.replace(/\\vspace\{[\d.]+\\baselineskip\}\n?/g, ''), starts = items.map((x, i) => !i || !x.list || x.list !== items[i - 1].list);
+    const gapOf = i => {  // the space above a paragraph or list: its own, else its neighbours' (without their empty lines)
+      if (items[i].p && items[i].p.gapSrc) return items[i].p.gapSrc;
+      const near = [...items.slice(0, i).reverse(), ...items.slice(i + 1)].find(x => x.p && x.p.gapSrc);
+      return (near && plain(near.p.gapSrc)) || '\\par\\vspace{6pt}\n';
+    };
+    return items.map((x, i) => {
+      const end = x.list && (i === items.length - 1 || starts[i + 1]) ? (x.p && x.p.close) || '\n\\end{itemize}' : '', gap = starts[i] && i ? gapOf(i) : '';
+      if (!x.list) return gap + x.tex;
+      const mark = `\\item[${x.type === 'ol' ? x.num + '.' : '\\bullet'}]`, lead = x.p && x.p.lead ? x.p.lead.replace(/\\item\[[^\]]*\]/, () => mark) : `\n  ${mark} `;
+      return `${gap}${starts[i] ? '\\begin{itemize}' : ''}${lead}${x.tex}${end}`;
+    }).join('');
   }
 
-  window.D2M_LAYOUT = { use, parse, write };
+  /* ---------- picture sizes ---------- */
+  // from the size the slide was opened with; the width stops where it fills the picture's block, and only a slide's one picture may
+  // go on growing in height, to 300pt (raising the height alone would enlarge tall pictures and not wide ones)
+  const kMax = pic => pic.width.unit === '\\linewidth' ? 1 : 0.96;
+  const boxAt = (pic, pct) => ({ k: Math.min(Math.max(kMax(pic), pic.width.k), Math.round(pic.width.k * pct * 10) / 1000), height: Math.round(pic.height * pct / 100) });
+  const maxPct = (pic, onlyPicture) => Math.max(100, Math.floor(100 * kMax(pic) / pic.width.k + 1e-9), onlyPicture ? Math.floor(100 * 300 / pic.height) : 0);
+  function picTex(S, pic, box, file) {
+    let s = S.slice(pic.start, pic.end);
+    if (box) {
+      const old = `${pic.width.k === 1 ? '' : pic.width.k}${pic.width.unit}`, wd = `${box.k === 1 ? '' : box.k}${pic.width.unit}`;
+      s = s.replace(/width=[\d.]*\\(?:linewidth|textwidth),height=[\d.]+pt/, () => `width=${wd},height=${box.height}pt`);
+      if (pic.placeholder) s = s.split(`\\dimexpr ${old}`).join(`\\dimexpr ${wd}`).replace(/>[\d.]+pt\\dtmph=[\d.]+pt/, () => `>${box.height}pt\\dtmph=${box.height}pt`);
+    }
+    return file ? s.replace(/\{[^{}]+\}$/, () => `{${file}}`) : s;
+  }
+
+  function write(parsed, edits = {}) {
+    const S = parsed.body, cuts = [];
+    for (const r of parsed.regions) if (edits.text && edits.text.has(r.id) && !r.locked) cuts.push({ start: r.start, end: r.end, tex: regionTex(r, edits.text.get(r.id)) });
+    for (const p of parsed.pics) { const box = edits.box && edits.box.get(p.id), file = edits.file && edits.file.get(p.id); if (box || file) cuts.push({ start: p.start, end: p.end, tex: picTex(S, p, box, file) }); }
+    return cuts.sort((a, b) => b.start - a.start || b.end - a.end).reduce((s, c) => s.slice(0, c.start) + c.tex + s.slice(c.end), S);
+  }
+
+  window.D2M_LAYOUT = { use, parse, html, write, boxAt, maxPct };
 })();
