@@ -395,3 +395,4 @@ Example folder: https://drive.google.com/drive/folders/1Zs31GqAfb_sevaTG8_AjJtS5
 | 2026-12-22 | Mohamed + Claude Code | **v1.38.1**: missing Graphic sheet rows added by Deck → MT (3.4, case 78). |
 | 2026-12-22 | Mohamed + Claude Code | **v1.38.2**: slide pictures read from MT Sessions Figures; no more rows written on a sheet (3.4, case 78). |
 | 2026-12-22 | Mohamed + Claude Code | **v1.39.0**: layout slides edited as slides, pictures resized together and changed by library ID (3.4, case 89). |
+| 2026-12-22 | Mohamed + Claude Code | **Graphics notify redeployed** at Mohamed's request: the live script was v1.38.1's, now v1.38.2's `Code.gs` (MT Sessions Figures) as version 3 of the same deployment (same /exec link). `check` run once by hand: completed, nothing posted (5 sessions watched, nothing newly done). |
