@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.38.0)
+# Deck → MT — Chrome extension (v1.38.1)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -32,6 +32,7 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
    - **A stopped deck while the others build (v1.38.0).** Press **Re-check** on it, then **Build now**: it joins the running batch, and its live steps still wait for your OK. **Check all** also reads the drafts again, so a draft changed since the first reading no longer stops the deck with "draft changed since the check".
    - **"Text is likely too long for one slide".** The tool estimates where the text ends from the number of lines it wraps to, so long paragraphs and many short lines both count. Grades 1–3 and grades 4+ have their own sizes (v1.38.0). It is an estimate: look at the slide in the preview.
 3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile. Each exported deck has its own **Download MT package** link in its row (v1.37.0) and a **Download PDF** link for its session PDF (v1.37.3).
+   - **Send to Graphic that leaves no row on the sheet (v1.38.1).** When the Session tool says a send failed, the tool adds the missing rows to the "Original" tab of *MT Generation Session Figures* itself (source, slide link, session tag, your name; never twice). It needs the updated Graphics notify script; without it, the log gives the exact values to add by hand.
 4. When Graphic finishes, reopen **Batch** in that profile. Select the waiting decks and use **Continue batch**. Review the fresh status checks and approve Export when prompted. Choose **Read decks again** to start another build.
 
 ## Deck formats added in v1.33

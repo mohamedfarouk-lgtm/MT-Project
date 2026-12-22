@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.38.0, single sessions and batches)
+/* Deck → MT  (v1.38.1, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -150,6 +150,8 @@
  * v1.38.0: Batch in a new layout (deck list, the picked deck's issues in full, steps, log); Check all reads the drafts again; a stopped
  *       deck can be checked again and put back (Build now) while the others build; the "text too long" estimate has its own sizes for
  *       grades 4 and up; a read of the session or of the Export's progress refused by a busy server (502) is asked again.
+ * v1.38.1: when Send to Graphic fails to put a picture on the Graphic sheet, Deck → MT adds the missing row itself (Graphics notify
+ *       script), or gives the exact values to add by hand.
  */
 (async () => {
   'use strict';
@@ -262,7 +264,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.38.0';
+  const VERSION = 'v1.38.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -788,7 +790,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const rep = { alt: 0, used: 0, conflicts: [], stale: 0, removed: apiData.commentsOnRemovedSlides || 0, loose: [], unpaired: 0 };
     if ((apiData.slides || []).length !== slides.length) { rep.mismatch = true; return rep; }
     slides.forEach((s, i) => {
-      const as = apiData.slides[i];
+      const as = apiData.slides[i]; s.pageId = as.slideId || '';  // v1.38.1: the slide's own link
       for (const p of s.pics) {
         if (imgSource(p.src)) { rep.alt++; continue; } // the export's alt text already says where the picture comes from
         const m = as.pictures.filter(q => near(q.x, p.x) && near(q.y, p.y) && near(q.w, p.w) && near(q.h, p.h));
@@ -2527,6 +2529,44 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (r.needsAuth) { log(`Graphics notify needs your permission once: <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>, allow, then Build or Continue again.`, 'warn'); return; }
     if (/permissions? (is|are) not sufficient|Required permissions/i.test((r.data && r.data.error) || '')) { log('Graphics notify is off: its script has lost its permission to read the Graphics sheets, so no Chat message will come for this session. This is not about your account: the script’s owner opens it at script.google.com, runs setup, and allows every permission it asks for. The build is not affected.', 'warn'); return; }
     log(`Graphics notify: this session was not registered (${esc((r.data && r.data.error) || r.error || ('HTTP ' + r.status))}). No Chat message will come for it.`, 'warn');
+  }
+  // v1.38.1 the Session tool can say a picture is registered while no row is on the Graphic sheet (G9 T2 S02, G3 T2 S01): the rows of
+  // the pictures still waiting are then added through the same Apps Script, which skips the ones already there. Whatever could not be
+  // added is given to add by hand. Never stops a run.
+  async function addGraphicRows(sid, tag, deckUrl, slideIds, pageOf) {
+    const rows = [], hand = [];
+    const say = r => `Source: ${esc(r.source || 'not known')} · Slide: ${esc(r.slide)} · Session Tag: ${esc(tag)}`;
+    const byHand = (list, why) => { if (list.length) log(`${why} Add ${list.length === 1 ? 'this row' : 'these rows'} to the “Original” tab of MT Generation Session Figures by hand: ${list.map(say).join(' — ')}. Leave Conduction Date empty (a formula fills it).`, 'warn'); };
+    try {
+      const deck = `https://docs.google.com/presentation/d/${deckIdOf(deckUrl)}/edit`;
+      for (const id of slideIds) {
+        const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${id}`), page = pageOf(id);
+        const slide = /^[\w.:-]{1,80}$/.test(page || '') ? `${deck}#slide=id.${page}` : deck;
+        for (const wd of (g.widgetCanvas || {}).widgets || []) {
+          const m = (wd.content || {}).metadata || {};
+          if (m.sourceType !== 'image_placeholder' || m.assetResolved || (wd.content || {}).src) continue;
+          const source = String(m.sourceLink || '').trim();
+          if (rows.concat(hand).some(x => x.source === source && x.slide === slide)) continue;
+          (/^https?:\/\/[^\s"'<>]{4,1500}$/.test(source) ? rows : hand).push({ source, slide });
+        }
+      }
+    } catch (e) { log(`The Graphic sheet rows could not be prepared (${esc(e.message)}). Check the sheet for “${esc(tag)}”.`, 'warn'); return; }
+    byHand(hand, 'A picture has no link, so its row could not be made.');
+    if (!rows.length) { if (!hand.length) log(`No picture waiting for Graphic was found on the slides, so no row was added. Check the Graphic sheet for “${esc(tag)}”.`, 'warn'); return; }
+    const url = gfxNotifyUrl();
+    let added = 0, present = 0;
+    for (let i = 0; i < rows.length; i += 50) {
+      const part = rows.slice(i, i + 50); let r;
+      if (!url || !tag || !document.documentElement.dataset.d2mBridge) r = { ok: false, error: 'Graphics notify is not set up here' };
+      else try { r = await bridgeCall('writer-call', { url, payload: { action: 'add-graphics-rows', tag, session: sid, rows: part } }, 120000); } catch (e) { r = { ok: false, error: e.message }; }
+      if (r.ok && r.data && r.data.ok) { added += Number(r.data.added || 0); present += Number(r.data.present || 0); continue; }
+      const why = (r.data && r.data.error) || r.error || `HTTP ${r.status}`;
+      byHand(rows.slice(i), r.needsAuth ? `Graphics notify needs your permission once (<a href="${esc(url)}" target="_blank" rel="noopener">open it</a> and allow), so the picture rows were not added.`
+        : `The picture rows could not be added to the Graphic sheet (${esc(/Unknown action/.test(why) ? 'the team\'s Graphics notify script must be updated by its owner' : why)}).`);
+      break;
+    }
+    if (added) log(`${added} row(s) added to the Graphic sheet by Deck → MT (tab Original, “${esc(tag)}”).`, 'ok');
+    if (present) log(`${present} picture(s) of this session were already on the Graphic sheet.`, 'ok');
   }
   async function graphicsNote(tag) {
     if (!tag) return;
@@ -6209,7 +6249,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         runSave(sid, { graphicSent: Date.now(), graphicSlides: [...phSlides], graphicFetched: null });
         // v1.36.3 the Session tool can answer ok:false (e.g. “The PDF was uploaded but no matching Graphic sheet rows were updated.”, G3 T2 S01): say so, with its reasons
         const gFail = [...(g.registerFailed || []), ...(g.uploadFailed || [])].map(x => `slide ${x.slideId}: ${x.error}`);
-        if (g.ok === false || gFail.length) log(`Sent to Graphic, but the Session tool reports a problem: ${Number(g.registered || 0)} registered on the Graphic sheet, ${Number(g.uploaded || 0)} slide PDF(s) uploaded, ${Number(g.failed || 0)} failed${gFail.length ? ` (${esc(gFail.join('; '))})` : ''}. Check the Graphic sheet before you wait for it.`, 'warn');
+        if (g.ok === false || gFail.length || Number(g.failed || 0)) {
+          log(`Sent to Graphic, but the Session tool reports a problem: ${Number(g.registered || 0)} registered on the Graphic sheet, ${Number(g.uploaded || 0)} slide PDF(s) uploaded, ${Number(g.failed || 0)} failed${gFail.length ? ` (${esc(gFail.join('; '))})` : ''}.`, 'warn');
+          await addGraphicRows(sid, slides.title || '', url, [...phSlides], id => { const it = sl.find(x => x.slideId === id), d = it && slides.find(x => x.n === it.n); return d && d.pageId; });
+        }
         else log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
         log('Stopped before Export because some images are waiting for Graphic.', 'h');
         log(`When Graphic is done: ${pendingGraphics.size ? `publish the ${pendingGraphics.size} waiting question(s) in QMS` + (later ? ` and add ${later} of them to the session (they weren't accepted yet)` : '') + ', then ' : ''}press <b>Continue</b> in Deck → MT and pick this session: it fetches the pictures from Graphic, recompiles their slides and goes on to Export (with a checkpoint before each).`, 'ok');
@@ -6341,8 +6384,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     // Explanation slides: their compiled image. Questions: the rendered question from its QMS package when the
     // Questions update tool gives it, otherwise the question's text from the deck. Title / contents / thank-you:
     // drawn in the same page style (the tool makes the real ones at Export).
-    const qPdfCache = new Map();
     async function questionPdfUrl(base) {
+      // kept on the function: this part is below the run's `return`, so a const here is never set (v1.38.1; no question was ever shown rendered)
+      const qPdfCache = questionPdfUrl.cache || (questionPdfUrl.cache = new Map());
       if (qPdfCache.has(base)) return qPdfCache.get(base);
       const p = (async () => {
         const blobOf = u8 => URL.createObjectURL(new Blob([u8], { type: 'application/pdf' }));

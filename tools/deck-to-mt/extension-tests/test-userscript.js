@@ -130,6 +130,11 @@ function framePage(url, name, google, version = '0.1', nested = false) {
     const r = await p.ask('writer-call', { url: N, payload: { action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046', email: 'x@y.z' } });
     const r2 = await p.ask('writer-call', { url: N, payload: { action: 'watch-graphics', tag: "x' or 1", session: '589108539046' } });
     ok('Graphics notify: the tag and session only; a bad tag refused', r.ok && body === JSON.stringify({ action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046' }) && !r2.ok && /not allowed/.test(r2.error)); }
+  { const N = 'https://script.google.com/macros/s/AKfyGFX/exec', T = 'EG_G09_T2_English_S02_Regular', S = '532149239247', R0 = { source: 'https://drive.google.com/file/d/1gDcFgL_BUo35qZbNiBBpFT90D6EtTMZL/view', slide: 'https://docs.google.com/presentation/d/1GXN7BvY5eFl8ndtsu7TFRGtuQdwWO3M28iF9iFnYeUI/edit#slide=id.p53' }; let body = null, n = 0;
+    const p = page(SAT, o => { if (o.url === N) { n++; body = o.data; return { status: 200, responseHeaders: 'content-type: application/json\r\n', responseText: '{"ok":true,"added":1,"present":0}' }; } return html(); });
+    const r = await p.ask('writer-call', { url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [{ ...R0, status: 'Done' }] } }), bad = [];
+    for (const x of [{ rows: [] }, { rows: Array(51).fill(R0) }, { rows: [{ ...R0, source: '=IMPORTXML(1)' }] }, { rows: [{ ...R0, slide: 'https://evil.example/' }] }, { tag: "x' or 1" }, { session: '12' }]) bad.push(await p.ask('writer-call', { url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [R0], ...x } }));
+    ok('Graphic rows (v1.38.1): the checked fields only; anything else refused', r.ok && n === 1 && body === JSON.stringify({ action: 'add-graphics-rows', tag: T, session: S, rows: [R0] }) && bad.every(x => !x.ok && /not allowed/.test(x.error))); }
   { const p = page('https://qms.nagwa.com/jobs', pptx); ok('QMS: no button on other pages', p.w.document.querySelector('#d2m-launcher').style.display === 'none');
     ok('QMS: not a bridge', !p.w.document.documentElement.dataset.d2mBridge); }
   { const p = page('https://qms.nagwa.com/questions/123456', pptx); const b = p.w.document.querySelector('#d2m-launcher');

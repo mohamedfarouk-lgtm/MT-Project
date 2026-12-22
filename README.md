@@ -104,5 +104,6 @@ GFX=1 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-
 DECK=deck-update.pptx MMT_SHAPES=real node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # section rules on a deck with update tags (v1.37.4); also DECK=deck-new.pptx, deck-question-alt.pptx
 CONTINUE=1 DECK_LATER=deck-new.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Questions in the session'   # a question added after the build (v1.37.4)
 DECK=deck-fit.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # text that fits from grade 4 (v1.38.0); GRADE=G2: too long. READ502=1 (no DECK, no --dry): a 502 on reading the session is asked again; EXPORT502=1 / restart: the same while the Export runs
+DECK=deck-unknown.pptx DECK_SLIDES=11 ADD_NEEDS_HASH=1 GRAPHIC_FAIL=add node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # a failed Send to Graphic: the missing Graphic sheet rows are added (v1.38.1); GRAPHIC_FAIL=old: given to add by hand
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

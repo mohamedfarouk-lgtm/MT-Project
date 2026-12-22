@@ -129,7 +129,7 @@ let lastActivity = Date.now();
 const norm = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\d+/g, 'd2m-KEY');
 // HANG=lost|landed|stop (v1.31.3, Mohamed): the first slide save never answers. lost: it never reached the draft; landed: it
 // did, only the answer never came; stop: the person presses Stop while it hangs. A hung call ends only if the page cancels it.
-let hung = 0, hungAt = 0, read502 = 0, export502 = 0;
+let hung = 0, hungAt = 0, read502 = 0, export502 = 0; const gfxAdds = [];
 w.fetch = async (input, init = {}) => {
   lastActivity = Date.now();
   await new Promise(r => realSetTimeout(r, 15));  // like a server: each call takes a moment
@@ -143,7 +143,7 @@ w.fetch = async (input, init = {}) => {
     return new Promise((res, rej) => { if (init.signal) init.signal.addEventListener('abort', () => rej(new w.DOMException('The operation was aborted.', 'AbortError'))); });
   }
   if (/docs\.google\.com\/presentation\/d\/[\w-]+\/export\/pptx/.test(url)) { calls.push('GET deck export'); return userscript ? new Response('', { status: 403 }) : new Response(deckBytes, { status: 200 }); }  // userscript: like a Nagwa-only deck, the plain download is refused
-  if (/^https:\/\/script\.google/.test(url)) { calls.push('GET comments api'); return new Response(JSON.stringify({ slides: [] }), { status: 200 }); }
+  if (/^https:\/\/script\.google/.test(url)) { calls.push('GET comments api'); return new Response(JSON.stringify({ slides: /^(add|old)$/.test(process.env.GRAPHIC_FAIL || '') ? Array.from({ length: +process.env.DECK_SLIDES }, (_, i) => ({ slide: i + 1, slideId: 'g_page' + (i + 1), pictures: [], slideComments: [], staleTargets: [] })) : [] }), { status: 200 }); }
   // the move tool (JSON Editor Tool): sign-in, section, question package, and the QMS update job (its multipart fields and zip are recorded)
   if (url.includes('/questions-update-clone-convert-tool/api/')) {
     const J = url.replace(/^.*\/questions-update-clone-convert-tool\/api/, '');
@@ -238,7 +238,7 @@ if (userscript) {
   w.eval(fs.readFileSync(userscript, 'utf8'));
   w.document.querySelector('#d2m-launcher').shadowRoot.querySelector('#go').click();
 } else {
-  if (process.env.PNG_UPLOAD || process.env.DECK_LATER) {
+  if (process.env.PNG_UPLOAD || process.env.DECK_LATER || /^(add|old)$/.test(process.env.GRAPHIC_FAIL || '')) {
     // the extension's bridge.js + background.js, for the pictogram SVG only (a deck download is answered "not here" → plain fetch)
     w.document.documentElement.dataset.d2mBridge = '1';
     w.postMessage = (data, origin) => realSetTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
@@ -246,9 +246,11 @@ if (userscript) {
       const t = e.data && e.data.__d2m;
       if (t === 'skips-fetch') { skipsFetches++; return w.postMessage({ __d2m: 'skips-fetch-result', id: e.data.id, ok: true, text: SKIPS_CSV }); }
       if (t === 'graphics-fetch') return w.postMessage({ __d2m: 'graphics-fetch-result', id: e.data.id, ok: true, tabs: {}, errors: {} });
+      if (t === 'writer-call' && e.data.payload.action === 'add-graphics-rows') { gfxAdds.push(e.data.payload); return w.postMessage({ __d2m: 'writer-call-result', id: e.data.id, ok: true, data: process.env.GRAPHIC_FAIL === 'add' ? { ok: true, added: e.data.payload.rows.length, present: 0 } : { error: 'Unknown action.' } }); }
+      if (t === 'writer-call' && e.data.payload.action === 'watch-graphics') return w.postMessage({ __d2m: 'writer-call-result', id: e.data.id, ok: true, data: { ok: true } });
       if (t === 'writer-call' && process.env.DECK_LATER) return w.postMessage({ __d2m: 'writer-call-result', id: e.data.id, ok: true, data: { ok: true, results: Object.fromEntries((e.data.payload.pairs || []).map(([tmp]) => [tmp, { slides: [9] }])) } });
       if (t !== 'picture-fetch' && t !== 'deck-fetch') return;
-      const ok = t === 'picture-fetch' && /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(e.data.url);
+      const ok = t === 'picture-fetch' && !process.env.GRAPHIC_FAIL && /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/.test(e.data.url);
       if (ok) pictureFetches.push(e.data.url);
       w.postMessage({ __d2m: t + '-result', id: e.data.id, ...(ok ? { ok: true, text: OLD_SVG } : { ok: false, error: 'not simulated' }) });
     });
@@ -454,6 +456,19 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : /Sent to Graphic\. \{/.test(L) ? 'the failed send is still logged as sent' : '';
     console.log(g ? `FAIL graphic send problem: ${g}` : 'PASS graphic send problem: reported with the Session tool\'s reason');
     if (g) process.exitCode = 1;
+  }
+  // GRAPHIC_FAIL=add|old (v1.38.1, G9 T2 S02): the failed send's pictures go on the Graphic sheet through Graphics notify, with their slide's
+  // link; old: the team's script doesn't know the action yet → the exact values to add by hand. The run goes on either way.
+  if (/^(add|old)$/.test(process.env.GRAPHIC_FAIL || '')) {
+    const L = log.join('\n'), p = gfxAdds[0] || {}, r = (p.rows || [])[0] || {};
+    const g = gfxAdds.length !== 1 ? `${gfxAdds.length} call(s) to add rows, expected 1`
+      : JSON.stringify(Object.keys(p)) !== '["action","tag","session","rows"]' || p.session !== SID || !p.rows.length || !p.rows.every(x => /^https?:/.test(x.source)) ? `wrong request ${JSON.stringify(p)}`
+      : !/^https:\/\/docs\.google\.com\/presentation\/d\/[\w-]+\/edit#slide=id\.g_page\d+$/.test(r.slide) ? `wrong slide link ${r.slide}`
+      : process.env.GRAPHIC_FAIL === 'add' ? (!/added to the Graphic sheet by Deck → MT/.test(L) ? 'the added row is not said' : '')
+      : !(L.includes(r.source) && L.includes(r.slide) && /by hand/.test(L)) ? 'the values to add by hand are not given' : '';
+    const h = g || (!/Stopped before Export because some images are waiting for Graphic/.test(L) ? 'the run did not go on' : '');
+    console.log(h ? `FAIL graphic rows: ${h}` : `PASS graphic rows (${process.env.GRAPHIC_FAIL})`);
+    if (h) process.exitCode = 1;
   }
   // GRAPHIC=1 (v1.28): sent once; Continue fetches (still pending → stops before Export); Continue again fetches the picture,
   // recompiles only its slide, then exports
@@ -859,7 +874,7 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   // v1.20: after the package validation the log says whether the approved skips were used (or why they couldn't be read)
   let skipIssue = '';
   if (log.some(l => /^Validation of /.test(l))) {
-    const bridged = userscript || process.env.PNG_UPLOAD || process.env.DECK_LATER;
+    const bridged = userscript || process.env.PNG_UPLOAD || process.env.DECK_LATER || /^(add|old)$/.test(process.env.GRAPHIC_FAIL || '');
     const want = !bridged ? /approved skips \(skipping_validations sheet\) could not be read \(the extension \/ Tampermonkey bridge is not on this page\)/
       // the simulated package's XML is another session's (132175607851), so no skip applies here; test-skips.js checks one that does
       : process.env.SKIPS === 'none' ? /^Approved skips loaded \(skipping_validations sheet, 1 row\(s\)\); none for this session\.$/

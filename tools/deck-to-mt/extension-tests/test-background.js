@@ -102,6 +102,14 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     const res = await Promise.all([[N, "x' or 1", '589108539046'], [N, 'EG_G06', '58910853904'], ['https://evil.example/exec', 'EG_G06_T2_English_S02_Regular', '589108539046']]
       .map(([url, tag, session]) => bg.send({ type: 'writer-call', url, payload: { action: 'watch-graphics', tag, session } })));
     ok('Graphics notify: bad tag, bad session ID, other URL refused, nothing sent', res.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0); }
+  // v1.38.1 missing Graphic sheet rows: only the tag, session, source and slide links, all checked
+  { const N = 'https://script.google.com/macros/s/AKfyGFX/exec', T = 'EG_G09_T2_English_S02_Regular', S = '532149239247', R0 = { source: 'https://drive.google.com/file/d/1gDcFgL_BUo35qZbNiBBpFT90D6EtTMZL/view', slide: 'https://docs.google.com/presentation/d/1GXN7BvY5eFl8ndtsu7TFRGtuQdwWO3M28iF9iFnYeUI/edit#slide=id.p53' }; let body = null;
+    let bg = loadBackground((u, o) => { body = o.body; return new Response('{"ok":true,"added":1,"present":0}', { status: 200, headers: { 'content-type': 'application/json' } }); });
+    const r = await bg.send({ type: 'writer-call', url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [{ ...R0, status: 'Done' }], email: 'x@y.z' } });
+    ok('Graphic rows: go through with the checked fields only', r.ok && r.data && r.data.added === 1 && body === JSON.stringify({ action: 'add-graphics-rows', tag: T, session: S, rows: [R0] }), { r, body });
+    bg = loadBackground(() => { throw new Error('should not be called'); });
+    const bad = await Promise.all([{ rows: [] }, { rows: Array(51).fill(R0) }, { rows: [{ ...R0, source: '=IMPORTXML(1)' }] }, { rows: [{ ...R0, slide: 'https://evil.example/' }] }, { tag: "x' or 1" }, { session: '12' }].map(x => bg.send({ type: 'writer-call', url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [R0], ...x } })).concat(bg.send({ type: 'writer-call', url: 'https://evil.example/exec', payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [R0] } })));
+    ok('Graphic rows: none / too many, a formula, another site, bad tag, bad session, other URL refused, nothing sent', bad.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0, bad); }
   /* ---------- batch mode (Phase 2): frame-inject puts the engine into the batch page's own deck frames only ---------- */
   const SATURL = 'https://content-tools.nagwa.com/session-authoring-tool/';
   const TOP = { tab: { id: 1, url: SATURL }, frameId: 0, url: SATURL }, FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'];

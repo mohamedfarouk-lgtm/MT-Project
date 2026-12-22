@@ -2,7 +2,7 @@
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const grab = (startMark, endMark) => { const a = src.indexOf(startMark); const b = src.indexOf(endMark, a); if (a < 0 || b < 0) throw new Error('not found: ' + startMark); return src.slice(a, b); };
-const code = grab('    const qPdfCache = new Map();', '    async function openSessionPdf() {');
+const code = grab('    /* ----- preview: the whole session', '    async function openSessionPdf() {');
 const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 function makeWindow() {
@@ -28,7 +28,7 @@ async function run(session, label) {
   };
   env.pl.items = [{ kind: 's', n: 4, slideId: 'S4' }, env.qs[0], env.qs[1], { kind: 's', n: 5, slideId: 'S5' }];
   const names = Object.keys(env);
-  const fn = new Function(...names, code + '\nreturn previewSession;');
+  const fn = new Function(...names, 'return previewSession;\n' + code);  // as in the engine, where this part is below the run's return (v1.38.1)
   await fn(...names.map(k => env[k]))();
   const sheets = Object.values(w.els).filter(e => /^sheet-/.test(e.id));
   const html = w.els.pages.innerHTML;

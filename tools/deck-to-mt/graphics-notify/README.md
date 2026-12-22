@@ -16,14 +16,17 @@ How it works:
 - Each **Build** (or Continue) in Deck → MT registers its session here: the deck's name (= the Session Tag in the Graphics
   sheets) and the session ID. The person comes from their **Google sign-in**, not from the request. A later Build by someone
   else moves the session to them. What is already done when it is registered is not announced.
-- Every **30 minutes** it reads the two Graphics sheets (**read only**): *MT Generation Session Figures* (Original, Edited)
+- Every **30 minutes** it reads the two Graphics sheets: *MT Generation Session Figures* (Original, Edited)
   and *QMS Graphics Workflow* (Languages, Mathematics, Science, Business Administration, Social Sciences), and posts one
   message per session with rows that turned **Done** or **Pictogram Done** since the last look.
-- Its permission is the full `spreadsheets` scope because Apps Script's `SpreadsheetApp.openById` refuses to run with the read-only one
-  (“Specified permissions are not sufficient…”, seen 2026-12-17: no session was registered); the code still only reads.
+- **Missing rows (v1.38.1)**: when the Session tool's Send to Graphic did not put a picture on the sheet, Deck → MT asks this script
+  to add the row to **Original**: Source, Slide, Session Tag and Requested By only (the name from the Google sign-in), under the last
+  request, and only for pictures the session doesn't have there yet. Conduction Date (a formula) and every other cell stay untouched.
+- Its permission is the full `spreadsheets` scope: it writes those rows, and Apps Script's `SpreadsheetApp.openById` refuses to run with the read-only one
+  (“Specified permissions are not sufficient…”, seen 2026-12-17: no session was registered); before v1.38.1 the code only read.
   After changing `appsscript.json`: run **testMessage** once and allow, then Deploy → Manage deployments → edit → New version.
-- Watches end after 60 days. It can do nothing else: no writing to any sheet, and the only thing the web app accepts is
-  a session tag and a 12-digit session ID.
+- Watches end after 60 days. It can do nothing else: the web app accepts only a session tag, a 12-digit session ID and,
+  for missing rows, up to 50 picture links with their slide links.
 - The message names the person; it does not @mention them (a webhook can only @mention by a numeric user ID). Everyone in
   the space gets the space's usual notification.
 

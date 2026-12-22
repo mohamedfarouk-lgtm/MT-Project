@@ -12,9 +12,10 @@ function world() {
     Languages: [H_Q, ['163126794746', '1', '', '', TAG, '', '', '', '2/6/2027', 'Done'], ['950123479684', '1', '', '', ` ${TAG.toLowerCase()} `, '', '', '', '', '']],
     Mathematics: [H_Q], Science: [H_Q], 'Business Administration': [H_Q], 'Social Sciences': [H_Q],
   };
-  const props = { CHAT_WEBHOOK: 'https://chat.googleapis.com/v1/spaces/X/messages?key=k&token=t' }, posts = [], triggers = [], opened = [];
+  const props = { CHAT_WEBHOOK: 'https://chat.googleapis.com/v1/spaces/X/messages?key=k&token=t' }, posts = [], triggers = [], opened = [], writes = [], maxRows = { n: 2000 };
   const ctx = {
-    SpreadsheetApp: { openById: id => { opened.push(id); return { getSheetByName: n => tabs[n] && { getDataRange: () => ({ getDisplayValues: () => tabs[n].map(r => r.slice()) }) } }; } },
+    SpreadsheetApp: { openById: id => { opened.push(id); return { getSheetByName: n => tabs[n] && { getDataRange: () => ({ getDisplayValues: () => tabs[n].map(r => r.slice()) }), getMaxRows: () => maxRows.n, insertRowsAfter: (a, k) => { maxRows.n += k; },
+      getRange: (r, c) => ({ setValue: v => { if (r > maxRows.n) throw new Error('outside the sheet'); while (tabs[n].length < r) tabs[n].push(tabs[n][0].map(() => '')); tabs[n][r - 1][c - 1] = v; writes.push([n, r, c, v]); } }) } }; } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, deleteProperty: k => { delete props[k]; }, getProperties: () => ({ ...props }) }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getActiveUser: () => ({ getEmail: () => ctx.me }) }, me: 'mohamed.abdelaziz@nagwa.com',
@@ -24,7 +25,7 @@ function world() {
   };
   vm.createContext(ctx); vm.runInContext(code, ctx);
   const post = req => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(req) } }).s);
-  return { ctx, tabs, props, posts, triggers, post };
+  return { ctx, tabs, props, posts, triggers, post, writes, maxRows };
 }
 let fail = 0; const ok = (n, c, x) => { console.log((c ? 'PASS ' : 'FAIL ') + n + (c ? '' : '  ' + JSON.stringify(x))); if (!c) fail++; };
 
@@ -53,4 +54,19 @@ let fail = 0; const ok = (n, c, x) => { console.log((c ? 'PASS ' : 'FAIL ') + n 
   delete w.props.CHAT_WEBHOOK; w.post({ action: 'watch-graphics', tag: TAG, session: '589108539046' });
   let err = ''; try { w.ctx.check(); } catch (e) { err = e.message; } ok('no webhook set → a clear error', /CHAT_WEBHOOK/.test(err), err);
   w.ctx.setup(); w.ctx.setup(); ok('setup: one 30-minute timer, however often it is run', w.triggers.length === 1 && w.triggers[0].m === 30); }
+// v1.38.1: rows the Session tool's send did not put on the sheet
+{ const w = world(), S = '589108539046', D = 'https://docs.google.com/presentation/d/1GXN7BvY5eFl8ndtsu7TFRGtuQdwWO3M28iF9iFnYeUI/edit#slide=id.p53', A = 'https://drive.google.com/file/d/1gDcFgL_BUo35qZbNiBBpFT90D6EtTMZL/view?usp=drive_link', B = 'https://www.shutterstock.com/image-photo/x-1';
+  // the Conduction Date formula fills the column far below the last request
+  for (let i = 0; i < 5; i++) w.tabs.Original.push(['', '', '', '', '', '', '', '', '', '']); w.tabs.Original.forEach((r, i) => { if (i) r[5] = 'formula'; });
+  const add = (rows, x) => w.post({ action: 'add-graphics-rows', tag: TAG, session: S, rows, ...x });
+  let r = add([{ source: A, slide: D }, { source: B, slide: D }, { source: B, slide: D }]);
+  ok('add rows: right below the last request, once each', r.ok && r.added === 2 && r.present === 0 && w.tabs.Original[3][0] === A && w.tabs.Original[4][0] === B && w.tabs.Original[3][1] === D && w.tabs.Original[3][4] === TAG && w.tabs.Original[3][6] === 'Mohamed Abdelaziz', { r, t: w.tabs.Original });
+  ok('add rows: only Source, Slide, Session Tag, Requested By; the date formula and other rows untouched', w.writes.length === 8 && w.writes.every(x => x[0] === 'Original' && x[1] >= 4 && [1, 2, 5, 7].includes(x[2])) && w.tabs.Original.every((x, i) => !i || x[5] === 'formula'), w.writes);
+  r = add([{ source: A.replace('drive_link', 'sharing'), slide: D }]); ok('add rows: the same Drive file again → already there', r.ok && r.added === 0 && r.present === 1 && w.writes.length === 8, r);
+  r = add([{ source: A, slide: D }], { tag: 'EG_G09_T2_English_S02_Regular' }); ok('add rows: the same picture for another session is added', r.added === 1);
+  const bad = [add([]), add(Array(51).fill({ source: B, slide: D })), add([{ source: '=1+1', slide: D }]), add([{ source: B, slide: 'https://evil.example/' }]), add([{ source: B, slide: D }], { tag: "x' or 1" }), add([{ source: B, slide: D }], { session: '1' }), add('x'), add([null])];
+  ok('add rows: none, too many, a formula, another site, bad tag or session → refused, nothing written', bad.every(x => x.error) && w.writes.length === 12, bad);
+  w.ctx.me = ''; ok('add rows: no sign-in → refused', !!add([{ source: B, slide: D }]).error && w.writes.length === 12);
+  const w2 = world(); w2.maxRows.n = 3; r = w2.post({ action: 'add-graphics-rows', tag: TAG, session: S, rows: [{ source: B, slide: D }] }); ok('add rows: a full sheet gets a new row', r.added === 1 && w2.maxRows.n === 4, r);
+  const w3 = world(); w3.ctx.me = '=evil@nagwa.com'; w3.post({ action: 'add-graphics-rows', tag: TAG, session: S, rows: [{ source: B, slide: D }] }); ok('add rows: a name that looks like a formula is written as text', w3.writes.every(x => !/^[=+@-]/.test(x[3])), w3.writes); }
 process.exit(fail ? 1 : 0);
