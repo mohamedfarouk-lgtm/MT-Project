@@ -39,6 +39,7 @@ const wait = async (f, n = 200) => { for (let i = 0; i < n && !f(); i++) await n
   R.getElementById('d2m-review').click();
   await wait(() => R.querySelector('#d2m-rv .item'));
   R.querySelector('#d2m-rv .item').click();
+  await wait(() => R.querySelector('#rv-codeview')); if (R.querySelector('#rv-codeview')) R.querySelector('#rv-codeview').click();  // v1.39.0 it opens as blocks; Edit code gives this box
   const ta = await wait(() => R.querySelector('#rv-code')) && R.querySelector('#rv-code');
   ok(!!ta, 'a layout-template slide opens with its code in a text box');
   if (!ta) { console.log(`${fails} failed`); process.exit(1); }

@@ -3039,6 +3039,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 #d2m-rv .blk img{display:block;margin:0 auto;max-width:100%}#d2m-rv .blk .other{font-size:12px;color:#64748b}
 #d2m-rv .add{display:flex;gap:4px}#d2m-rv .add button{flex:1;border:1px dashed #cbd5e1;background:none;border-radius:6px;font-size:11px;color:#64748b;cursor:pointer;padding:2px}
 #d2m-rv .tbar{display:none;gap:4px;flex-wrap:wrap;margin:0 12px}#d2m-rv .tbar.on{display:flex}#d2m-rv .tbar button{font-size:12px}`;
+  // v1.39.0 a layout slide's blocks (layoutEditor), drawn at the widths in its code
+  const LAYOUT_CSS = `#d2m-rv .laywrap{width:min(860px,100%)}#d2m-rv .laybar{display:flex;gap:6px;align-items:center;font-size:12px;color:#334155;margin-bottom:8px}
+#d2m-rv .laybar [hidden]{display:none}#d2m-rv .laybar .sz{display:inline-flex;gap:6px;align-items:center}#d2m-rv .laybar .grow{flex:1}#d2m-rv .laybar b{min-width:3.2em;text-align:center}
+#d2m-rv .laybar button{border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#111;padding:4px 9px;cursor:pointer}
+#d2m-rv #rv-lay{container-type:inline-size;background:#fff;color:#111;border:1px solid var(--line);border-radius:8px;padding:14px;font-size:17px;line-height:1.35}
+#d2m-rv .lr{display:flex;justify-content:space-between;gap:6px;margin:6px 0}#d2m-rv .lc{min-width:0}#d2m-rv .lt{border:1px dashed #cbd5e1;border-radius:6px;padding:4px 7px;margin:4px 0;min-height:1.4em;outline:0}
+#d2m-rv .lt:focus{border:1px solid #6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.25)}#d2m-rv .lt.mid{text-align:center}#d2m-rv .lt p{margin:0 0 .35em}#d2m-rv .lt p:last-child{margin:0}#d2m-rv .lt ul,#d2m-rv .lt ol{margin:.2em 0;padding-inline-start:1.7em}
+#d2m-rv .lt.locked{background:#f1f5f9;color:#64748b;cursor:not-allowed}#d2m-rv .lp{display:flex;justify-content:center;border:1px dashed transparent;border-radius:6px;padding:3px;margin:4px 0;cursor:pointer;outline:0}
+#d2m-rv .lp.sel{border:1px solid #6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.25)}#d2m-rv .lp img{display:block;object-fit:contain}#d2m-rv .lp .ph{display:flex;align-items:center;justify-content:center;border:1px solid #94a3b8;color:#64748b;font-size:12px}
+#d2m-rv .lg.right .lp{justify-content:flex-end}#d2m-rv .lb{border:1px solid #94a3b8;border-radius:8px;padding:6px 10px;margin:6px 0}#d2m-rv .lb.answer{border-color:#55A4E0;background:#f3f4f6;border-radius:0}
+#d2m-rv #rv-lay table{width:92%;margin:6px auto;border-collapse:collapse}#d2m-rv #rv-lay td{border:1px solid #475569;padding:2px;vertical-align:top}`;
   // v1.33 “Edit freely”: a structured slide's blocks on the free canvas, roughly where the Session tool's layout puts them (its
   // rows: a column's blocks one under another; side-by-side columns paired row by row; a picture as wide as its share of the
   // column, as tall as its own shape makes it). Units while placing: x and widths in % of the slide's width, y and heights in
@@ -3680,17 +3691,18 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       try { await saveCanvas(backup.widgetCanvas, backup.tex, 'put back as it was'); widgets.splice(0, widgets.length, ...JSON.parse(JSON.stringify(backup.widgetCanvas.widgets || []))); render(); const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets)); msg('The slide is back as it was when you opened it.' + note); }
       catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
     };
-    if (codeEdit) codeEditor();
+    // v1.39.0 a layout slide opens as its texts and pictures (layout-parts.js reads its code); code it doesn't know, as code
+    if (codeEdit) { const p = window.D2M_LAYOUT ? window.D2M_LAYOUT.parse(ovBody(wc.manualTexOverride)) : { ok: false, why: '' }; if (p.ok) layoutEditor(p); else codeEditor(p.why); }
     // v1.37.2 the slide's text edited in its code (see codeEdit): the body of its TeX override in a text box; Save & compile writes
     // it back as the override (the header is kept), and saves only if it compiles; Undo save puts the code back as it was
-    function codeEditor() {
+    function codeEditor(why) {
       const tpl = !widgets.some(w => w.type === 'text' || w.type === 'table');
       ed.querySelectorAll('.bar2 button').forEach(b => { if (b.id !== 'rv-save' && b.id !== 'rv-restore') b.disabled = true; });
       ed.querySelectorAll('.swb').forEach(b => { b.disabled = true; });
       if (q('#rv-arr')) q('#rv-arr').hidden = true;
       const area = q('#rv-area'); area.hidden = true;
       const box = document.createElement('div'); box.className = 'rv-code';
-      box.innerHTML = `<div class="lbl">${tpl ? 'This slide was built from a layout template, so its text is in its code.' : 'This slide has its own code (a TeX override), so its text is edited there.'} Change the words; leave the \\commands, {braces} and numbers as they are. Then Save &amp; compile.</div><textarea id="rv-code" spellcheck="false" aria-label="The slide's code"></textarea>`;
+      box.innerHTML = `<div class="lbl">${tpl ? 'This slide was built from a layout template, so its text is in its code.' : 'This slide has its own code (a TeX override), so its text is edited there.'} Change the words; leave the \\commands, {braces} and numbers as they are. Then Save &amp; compile.${why ? ` (${esc(why)})` : ''}</div><textarea id="rv-code" spellcheck="false" aria-label="The slide's code"></textarea>`;
       area.parentNode.insertBefore(box, area);
       const ta = box.querySelector('#rv-code');
       ta.value = ovBody(wc.manualTexOverride);
@@ -3720,6 +3732,124 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride;
         ta.value = saved = ovBody(wc.manualTexOverride) || ta.value;
       };
+    }
+    // v1.39.0 (Mohamed) a layout slide as blocks: the texts typed in place, the pictures resized together. Every edit is kept against the
+    // code the slide was opened with, and written into it part by part, so what isn't edited stays exactly as it was
+    function layoutEditor(parsed) {
+      const L = window.D2M_LAYOUT, base = { ov: wc.manualTexOverride, tex: g.tex }, texParsed = L.parse(ovBody(g.tex) || '');
+      const pair = texParsed.ok && texParsed.regions.length === parsed.regions.length && texParsed.pics.length === parsed.pics.length ? texParsed : parsed;
+      const { regions, pics } = parsed, one = pics.length === 1, html0 = Object.fromEntries(regions.map(r => [r.id, L.html(r)]));
+      const fresh = () => ({ text: {}, size: {} });  // size: picture id → [the picture whose opened size counts as 100%, %]
+      let cur = fresh(), saved = JSON.stringify(cur), past = [], future = [], typing = null, picked = pics[0], only = false;
+      const keep = () => { past.push(JSON.stringify(cur)); if (past.length > 100) past.shift(); future = []; typing = null; };
+      const boxNow = (p, st = cur) => { const s = st.size[p.id]; return s ? L.boxAt(pics.find(x => x.id === s[0]), s[1]) : { k: p.width.k, height: p.height }; };
+      const pctNow = (p, st = cur) => { const s = st.size[p.id]; return !s ? 100 : s[0] === p.id ? s[1] : Math.round(100 * boxNow(p, st).height / p.height); };
+      const htmlNow = (r, st = cur) => st.text[r.id] === undefined ? html0[r.id] : st.text[r.id];
+      ed.querySelectorAll('.bar2 button').forEach(b => { if (!/^rv-(b|i|u|undo|redo|save|restore)$/.test(b.id) && !b.classList.contains('swb')) b.disabled = true; });
+      if (q('#rv-arr')) q('#rv-arr').hidden = true;
+      const area = q('#rv-area'); area.hidden = true;
+      if (!ROOT.getElementById('d2m-lay-css')) { const st = document.createElement('style'); st.id = 'd2m-lay-css'; st.textContent = LAYOUT_CSS; ROOT.appendChild(st); }
+      const wrap = document.createElement('div'); wrap.className = 'laywrap';
+      wrap.innerHTML = `<div class="laybar"><span class="sz">Picture size ${B('rv-size-minus', '−', 'Smaller')}<b id="rv-size">100%</b>${B('rv-size-plus', '+', 'Larger')}
+          <label title="Off: all the slide's pictures keep one size"><input type="checkbox" id="rv-only"> Only this picture</label></span>${B('rv-pic', 'Change picture', 'Put another library picture in its place')}
+          <span class="grow"></span>${B('rv-codeview', 'Edit code', 'Edit this slide as LaTeX code')}</div><div id="rv-lay"></div>`;
+      area.parentNode.insertBefore(wrap, area);
+      const lay = q('#rv-lay'); if (/directions\s*=\s*rtl/.test(base.ov)) lay.dir = 'rtl';
+      q('#rv-pic').hidden = true;
+      wrap.querySelector('.sz').hidden = !pics.length; q('#rv-only').closest('label').hidden = pics.length < 2;
+      const fileOf = p => { const f = pair.pics[pics.indexOf(p)].file, x = widgets.find(z => z.type === 'image' && z.content && String(z.content.src || '').split('/').pop() === f); return x ? x.content.src : ''; };
+      const mk = (cls, ...kids) => { const d = document.createElement('div'); d.className = cls; d.append(...kids); return d; };
+      const draw = n => {
+        if (n.type === 'region') {
+          const r = regions.find(x => x.id === n.id), d = mk('lt tx' + (r.centred ? ' mid' : '')); d.dataset.region = r.id; d.dir = 'auto';
+          if (r.locked) { d.classList.add('locked'); d.title = `Edit code to change this (${r.locked})`; }
+          else { d.contentEditable = 'true'; d.setAttribute('contenteditable', 'true'); d.tabIndex = 0; }
+          d.addEventListener('input', () => { if (typing !== r.id) { keep(); typing = r.id; } cur.text[r.id] = d.innerHTML; });
+          d.addEventListener('blur', () => { typing = null; });
+          d.addEventListener('paste', e => { e.preventDefault(); const t = e.clipboardData.getData('text/plain'); document.execCommand('insertText', false, r.kind === 'flow' ? t : t.replace(/\s*\n\s*/g, ' ')); });
+          d.addEventListener('drop', e => e.preventDefault());
+          return d;
+        }
+        if (n.type === 'pic') {
+          const p = pics.find(x => x.id === n.id), d = mk('lp'); d.dataset.pic = p.id; d.tabIndex = 0;
+          if (p.placeholder) d.append(mk('ph', 'Waiting for Graphic')); else { const im = document.createElement('img'); im.alt = ''; im.src = assetUrl(fileOf(p)); d.append(im); }
+          d.onclick = d.onfocus = () => { picked = p; show(); };
+          return d;
+        }
+        if (n.type === 'row') { const d = mk('lr'); for (const c of n.cols) { const x = mk('lc', ...c.children.map(draw)); x.style.width = c.frac * 100 + '%'; x.style.alignSelf = c.valign === 'c' ? 'center' : 'flex-start'; d.append(x); } return d; }
+        if (n.type === 'table') {
+          const t = document.createElement('table'), all = n.widths.reduce((a, c) => a + c, 0);
+          n.rows.forEach((row, i) => { const tr = t.insertRow(); row.forEach((id, j) => { const td = tr.insertCell(); if (!i) td.style.width = n.widths[j] / all * 100 + '%'; td.append(draw({ type: 'region', id })); }); });
+          return t;
+        }
+        return mk(n.type === 'box' ? 'lb ' + n.style : 'lg ' + n.type, ...n.children.map(draw));
+      };
+      lay.append(...parsed.tree.map(draw));
+      function show(texts) {
+        if (texts) for (const r of regions) { const d = lay.querySelector(`[data-region="${r.id}"]`), h = htmlNow(r); if (d.innerHTML !== h) d.innerHTML = h; }
+        for (const p of pics) {
+          const d = lay.querySelector(`[data-pic="${p.id}"]`), b = boxNow(p), box = d.firstChild;
+          d.classList.toggle('sel', p === picked); box.style.maxWidth = box.className === 'ph' ? '' : b.k * 100 + '%'; box.style.width = box.className === 'ph' ? b.k * 100 + '%' : '';
+          box.style[box.className === 'ph' ? 'height' : 'maxHeight'] = `calc(${b.height} / 700 * 100cqw)`;  // the slide's text is about 700pt wide
+        }
+        if (picked) q('#rv-size').textContent = pctNow(picked) + '%';
+      }
+      show(true);
+      const setSize = pct => { keep(); for (const p of only ? [picked] : pics) cur.size[p.id] = [picked.id, pct]; show(); };
+      const step = d => {
+        const now = pctNow(picked), max = L.maxPct(picked, one), to = Math.max(30, Math.min(max, now + d));
+        if (to === now) return msg(d > 0 ? (one ? 'The picture is as large as this slide allows.' : 'The picture fills its block: it can\'t be larger here.') : 'That is the smallest size.');
+        setSize(to); msg(only && !one ? 'Only this picture changes size: it will no longer match the others.' : 'Save & compile to apply it.');
+        if (to === max) msg(one ? 'The largest size this slide allows.' : 'The largest size: the picture fills its block.');
+      };
+      q('#rv-size-minus').onclick = () => step(-5); q('#rv-size-plus').onclick = () => step(5);
+      q('#rv-only').onchange = () => { only = q('#rv-only').checked; if (!only && pics.some(p => { const a = boxNow(p), b = boxNow(picked); return a.k !== b.k || a.height !== b.height; })) { setSize(pctNow(picked)); msg('All the pictures have one size again. Save & compile to apply it.'); } };
+      const back = (from, to, word) => { if (!from.length) return msg(`Nothing to ${word}.`); to.push(JSON.stringify(cur)); cur = JSON.parse(from.pop()); typing = null; show(true); };
+      const undo = () => back(past, future, 'undo'), redo = () => back(future, past, 'redo');
+      q('#rv-undo').onclick = undo; q('#rv-redo').onclick = redo;
+      wrap.addEventListener('keydown', e => {
+        e.stopPropagation();  // the free-slide keys (delete, arrows, duplicate) are not for this view
+        const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), d = e.target.closest('[data-region]'), r = d && regions.find(x => x.id === d.dataset.region);
+        if (mod && (k === 'z' || k === 'y')) { e.preventDefault(); return k === 'y' || e.shiftKey ? redo() : undo(); }
+        if (!r) return;
+        if (mod && k === 'b') { e.preventDefault(); return bold(); }
+        if (e.key === 'Escape') return d.blur();
+        if (e.key === 'Enter' && r.kind !== 'flow') { e.preventDefault(); document.execCommand('insertLineBreak'); }
+      });
+      const editsOf = st => ({
+        text: new Map(regions.filter(r => st.text[r.id] !== undefined && st.text[r.id] !== html0[r.id]).map(r => [r.id, st.text[r.id]])),
+        box: new Map(pics.map(p => [p.id, boxNow(p, st)]).filter(([id, b]) => { const p = pics.find(x => x.id === id); return b.k !== p.width.k || b.height !== p.height; })),
+      });
+      const changesSince = was => {
+        const fake = st => regions.map(r => ({ id: r.id, type: 'text', position: { x: 0, y: 0, width: 0, height: 0 }, content: { html: htmlNow(r, st) } }));
+        const sized = pics.map((p, i) => [i, pctNow(p, was) + '%', pctNow(p) + '%', JSON.stringify(boxNow(p, was)) !== JSON.stringify(boxNow(p))]).filter(x => x[3]);
+        const together = sized.length > 1 && sized.length === pics.length && new Set(sized.map(x => x[1] + x[2])).size === 1;
+        return [...editChanges(fake(was), fake(cur)), ...(together ? [['resized', 'pictures', sized[0][1], sized[0][2]]] : sized.map(x => ['resized', `picture ${x[0] + 1}`, x[1], x[2]]))];
+      };
+      q('#rv-save').onclick = async () => {
+        const edits = editsOf(cur), ov = withBody(base.ov, L.write(parsed, edits)), tex = withBody(base.tex, L.write(pair, edits));
+        if (!ov || !tex) return msg('The slide\'s code has an unexpected shape; edit this one in the Session tool.', true);
+        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+        try {
+          await saveCanvas({ ...wc, widgets, manualTexOverride: ov }, tex, 'saved from the editing window');
+          wc.manualTexOverride = ov; q('#rv-restore').disabled = false;
+          const note = await recordEdits(changesSince(JSON.parse(saved))).catch(() => ''); saved = JSON.stringify(cur);
+          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off. If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+        } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
+        finally { q('#rv-save').disabled = false; }
+      };
+      const putBack = q('#rv-restore').onclick;
+      q('#rv-restore').onclick = async () => {
+        await putBack();
+        if (!q('#rv-restore').disabled) return;  // not put back
+        wc.manualTexOverride = (backup.widgetCanvas || {}).manualTexOverride || wc.manualTexOverride;
+        cur = fresh(); saved = JSON.stringify(cur); past = []; future = []; show(true);
+      };
+      q('#rv-codeview').onclick = () => {
+        if (JSON.stringify(cur) !== saved && !confirm('Your unsaved changes on this slide will be lost. Open its code?')) return;
+        q('#rv-undo').onclick = q('#rv-redo').onclick = null; wrap.remove(); codeEditor();
+      };
+      msg('Click a text to edit it. Click a picture, then change its size: all the pictures change together.');
     }
   }
   if (window.D2M_LAYOUT) window.D2M_LAYOUT.use({ inlineTex, TEX_PALETTE });  // v1.39.0 layout-parts.js reads and writes layout slides' code
