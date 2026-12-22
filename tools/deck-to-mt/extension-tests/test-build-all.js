@@ -226,7 +226,7 @@ function bridgeIn(fw, sim, pub) {
     if (t === 'skips-fetch') return answer(e, { ok: true, text: SKIPS_CSV });
     if (t === 'graphics-fetch' && sim.graphics) {
       const tag=e.data.tag, state=sim.graphics[tag];
-      return answer(e,{ok:true,errors:{},tabs:state==='none'?{}:{'slides-original':'Session Tag,Graphics Status,Image ID\n'+tag+','+(state==='open'?'Waiting':'Done')+',42'}});
+      return answer(e,{ok:true,errors:{},tabs:state==='none'?{}:{'slides-details':'Session Tagging,Status,Slide Number\n'+tag+','+(state==='open'?'PENDING':'READY')+',42'}});
     }
     if (t === 'graphics-fetch') return answer(e, { ok: true, tabs: {}, errors: {} });
     if (t === 'writer-call') {

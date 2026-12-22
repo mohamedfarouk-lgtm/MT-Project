@@ -152,6 +152,8 @@
  *       grades 4 and up; a read of the session or of the Export's progress refused by a busy server (502) is asked again.
  * v1.38.1: when Send to Graphic fails to put a picture on the Graphic sheet, Deck → MT adds the missing row itself (Graphics notify
  *       script), or gives the exact values to add by hand.
+ * v1.38.2: slide pictures are read from MT Sessions Figures (the sheet the Graphics team uses now; READY / APPLIED = done). After a
+ *   failed Send to Graphic the pictures are looked up there and the missing ones named; Deck → MT no longer writes rows on a sheet.
  */
 (async () => {
   'use strict';
@@ -264,7 +266,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.38.1';
+  const VERSION = 'v1.38.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2485,10 +2487,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     } else skips = { error: (r && (r.error || (r.status && `HTTP ${r.status}`))) || 'no answer', at: Date.now() };
     return skips;
   }
-  // The Graphics team's trackers (v1.34): the slides sheet (Original / Edited) and the questions sheet's subject tabs, read with
+  // The Graphics team's trackers (v1.34): the slides sheet (MT Sessions Figures, tab Details; v1.38.2, the team left MT Generation Session Figures) and the questions sheet's subject tabs, read with
   // the person's Google sign-in through the extension / Tampermonkey; only the rows whose Session Tag is this deck's name.
-  const GFX_DONE = /^(done|pictogram done)$/i;
-  const GFX_KIND = { 'slides-original': 'Slide picture', 'slides-edited': 'Edited picture', 'q-languages': 'Question', 'q-mathematics': 'Question', 'q-science': 'Question', 'q-business': 'Question', 'q-social': 'Question' };
+  const GFX_DONE = /^(done|pictogram done)$/i, GFX_SLIDE_DONE = /^(ready|applied)$/i;  // READY: the picture is made; APPLIED: the Session tool has put it on the slide
+  const GFX_KIND = { 'slides-details': 'Slide picture', 'q-languages': 'Question', 'q-mathematics': 'Question', 'q-science': 'Question', 'q-business': 'Question', 'q-social': 'Question' };
   const tagKey = t => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
   function graphicsRows(tabs, tag) {
     const items = [];
@@ -2496,15 +2498,16 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const rows = csvRows(text || ''); if (!rows.length) continue;
       const head = rows[0].map(h => String(h).replace(/\s+/g, ' ').trim().toLowerCase());
       const col = n => head.findIndex(h => h.startsWith(n));
-      const cTag = col('session tag'), cSt = col('graphics status');
+      const slides = k === 'slides-details', cTag = col('session tag'), cSt = slides ? head.indexOf('status') : col('graphics status');
       if (cTag < 0 || cSt < 0) continue;
-      const ids = k === 'slides-original' ? [['image id', 'image'], ['pictogram id', 'pictogram']] : k === 'slides-edited' ? [['figure name', 'figure']] : [['question id', '']];
-      const cLink = col(k === 'slides-original' ? 'slide' : 'output path');
+      // Details has two "Image ID" columns: the placeholder's (imgq_…, kept as ref), then the library ID Graphics gives it
+      const ids = slides ? [[head.lastIndexOf('image id'), 'image'], [col('pictogram id'), 'pictogram']] : [[col('question id'), '']];
+      const cLink = col(slides ? 'slide pdf' : 'output path'), cRef = slides ? head.indexOf('image id') : -1, cNo = slides ? col('slide number') : -1;
       for (const r of rows.slice(1)) {
         if (tagKey(r[cTag]) !== tagKey(tag)) continue;
-        const id = ids.map(([h, w]) => { const v = String(r[col(h)] ?? '').trim(); return v ? (w ? `${w} ${v}` : v) : ''; }).filter(Boolean).join(', ');
-        const link = String(r[cLink] ?? '').trim();
-        items.push({ kind: GFX_KIND[k], id: id || '(no ID in the row)', status: String(r[cSt] ?? '').trim(), link: /^https:\/\/(drive|docs)\.google\.com\//.test(link) ? link : '' });
+        const cell = c => String(r[c] ?? '').trim(), status = cell(cSt), link = cell(cLink);
+        const id = ids.map(([c, w]) => { const v = c === cRef ? '' : cell(c); return v ? (w ? `${w} ${v}` : v) : ''; }).filter(Boolean).join(', ') || (cell(cNo) ? `on slide ${cell(cNo)} of the session` : '');
+        items.push({ kind: GFX_KIND[k], id: id || '(no ID in the row)', status, done: (slides ? GFX_SLIDE_DONE : GFX_DONE).test(status), ref: cell(cRef), link: /^https:\/\/(drive|docs)\.google\.com\//.test(link) ? link : '' });
       }
     }
     return items;
@@ -2530,43 +2533,26 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (/permissions? (is|are) not sufficient|Required permissions/i.test((r.data && r.data.error) || '')) { log('Graphics notify is off: its script has lost its permission to read the Graphics sheets, so no Chat message will come for this session. This is not about your account: the script’s owner opens it at script.google.com, runs setup, and allows every permission it asks for. The build is not affected.', 'warn'); return; }
     log(`Graphics notify: this session was not registered (${esc((r.data && r.data.error) || r.error || ('HTTP ' + r.status))}). No Chat message will come for it.`, 'warn');
   }
-  // v1.38.1 the Session tool can say a picture is registered while no row is on the Graphic sheet (G9 T2 S02, G3 T2 S01): the rows of
-  // the pictures still waiting are then added through the same Apps Script, which skips the ones already there. Whatever could not be
-  // added is given to add by hand. Never stops a run.
-  async function addGraphicRows(sid, tag, deckUrl, slideIds, pageOf) {
-    const rows = [], hand = [];
-    const say = r => `Source: ${esc(r.source || 'not known')} · Slide: ${esc(r.slide)} · Session Tag: ${esc(tag)}`;
-    const byHand = (list, why) => { if (list.length) log(`${why} Add ${list.length === 1 ? 'this row' : 'these rows'} to the “Original” tab of MT Generation Session Figures by hand: ${list.map(say).join(' — ')}. Leave Conduction Date empty (a formula fills it).`, 'warn'); };
+  // v1.38.2 the Session tool can answer a send with a problem although its rows are on the sheet (G9 T2 S02, G3 T2 S01): each picture
+  // still waiting is looked up there by its placeholder ID, and the ones really missing are named. The sheet is the Session tool's own
+  // list, so nothing is written on it. Never stops a run.
+  async function checkGraphicRows(sid, tag, slideIds, noOf) {
+    const want = [];
     try {
-      const deck = `https://docs.google.com/presentation/d/${deckIdOf(deckUrl)}/edit`;
       for (const id of slideIds) {
-        const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${id}`), page = pageOf(id);
-        const slide = /^[\w.:-]{1,80}$/.test(page || '') ? `${deck}#slide=id.${page}` : deck;
+        const g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${id}`);
         for (const wd of (g.widgetCanvas || {}).widgets || []) {
           const m = (wd.content || {}).metadata || {};
-          if (m.sourceType !== 'image_placeholder' || m.assetResolved || (wd.content || {}).src) continue;
-          const source = String(m.sourceLink || '').trim();
-          if (rows.concat(hand).some(x => x.source === source && x.slide === slide)) continue;
-          (/^https?:\/\/[^\s"'<>]{4,1500}$/.test(source) ? rows : hand).push({ source, slide });
+          if (m.sourceType === 'image_placeholder' && !m.assetResolved && !(wd.content || {}).src) want.push({ ref: String(m.placeholderId || m.sourceId || ''), source: String(m.sourceLink || '').trim(), n: noOf(id) });
         }
       }
-    } catch (e) { log(`The Graphic sheet rows could not be prepared (${esc(e.message)}). Check the sheet for “${esc(tag)}”.`, 'warn'); return; }
-    byHand(hand, 'A picture has no link, so its row could not be made.');
-    if (!rows.length) { if (!hand.length) log(`No picture waiting for Graphic was found on the slides, so no row was added. Check the Graphic sheet for “${esc(tag)}”.`, 'warn'); return; }
-    const url = gfxNotifyUrl();
-    let added = 0, present = 0;
-    for (let i = 0; i < rows.length; i += 50) {
-      const part = rows.slice(i, i + 50); let r;
-      if (!url || !tag || !document.documentElement.dataset.d2mBridge) r = { ok: false, error: 'Graphics notify is not set up here' };
-      else try { r = await bridgeCall('writer-call', { url, payload: { action: 'add-graphics-rows', tag, session: sid, rows: part } }, 120000); } catch (e) { r = { ok: false, error: e.message }; }
-      if (r.ok && r.data && r.data.ok) { added += Number(r.data.added || 0); present += Number(r.data.present || 0); continue; }
-      const why = (r.data && r.data.error) || r.error || `HTTP ${r.status}`;
-      byHand(rows.slice(i), r.needsAuth ? `Graphics notify needs your permission once (<a href="${esc(url)}" target="_blank" rel="noopener">open it</a> and allow), so the picture rows were not added.`
-        : `The picture rows could not be added to the Graphic sheet (${esc(/Unknown action/.test(why) ? 'the team\'s Graphics notify script must be updated by its owner' : why)}).`);
-      break;
-    }
-    if (added) log(`${added} row(s) added to the Graphic sheet by Deck → MT (tab Original, “${esc(tag)}”).`, 'ok');
-    if (present) log(`${present} picture(s) of this session were already on the Graphic sheet.`, 'ok');
+    } catch (e) { log(`The pictures sent to Graphic could not be checked (${esc(e.message)}). Look for “${esc(tag)}” on MT Sessions Figures.`, 'warn'); return; }
+    if (!want.length) return;
+    const g = await loadGraphics(tag), err = g.error || (g.errors || {})['slides-details'];
+    if (err) { log(`Whether the pictures reached the Graphics sheet could not be checked (${esc(err)}). Look for “${esc(tag)}” on MT Sessions Figures, tab Details.`, 'warn'); return; }
+    const have = new Set(g.items.map(x => x.ref).filter(Boolean)), missing = want.filter(x => !have.has(x.ref));
+    if (missing.length < want.length) log(`${want.length - missing.length} of ${want.length} picture(s) are on the Graphics sheet (MT Sessions Figures).`, 'ok');
+    if (missing.length) log(`Not found under “${esc(tag)}” on the Graphics sheet (MT Sessions Figures, Details; a row with no session tag is not seen): ${missing.map(x => `slide ${esc(String(x.n || '?'))} of the deck${x.source ? `, ${esc(x.source)}` : ''}`).join(' — ')}. Check the sheet again in a few minutes; if still missing, use Graphic → Send to Graphic in the Session tool, or tell the Graphics team.`, 'warn');
   }
   async function graphicsNote(tag) {
     if (!tag) return;
@@ -2574,11 +2560,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (g.error) { log(`Graphics status: the Graphics sheets could not be read (${esc(g.error)}).`, 'warn'); return g; }
     const bad = Object.keys(g.errors);
     if (bad.length) log(`Graphics status: not read: ${bad.map(esc).join(', ')} (${esc(g.errors[bad[0]])}).`, 'warn');
-    if (!g.items.length) { log(`Graphics status: no rows for “${esc(tag)}” in the Graphics sheets (slides: Original, Edited; questions: the subject tabs). If something was sent, check the Session Tag written there.`, 'warn'); return g; }
-    const done = g.items.filter(x => GFX_DONE.test(x.status)).length;
-    log(`Graphics status for “${esc(tag)}”: <b>${done} of ${g.items.length} done</b> (Done / Pictogram Done count as done).`, done === g.items.length ? 'ok' : 'h');
-    for (const x of [...g.items].sort((a, b) => GFX_DONE.test(a.status) - GFX_DONE.test(b.status)))
-      log(`• ${x.kind} ${esc(x.id)}: <b>${esc(x.status || 'not started')}</b>${x.link ? ` · <a href="${esc(x.link)}" target="_blank" rel="noopener">${x.kind === 'Slide picture' ? 'slide' : 'output'}</a>` : ''}`, GFX_DONE.test(x.status) ? 'ok' : undefined);
+    if (!g.items.length) { log(`Graphics status: no rows for “${esc(tag)}” in the Graphics sheets (slides: MT Sessions Figures, Details; questions: the subject tabs). If something was sent, check the Session Tag written there.`, 'warn'); return g; }
+    const done = g.items.filter(x => x.done).length;
+    log(`Graphics status for “${esc(tag)}”: <b>${done} of ${g.items.length} done</b> (slides: READY / APPLIED; questions: Done / Pictogram Done).`, done === g.items.length ? 'ok' : 'h');
+    for (const x of [...g.items].sort((a, b) => a.done - b.done))
+      log(`• ${x.kind} ${esc(x.id)}: <b>${esc(x.status || 'not started')}</b>${x.link ? ` · <a href="${esc(x.link)}" target="_blank" rel="noopener">${x.kind === 'Slide picture' ? 'slide' : 'output'}</a>` : ''}`, x.done ? 'ok' : undefined);
     return g;
   }
   function skipsNote(info) {
@@ -3982,7 +3968,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   const gfxOverride = state => ['none','part','error'].includes(state);
   function graphicStatus(g) {
     if (g.error) return {state:'error', label:"Couldn't read the Graphics sheets: " + g.error};
-    const bad = Object.keys(g.errors || {}), open = g.items.filter(x => !GFX_DONE.test(x.status));
+    const bad = Object.keys(g.errors || {}), open = g.items.filter(x => !x.done);
     const count = (g.items.length - open.length) + ' of ' + g.items.length;
     if (open.length) return {state:'open', label:'Waiting for Graphic: ' + count + ' done', open, count};
     if (bad.length) {
@@ -6251,7 +6237,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const gFail = [...(g.registerFailed || []), ...(g.uploadFailed || [])].map(x => `slide ${x.slideId}: ${x.error}`);
         if (g.ok === false || gFail.length || Number(g.failed || 0)) {
           log(`Sent to Graphic, but the Session tool reports a problem: ${Number(g.registered || 0)} registered on the Graphic sheet, ${Number(g.uploaded || 0)} slide PDF(s) uploaded, ${Number(g.failed || 0)} failed${gFail.length ? ` (${esc(gFail.join('; '))})` : ''}.`, 'warn');
-          await addGraphicRows(sid, slides.title || '', url, [...phSlides], id => { const it = sl.find(x => x.slideId === id), d = it && slides.find(x => x.n === it.n); return d && d.pageId; });
+          await checkGraphicRows(sid, slides.title || '', [...phSlides], id => (sl.find(x => x.slideId === id) || {}).n);
         }
         else log(`Sent to Graphic. ${esc(g.message || JSON.stringify(g).slice(0, 200))}`, 'ok');
         log('Stopped before Export because some images are waiting for Graphic.', 'h');

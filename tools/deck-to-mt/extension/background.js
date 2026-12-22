@@ -26,16 +26,13 @@ const PICTOGRAM = /^https:\/\/images\.nagwa\.com\/pictogram\/\d{12}\.svg$/;
 const SKIPS_CSV = 'https://docs.google.com/spreadsheets/d/1m-gKt3Y6ihjp9Py3GuwLfCuNq_PjUyP5IqJl3cS68Lo/gviz/tq?tqx=out:csv&sheet=skipping_validations&range=A:C';
 
 // The Graphics team's trackers (v1.34): read only, these fixed tabs. The page gives only the session tag; the query asks Google
-// for that tag's rows only (column E is the tag in every tab), so the big tabs never come down whole.
-const GFX_SLIDES = 'https://docs.google.com/spreadsheets/d/167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik/gviz/tq?tqx=out:csv&headers=1&gid=';
+// for that tag's rows only (the tag is column P on the slides sheet, E on the questions tabs), so the big tabs never come down whole.
+const GFX_SLIDES = 'https://docs.google.com/spreadsheets/d/1E9VPDP4_5gbnFpLK4yjoLPGfinEUCiDEd9f6KLOyRcQ/gviz/tq?tqx=out:csv&headers=1&gid=';
 const GFX_QUESTIONS = 'https://docs.google.com/spreadsheets/d/1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg/gviz/tq?tqx=out:csv&headers=1&gid=';
-const GFX_TABS = { 'slides-original': GFX_SLIDES + '1579079225', 'slides-edited': GFX_SLIDES + '0', 'q-languages': GFX_QUESTIONS + '226753432',
+const GFX_TABS = { 'slides-details': GFX_SLIDES + '0', 'q-languages': GFX_QUESTIONS + '226753432',
   'q-mathematics': GFX_QUESTIONS + '1313158047', 'q-science': GFX_QUESTIONS + '804288203', 'q-business': GFX_QUESTIONS + '1942102548', 'q-social': GFX_QUESTIONS + '978478773' };
 const GFX_TAG = /^[\p{L}\p{N}_ ]{3,120}$/u;
-// v1.38.1 a missing Graphic sheet row: a picture link and a Google Slides slide link
-const GFX_SOURCE = /^https?:\/\/[^\s"'<>]{4,1500}$/;
-const GFX_SLIDE = /^https:\/\/docs\.google\.com\/presentation\/d\/[\w-]{20,}\/edit(#slide=id\.[\w.:-]{1,80})?$/;
-const gfxQuery = tag => '&tq=' + encodeURIComponent(`select * where lower(E) contains '${tag.toLowerCase()}'`);
+const gfxQuery = (tag, k) => '&tq=' + encodeURIComponent(`select * where lower(${k === 'slides-details' ? 'P' : 'E'}) contains '${tag.toLowerCase()}'`);
 // A sheet as CSV with the person's Google sign-in: each signed-in account in turn (the one that worked last time first)
 async function sheetCsv(url, prefer, name = 'the Graphics sheet') {
   let lastStatus = 0;
@@ -105,18 +102,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!r.ok) return { ok: false, status: r.status };
         try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'Graphics notify did not answer with JSON' }; }
       }
-      // v1.38.1 the pictures a failed Send to Graphic left off the Graphic sheet (same Apps Script): checked fields only
-      if ((msg.payload || {}).action === 'add-graphics-rows') {
-        const P = msg.payload;
-        const tag = String(P.tag || '').trim(), session = String(P.session || ''), rows = Array.isArray(P.rows) ? P.rows.map(r => ({ source: String((r || {}).source || ''), slide: String((r || {}).slide || '') })) : [];
-        if (!WRITER.test(msg.url) || !GFX_TAG.test(tag) || !/^\d{12}$/.test(session) || !rows.length || rows.length > 50 || !rows.every(r => GFX_SOURCE.test(r.source) && GFX_SLIDE.test(r.slide))) return { ok: false, error: 'request not allowed' };
-        let r;
-        try { r = await fetch(msg.url, { method: 'POST', credentials: 'include', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'add-graphics-rows', tag, session, rows }) }); }
-        catch (e) { return { ok: false, error: String(e.message || e) }; }
-        if (/text\/html/.test(r.headers.get('content-type') || '')) return { ok: false, needsAuth: true, status: r.status };
-        if (!r.ok) return { ok: false, status: r.status };
-        try { return { ok: true, data: await r.json() }; } catch (e) { return { ok: false, error: 'Graphics notify did not answer with JSON' }; }
-      }
       // Deck writer (Apps Script, runs as the person): only its /exec URL, only the one action, only well-formed ID pairs
       const p = msg.payload || {};
       const pairsOk = Array.isArray(p.pairs) && p.pairs.length > 0 && p.pairs.length <= 200 &&
@@ -143,7 +128,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       for (const [k, base] of Object.entries(GFX_TABS)) {
         const book = base.split('/gviz/')[0];
         if (denied.has(book)) { errors[k] = 'no access (as the tab before)'; continue; }  // no access to a spreadsheet: its other tabs not tried
-        const r = await sheetCsv(base + gfxQuery(tag), au);
+        const r = await sheetCsv(base + gfxQuery(tag, k), au);
         if (r.ok) { tabs[k] = r.text; au = r.au; } else { errors[k] = r.error || `HTTP ${r.status}`; if (/^no access/.test(r.error || '')) denied.add(book); }
       }
       return Object.keys(tabs).length ? { ok: true, tabs, errors } : { ok: false, error: Object.values(errors)[0] || 'no answer' };

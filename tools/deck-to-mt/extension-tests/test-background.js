@@ -78,18 +78,18 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     bg = loadBackground(() => new Response('', { status: 500 })); r = await bg.send({ type: 'skips-fetch' }); ok('skips: 500 → stops at once', !r.ok && r.status === 500 && bg.seen.length === 1); }
   // v1.34 Graphics status: only the session tag comes from the page; fixed tabs, only that tag's rows asked for, the account
   // that worked is tried first for the next tabs
-  { const G = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/(167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik|1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg)\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=/;
+  { const G = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/(1E9VPDP4_5gbnFpLK4yjoLPGfinEUCiDEd9f6KLOyRcQ|1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg)\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=/;
     const csv = () => new Response('"Question ID","Session Tagging","Graphics Status"\n', { status: 200, headers: { 'content-type': 'text/csv; charset=utf-8' } });
     let bg = loadBackground(u => (/authuser=1$/.test(u) ? csv() : html()));
     let r = await bg.send({ type: 'graphics-fetch', tag: 'EG_G02_T1_Connect Plus_S04_Regular', url: 'https://evil.example/x' });
     const q = decodeURIComponent((bg.seen[0].split('&tq=')[1] || '').replace(/&authuser=\d$/, ''));
-    ok('graphics: 7 fixed tabs, the tag only as a row filter, the account that worked first', r.ok && Object.keys(r.tabs).length === 7 && bg.seen.every(u => G.test(u))
-      && q === "select * where lower(E) contains 'eg_g02_t1_connect plus_s04_regular'" && bg.seen.length === 3 + 6 && bg.seen.slice(3).every(u => /&authuser=1$/.test(u)));
+    ok('graphics: 6 fixed tabs, the tag only as a row filter, the account that worked first', r.ok && Object.keys(r.tabs).length === 6 && bg.seen.every(u => G.test(u))
+      && q === "select * where lower(E) contains 'eg_g02_t1_connect plus_s04_regular'".replace('(E)', '(P)') && /lower\(E\)/.test(decodeURIComponent(bg.seen[4])) && bg.seen.length === 3 + 5 && bg.seen.slice(3).every(u => /&authuser=1$/.test(u)));
     bg = loadBackground(() => { throw new Error('should not be called'); });
     const bad = await Promise.all(["x' or 1=1 or E='", 'EG"G', '', 'a'.repeat(200)].map(tag => bg.send({ type: 'graphics-fetch', tag })));
     ok('graphics: a tag with quotes or other signs, empty or too long → refused, nothing fetched', bad.every(x => !x.ok && /not a session tag/.test(x.error)) && bg.seen.length === 0);
     r = await loadBackground(u => /1NeIf27/.test(u) ? html() : csv()).send({ type: 'graphics-fetch', tag: 'EG_G01_T2_اللغة العربية_S21_Regular' });
-    ok('graphics: Arabic tags allowed; a sheet with no access → the other one kept, the error said', r.ok && Object.keys(r.tabs).length === 2 && /no access to the Graphics sheet/.test(r.errors['q-languages'])); }
+    ok('graphics: Arabic tags allowed; a sheet with no access → the other one kept, the error said', r.ok && Object.keys(r.tabs).length === 1 && /no access to the Graphics sheet/.test(r.errors['q-languages'])); }
   { const bg = loadBackground(u => /1NeIf27/.test(u) ? html() : new Response('"a"\n', { status: 200, headers: { 'content-type': 'text/csv' } }));
     await bg.send({ type: 'graphics-fetch', tag: 'EG_G06_T2_English_S02_Regular' });
     ok('graphics: no access to the questions sheet → its other 4 tabs not tried (6 tries, not 30)', bg.seen.filter(u => /1NeIf27/.test(u)).length === 6); }
@@ -102,14 +102,10 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     const res = await Promise.all([[N, "x' or 1", '589108539046'], [N, 'EG_G06', '58910853904'], ['https://evil.example/exec', 'EG_G06_T2_English_S02_Regular', '589108539046']]
       .map(([url, tag, session]) => bg.send({ type: 'writer-call', url, payload: { action: 'watch-graphics', tag, session } })));
     ok('Graphics notify: bad tag, bad session ID, other URL refused, nothing sent', res.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0); }
-  // v1.38.1 missing Graphic sheet rows: only the tag, session, source and slide links, all checked
-  { const N = 'https://script.google.com/macros/s/AKfyGFX/exec', T = 'EG_G09_T2_English_S02_Regular', S = '532149239247', R0 = { source: 'https://drive.google.com/file/d/1gDcFgL_BUo35qZbNiBBpFT90D6EtTMZL/view', slide: 'https://docs.google.com/presentation/d/1GXN7BvY5eFl8ndtsu7TFRGtuQdwWO3M28iF9iFnYeUI/edit#slide=id.p53' }; let body = null;
-    let bg = loadBackground((u, o) => { body = o.body; return new Response('{"ok":true,"added":1,"present":0}', { status: 200, headers: { 'content-type': 'application/json' } }); });
-    const r = await bg.send({ type: 'writer-call', url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [{ ...R0, status: 'Done' }], email: 'x@y.z' } });
-    ok('Graphic rows: go through with the checked fields only', r.ok && r.data && r.data.added === 1 && body === JSON.stringify({ action: 'add-graphics-rows', tag: T, session: S, rows: [R0] }), { r, body });
-    bg = loadBackground(() => { throw new Error('should not be called'); });
-    const bad = await Promise.all([{ rows: [] }, { rows: Array(51).fill(R0) }, { rows: [{ ...R0, source: '=IMPORTXML(1)' }] }, { rows: [{ ...R0, slide: 'https://evil.example/' }] }, { tag: "x' or 1" }, { session: '12' }].map(x => bg.send({ type: 'writer-call', url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [R0], ...x } })).concat(bg.send({ type: 'writer-call', url: 'https://evil.example/exec', payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [R0] } })));
-    ok('Graphic rows: none / too many, a formula, another site, bad tag, bad session, other URL refused, nothing sent', bad.every(x => !x.ok && /not allowed/.test(x.error)) && bg.seen.length === 0, bad); }
+  // v1.38.2 nothing but the session registration may be asked of Graphics notify
+  { const bg = loadBackground(() => { throw new Error('should not be called'); });
+    const r = await bg.send({ type: 'writer-call', url: 'https://script.google.com/macros/s/AKfyGFX/exec', payload: { action: 'add-graphics-rows', tag: 'EG_G09_T2_English_S02_Regular', session: '532149239247', rows: [{ source: 'https://x.y/z', slide: 'https://docs.google.com/presentation/d/1GXN7BvY5eFl8ndtsu7TFRGtuQdwWO3M28iF9iFnYeUI/edit' }] } });
+    ok('Graphic rows are no longer written: refused', !r.ok && /not allowed/.test(r.error) && bg.seen.length === 0); }
   /* ---------- batch mode (Phase 2): frame-inject puts the engine into the batch page's own deck frames only ---------- */
   const SATURL = 'https://content-tools.nagwa.com/session-authoring-tool/';
   const TOP = { tab: { id: 1, url: SATURL }, frameId: 0, url: SATURL }, FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'engine.js'];

@@ -5,22 +5,19 @@
  *    The person is taken from their Google sign-in here, not from the request. Registering again moves the session to the
  *    last person who built it and keeps what was already announced.
  *  - Every 30 minutes (setup() makes the timer) it reads the two Graphics sheets and, for each registered
- *    session, posts one message for the rows that turned Done / Pictogram Done since the last look: which items, "N of M
+ *    session, posts one message for the rows that turned done (READY / APPLIED; questions Done / Pictogram Done) since the last look: which items, "N of M
  *    done", and who built it. All done → said once, and the session is no longer watched. Watches end after 60 days.
- *
- *  - v1.38.1 { action: "add-graphics-rows", tag, session, rows: [{ source, slide }] }: when the Session tool's Send to Graphic
- *    did not put its pictures on the sheet, Deck → MT asks for the missing rows on "Original" (addRows_). The only thing it writes.
  *
  * Deploy: Execute as "Me" (someone who can open both Graphics sheets), Who has access "Anyone within Nagwa".
  * Script properties: CHAT_WEBHOOK = the Chat space's incoming webhook URL (never put it in the project files).
  */
-const SLIDES_SHEET = '167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik';       // MT Generation Session Figures
+const SLIDES_SHEET = '1E9VPDP4_5gbnFpLK4yjoLPGfinEUCiDEd9f6KLOyRcQ';       // MT Sessions Figures (v1.38.2; the team left MT Generation Session Figures)
 const QUESTIONS_SHEET = '1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg';    // QMS Graphics Workflow
-const TABS = [[SLIDES_SHEET, 'Original', 'Slide picture'], [SLIDES_SHEET, 'Edited', 'Edited picture'],
+const TABS = [[SLIDES_SHEET, 'Details', 'Slide picture'],
   [QUESTIONS_SHEET, 'Languages', 'Question'], [QUESTIONS_SHEET, 'Mathematics', 'Question'], [QUESTIONS_SHEET, 'Science', 'Question'],
   [QUESTIONS_SHEET, 'Business Administration', 'Question'], [QUESTIONS_SHEET, 'Social Sciences', 'Question']];
 const TAG = /^[\p{L}\p{N}_ ]{3,120}$/u;
-const DONE = /^(done|pictogram done)$/i;
+const DONE = /^(done|pictogram done|ready|applied)$/i;  // slides: READY / APPLIED; questions: Done / Pictogram Done
 const KEEP_DAYS = 60;
 
 function doGet() {
@@ -38,7 +35,6 @@ function doPost(e) {
 const tagKey_ = t => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 function handle_(req) {
-  if (req.action === 'add-graphics-rows') return addRows_(req);
   if (req.action !== 'watch-graphics') throw new Error('Unknown action.');
   const tag = String(req.tag || '').trim(), session = String(req.session || '');
   if (!TAG.test(tag) || !/^\d{12}$/.test(session)) throw new Error('Give the session tag and the 12-digit session ID.');
@@ -55,46 +51,6 @@ function handle_(req) {
   } finally { lock.releaseLock(); }
 }
 
-// v1.38.1 a picture's source, to see that it is already on the sheet (a Drive file by its ID, whatever follows it in the link)
-const SOURCE = /^https?:\/\/[^\s"'<>]{4,1500}$/;
-const SLIDE = /^https:\/\/docs\.google\.com\/presentation\/d\/[\w-]{20,}\/edit(#slide=id\.[\w.:-]{1,80})?$/;
-const sourceKey_ = s => { const t = String(s || '').trim(), m = /^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})/.exec(t); return m ? 'drive:' + m[1] : t.replace(/\/+$/, ''); };
-const plain_ = s => /^[=+\-@]/.test(s) ? "'" + s : s;  // never a formula
-
-// The rows of "Original" a session's pictures miss: only Source, Slide, Session Tag and Requested By are written, under the last
-// request. "Conduction Date" is a formula over the whole column (so the sheet's own last row says nothing) and is never written.
-function addRows_(req) {
-  const tag = String(req.tag || '').trim(), rows = req.rows;
-  if (!TAG.test(tag) || !/^\d{12}$/.test(String(req.session || ''))) throw new Error('Give the session tag and the 12-digit session ID.');
-  if (!Array.isArray(rows) || !rows.length || rows.length > 50 || !rows.every(r => r && SOURCE.test(String(r.source)) && SLIDE.test(String(r.slide)))) throw new Error('Give 1 to 50 rows, each with a picture link and a slide link.');
-  const email = Session.getActiveUser().getEmail() || '';
-  if (!email) throw new Error('No Google sign-in.');
-  const lock = LockService.getScriptLock(); lock.waitLock(20000);
-  try {
-    const sh = SpreadsheetApp.openById(SLIDES_SHEET).getSheetByName('Original');
-    if (!sh) throw new Error('The sheet has no "Original" tab.');
-    const all = sh.getDataRange().getDisplayValues(), head = all[0].map(h => String(h).replace(/\s+/g, ' ').trim().toLowerCase());
-    const col = n => { const i = head.findIndex(h => h.indexOf(n) === 0); if (i < 0) throw new Error('"Original" has no "' + n + '" column.'); return i; };
-    const cSrc = col('source'), cSlide = col('slide'), cTag = col('session tag'), cBy = col('requested by');
-    let last = 0; const have = {};
-    all.forEach((r, i) => {
-      if (String(r[cSrc] || '').trim() || String(r[cTag] || '').trim()) last = i;
-      if (i && tagKey_(r[cTag]) === tagKey_(tag)) have[sourceKey_(r[cSrc])] = true;
-    });
-    let added = 0, present = 0; const asked = {};
-    rows.forEach(r => {
-      const k = sourceKey_(r.source);
-      if (asked[k]) return; asked[k] = true;
-      if (have[k]) { present++; return; }
-      const n = last + 2 + added;  // 1-based, under the last request
-      if (n > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
-      [[cSrc, r.source], [cSlide, r.slide], [cTag, tag], [cBy, nameOf_(email)]].forEach(([c, v]) => sh.getRange(n, c + 1).setValue(plain_(String(v).trim())));
-      added++;
-    });
-    return { ok: true, added, present };
-  } finally { lock.releaseLock(); }
-}
-
 // every row of the Graphics sheets, by tag: { tagKey: [{ key, kind, id, status }] }
 function allItems_() {
   const by = {}, books = {};
@@ -103,13 +59,15 @@ function allItems_() {
     if (!sh) return;
     const rows = sh.getDataRange().getDisplayValues(); if (!rows.length) return;
     const head = rows[0].map(h => String(h).replace(/\s+/g, ' ').trim().toLowerCase()), col = n => head.findIndex(h => h.indexOf(n) === 0);
-    const cTag = col('session tag'), cSt = col('graphics status');
+    const cTag = col('session tag'), slides = tab === 'Details', cSt = slides ? head.indexOf('status') : col('graphics status');
     if (cTag < 0 || cSt < 0) return;
-    const ids = tab === 'Original' ? [['image id', 'image '], ['pictogram id', 'pictogram ']] : tab === 'Edited' ? [['figure name', 'figure ']] : [['question id', '']];
+    // Details has two "Image ID" columns: the placeholder's (imgq_…, which never changes: the key), then the library ID Graphics gives it
+    const cRef = slides ? head.indexOf('image id') : -1, cNo = slides ? col('slide number') : -1;
+    const ids = slides ? [[head.lastIndexOf('image id'), 'image '], [col('pictogram id'), 'pictogram ']] : [[col('question id'), '']];
     rows.slice(1).forEach((r, i) => {
-      const t = tagKey_(r[cTag]); if (!t) return;
-      const id = ids.map(([h, w]) => { const v = String(r[col(h)] || '').trim(); return v ? w + v : ''; }).filter(String).join(', ') || 'row ' + (i + 2);
-      (by[t] = by[t] || []).push({ key: tab + ':' + id, kind, id, status: String(r[cSt] || '').trim() });
+      const cell = c => String(r[c] || '').trim(), t = tagKey_(r[cTag]); if (!t) return;
+      const id = ids.map(([c, w]) => { const v = c === cRef ? '' : cell(c); return v ? w + v : ''; }).filter(String).join(', ') || (cell(cNo) ? 'on slide ' + cell(cNo) : 'row ' + (i + 2));
+      (by[t] = by[t] || []).push({ key: tab + ':' + (cell(cRef) || id), kind, id, status: cell(cSt) });
     });
   });
   return by;

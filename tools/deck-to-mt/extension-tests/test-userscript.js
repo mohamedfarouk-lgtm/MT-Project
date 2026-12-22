@@ -122,19 +122,14 @@ function framePage(url, name, google, version = '0.1', nested = false) {
   // v1.34 Graphics status: fixed tabs, the tag only as a row filter (checked), the account that worked first
   { const p = page(SAT, o => (/authuser=2$/.test(o.url) ? { status: 200, responseHeaders: 'content-type: text/csv; charset=utf-8\r\n', responseText: '"Question ID","Session Tagging","Graphics Status"\n' } : html()));
     const r = await p.ask('graphics-fetch', { tag: 'EG_G06_T2_English_S02_Regular', url: 'https://evil.example/x' }); const s = p.seen.filter(u => !/raw\.githubusercontent/.test(u));
-    ok('graphics: 7 fixed tabs, only this tag\'s rows asked for, account 2 reused', r.ok && Object.keys(r.tabs).length === 7 && s.length === 4 + 6
-      && s.every(u => /^https:\/\/docs\.google\.com\/spreadsheets\/d\/(167G4aEN_i5noIDjBOErPP5zMhopJzKPxtqE_szOR5ik|1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg)\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=select%20\*%20where%20lower\(E\)%20contains%20'eg_g06_t2_english_s02_regular'/.test(u)));
+    ok('graphics: 6 fixed tabs, only this tag\'s rows asked for, account 2 reused', r.ok && Object.keys(r.tabs).length === 6 && s.length === 4 + 5
+      && s.every(u => /^https:\/\/docs\.google\.com\/spreadsheets\/d\/(1E9VPDP4_5gbnFpLK4yjoLPGfinEUCiDEd9f6KLOyRcQ|1NeIf27K1HjyoxMSGenVu9DhB1YyKBC54LluLOjdzfmg)\/gviz\/tq\?tqx=out:csv&headers=1&gid=\d+&tq=select%20\*%20where%20lower\([EP]\)%20contains%20'eg_g06_t2_english_s02_regular'/.test(u)));
     const r2 = await p.ask('graphics-fetch', { tag: "x' or E='" }); ok('graphics: a tag with a quote → refused', !r2.ok && /not a session tag/.test(r2.error)); }
   { const N = 'https://script.google.com/macros/s/AKfyGFX/exec'; let body = null;
     const p = page(SAT, o => { if (o.url === N) { body = o.data; return { status: 200, responseHeaders: 'content-type: application/json\r\n', responseText: '{"ok":true}' }; } return html(); });
     const r = await p.ask('writer-call', { url: N, payload: { action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046', email: 'x@y.z' } });
     const r2 = await p.ask('writer-call', { url: N, payload: { action: 'watch-graphics', tag: "x' or 1", session: '589108539046' } });
     ok('Graphics notify: the tag and session only; a bad tag refused', r.ok && body === JSON.stringify({ action: 'watch-graphics', tag: 'EG_G06_T2_English_S02_Regular', session: '589108539046' }) && !r2.ok && /not allowed/.test(r2.error)); }
-  { const N = 'https://script.google.com/macros/s/AKfyGFX/exec', T = 'EG_G09_T2_English_S02_Regular', S = '532149239247', R0 = { source: 'https://drive.google.com/file/d/1gDcFgL_BUo35qZbNiBBpFT90D6EtTMZL/view', slide: 'https://docs.google.com/presentation/d/1GXN7BvY5eFl8ndtsu7TFRGtuQdwWO3M28iF9iFnYeUI/edit#slide=id.p53' }; let body = null, n = 0;
-    const p = page(SAT, o => { if (o.url === N) { n++; body = o.data; return { status: 200, responseHeaders: 'content-type: application/json\r\n', responseText: '{"ok":true,"added":1,"present":0}' }; } return html(); });
-    const r = await p.ask('writer-call', { url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [{ ...R0, status: 'Done' }] } }), bad = [];
-    for (const x of [{ rows: [] }, { rows: Array(51).fill(R0) }, { rows: [{ ...R0, source: '=IMPORTXML(1)' }] }, { rows: [{ ...R0, slide: 'https://evil.example/' }] }, { tag: "x' or 1" }, { session: '12' }]) bad.push(await p.ask('writer-call', { url: N, payload: { action: 'add-graphics-rows', tag: T, session: S, rows: [R0], ...x } }));
-    ok('Graphic rows (v1.38.1): the checked fields only; anything else refused', r.ok && n === 1 && body === JSON.stringify({ action: 'add-graphics-rows', tag: T, session: S, rows: [R0] }) && bad.every(x => !x.ok && /not allowed/.test(x.error))); }
   { const p = page('https://qms.nagwa.com/jobs', pptx); ok('QMS: no button on other pages', p.w.document.querySelector('#d2m-launcher').style.display === 'none');
     ok('QMS: not a bridge', !p.w.document.documentElement.dataset.d2mBridge); }
   { const p = page('https://qms.nagwa.com/questions/123456', pptx); const b = p.w.document.querySelector('#d2m-launcher');

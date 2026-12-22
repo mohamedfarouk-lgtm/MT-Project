@@ -49,7 +49,7 @@ EXPORT502=1 run node $T/test-run.js $E   # v1.38.0: a busy or restarted server w
 EXPORT502=restart run node $T/test-run.js $E
 READ502=1 run node $T/test-run.js $E   # v1.38.0: a busy server on reading the session
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC_FAIL=1 run node $T/test-run.js $E
-for g in add old; do DECK=deck-unknown.pptx DECK_SLIDES=11 ADD_NEEDS_HASH=1 GRAPHIC_FAIL=$g run node $T/test-run.js $E; done   # v1.38.1: rows a failed send left off the Graphic sheet
+for g in on off; do DECK=deck-unknown.pptx DECK_SLIDES=11 ADD_NEEDS_HASH=1 GRAPHIC_FAIL=$g run node $T/test-run.js $E; done   # v1.38.2: after a failed send, the pictures are looked up on MT Sessions Figures
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-layouts.pptx MMT_SHAPES=real run node $T/test-run.js $E --dry   # v1.34.3: MMT's slide_id lines on layout-tagged slides not counted
 DECK=deck-columns.pptx run node $T/test-run.js $E   # v1.32: pictures beside a table, tidied in the free layout
