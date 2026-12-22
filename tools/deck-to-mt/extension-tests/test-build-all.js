@@ -350,10 +350,10 @@ function engineLabels(src) {
     const q = s => R.querySelector(s), qa = s => [...R.querySelectorAll(s)];
     R.getElementById('d2m-batch').click();
     const box = q('#bt-links'); box.value = links.join('\n'); box.dispatchEvent(new w.Event('paste', { bubbles: true }));
-    await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && qa('#bt-table tr[data-k]').length === links.length, 30000);
-    const status = k => { const s = q(`#bt-table tr[data-k="${k}"] .bt-status`); return s ? s.textContent.trim() : ''; };
-    const cell = k => { const s = q(`#bt-table tr[data-k="${k}"] td.bt-build .bt-bs`); return s ? s.textContent.trim() : ''; };
-    const detail = k => { const s = q(`#bt-table tr[data-k="${k}"] td.bt-build .bt-bd`); return s ? (s.getAttribute('title') || s.textContent).trim() : ''; };
+    await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && qa('#bt-table [data-k]').length === links.length, 30000);
+    const status = k => { const s = q(`#bt-table [data-k="${k}"] .bt-status`); return s ? s.textContent.trim() : ''; };
+    const cell = k => { const s = q(`#bt-table [data-k="${k}"] .bt-build .bt-bs`); return s ? s.textContent.trim() : ''; };
+    const detail = k => { const s = q(`#bt-table [data-k="${k}"] .bt-build .bt-bd`); return s ? (s.getAttribute('title') || s.textContent).trim() : ''; };
     const frames = () => [...w.document.querySelectorAll('iframe')].filter(f => /^d2m-deck-/.test(f.name));
     const frame = k => frames().find(f => f.name === 'd2m-deck-' + k);
     const frameRoot = f => { const h = f && f.contentDocument && f.contentDocument.getElementById('d2m-host'); return h ? h.shadowRoot : null; };
@@ -378,7 +378,7 @@ function engineLabels(src) {
     const sim = makeSim({ [SID_3]: { items: [{ kind: 'slide', slideId: 'SLD000000001' }, { kind: 'question', questionId: QIDS[0], role: 'practice' }] } });
     const b = await batch(decks, [link(ID1), link(ID2), link(ID3)], sim);
     const o = { b, NSL, seen: { 1: new Set(), 2: new Set(), 3: new Set() }, maxRunning: 0 };
-    const choice3 = b.q('#bt-table tr[data-k="3"] select.bt-choice');
+    const choice3 = b.q('#bt-table [data-k="3"] select.bt-choice');
     o.choice3 = choice3 ? choice3.value : null;
     o.beforeCheck = b.buildBtn() ? { exists: true, disabled: b.buildBtn().disabled } : { exists: false };
     o.checked = await b.checkAll([1, 2]);
@@ -386,7 +386,7 @@ function engineLabels(src) {
     o.afterCheck = b.buildBtn() ? { exists: true, disabled: b.buildBtn().disabled, title: b.buildBtn().title } : { exists: false };
     if (!b.buildBtn() || b.buildBtn().disabled) return o;
     // a row read again after its check needs a new check: Read decks again → Build all off; Check all → on again
-    b.q('#bt-read').click(); await pause(40); await waitUntil(() => !b.q('#bt-read').disabled && b.qa('#bt-table tr[data-k]').length === 3, 30000);
+    b.q('#bt-read').click(); await pause(40); await waitUntil(() => !b.q('#bt-read').disabled && b.qa('#bt-table [data-k]').length === 3, 30000);
     o.afterReread = { disabled: b.buildBtn().disabled, title: b.buildBtn().title };
     o.rechecked = await b.checkAll([1, 2]);
     o.afterRecheck = { disabled: b.buildBtn().disabled };
@@ -413,9 +413,9 @@ function engineLabels(src) {
       sample();
     }
     o.final = [b.cell(1), b.cell(2), b.cell(3)];
-    o.dl = [1, 2, 3].map(k => { const a = b.q(`#bt-table tr[data-k="${k}"] td.bt-build a.bt-dl:not(.bt-pdf)`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
-    o.pdf = [1, 2, 3].map(k => { const a = b.q(`#bt-table tr[data-k="${k}"] td.bt-build a.bt-pdf`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
-    o.sids = [1, 2, 3].map(k => (b.q(`#bt-table tr[data-k="${k}"] td.bt-sid`) || {}).textContent || '');
+    o.dl = [1, 2, 3].map(k => { const a = b.q(`#bt-table [data-k="${k}"] .bt-build a.bt-dl:not(.bt-pdf)`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
+    o.pdf = [1, 2, 3].map(k => { const a = b.q(`#bt-table [data-k="${k}"] .bt-build a.bt-pdf`); return a ? [a.getAttribute('href'), a.getAttribute('download')] : null; });
+    o.sids = [1, 2, 3].map(k => (b.q(`#bt-table [data-k="${k}"] .bt-sid`) || {}).textContent || '');
     o.finalDetail = [b.detail(1), b.detail(2), b.detail(3)];
     o.logs = [b.linesOf(1), b.linesOf(2)];
     o.okBlocksAfter = b.qa('#bt-attn .bt-ok').map(x => x.dataset.type);
@@ -504,7 +504,7 @@ function engineLabels(src) {
     const o = { b, seen: { 1: new Set(), 2: new Set() }, fakeClicks: 0 };
     o.checked = await b.checkAll([1, 2]);
     o.statuses = [b.status(1), b.status(2)];
-    for (const k of [1, 2]) { const t = b.q(`#bt-table tr[data-k="${k}"] input.bt-anyway`); if (t) { t.checked = true; t.dispatchEvent(new b.w.Event('change', { bubbles: true })); } }
+    for (const k of [1, 2]) { const t = b.q(`#bt-table [data-k="${k}"] input.bt-anyway`); if (t) { t.checked = true; t.dispatchEvent(new b.w.Event('change', { bubbles: true })); } }
     if (!b.buildBtn() || b.buildBtn().disabled) { o.notStarted = b.buildBtn() ? b.buildBtn().title : 'no #bt-build'; return o; }
     o.mark = b.all.length;
     b.buildBtn().click();
@@ -587,7 +587,7 @@ function engineLabels(src) {
     return Object.assign(x, { sim, until, click, hold, replace: async (name, sid = SID_2) => { decks[ID2] = await fixture(name, sid); } });
   }
 
-  const rowStop = (b,k) => b.q(`tr[data-k="${k}"] .bt-stop`);
+  const rowStop = (b,k) => b.q(`#bt-table [data-k="${k}"] .bt-stop`);
   const reportKey = 'd2m-batch-report';
   for (const mode of ['results','missing','interrupt','offline']) await step('report ' + mode, async () => {
     const b = await pair('deck','deck');
@@ -607,7 +607,7 @@ function engineLabels(src) {
         w.MMTValidate.validateMtZip = async () => {
           if (mode === 'interrupt') {
             if (k === 1) R.getElementById('d2m-stop').click();
-            else b.q('tr[data-k="2"] .bt-stop')?.click();
+            else b.q('#bt-table [data-k="2"] .bt-stop')?.click();
           }
           if (mode === 'offline') {
             const line = w.document.createElement('div');
@@ -642,9 +642,8 @@ function engineLabels(src) {
       }
       ok(b.cell(1) === 'Exported – package VALID' && b.cell(2) === 'Exported – package INVALID, 65 issues' && !!b.q('.bt-bs.invalid'), 'exact package verdicts', [b.cell(1),b.cell(2)]);
       ok(bar?.textContent.includes('2 exported (1 package INVALID).') && report?.rows[1].issue_text.includes(problems[64]), 'summary and uncut issue 65');
-      ok(b.qa('tr[data-k="2"] .bt-bd').length === 4 && b.q('tr[data-k="2"] .bt-bd').textContent.endsWith('…'), 'preview limited to three shortened lines and a Show hint');
-      b.q('tr[data-k="2"] .bt-show').click();
-      ok(b.q('tr[data-k="2"] td.bt-build').textContent.includes(problems[64]), 'Show expands all issues');
+      ok(b.qa('#bt-table [data-k="2"] .bt-build .bt-bd').length === 65 && !b.qa('#bt-table [data-k="2"] .bt-bd').some(x => x.textContent.endsWith('…')), 'v1.38.0: every package issue is listed, none cut', b.qa('#bt-table [data-k="2"] .bt-bd').length);
+      ok(b.q('#bt-table [data-k="2"] .bt-build').textContent.includes(problems[64]), 'the last issue is there without pressing Show');
       const next = page({},makeSim({}, QS),{tm:true,bridge:true});
       try {
         report.rows[0].deck = '  =1+1';
@@ -754,21 +753,21 @@ function engineLabels(src) {
   }
   await step('CONT export three while one waits for Graphics', () => continuation(['ready','ready','open','ready'], async b => {
     await b.until(() => b.okLines('export').length === 3);
-    const edit = b.q('tr[data-k="1"] .bt-edit');
+    const edit = b.q('#bt-table [data-k="1"] .bt-edit');
     const root = edit.getRootNode();
     edit.click();
     ok(b.okLines('export').length === 2 && root.querySelector('#rv-sidin')?.value === b.ids[0], 'editor holds only its own deck');
-    b.q('tr[data-k="1"] .bt-edit').getRootNode().querySelector('#rv-close').click();
-    ok(b.q('tr[data-k="1"] .bt-preview') && b.okLines('export').length === 3, 'return restores the batch and its previews');
-    b.q('tr[data-k="1"] .bt-preview').click();
+    b.q('#bt-table [data-k="1"] .bt-edit').getRootNode().querySelector('#rv-close').click();
+    ok(b.q('#bt-table [data-k="1"] .bt-preview') && b.okLines('export').length === 3, 'return restores the batch and its previews');
+    b.q('#bt-table [data-k="1"] .bt-preview').click();
     ok(b.frame(1).style.left === '0px' && b.frame(1).contentDocument.getElementById('d2m-frame-back'), 'preview brings its deck frame on screen');
     b.frame(1).contentDocument.getElementById('d2m-frame-back').click();
     b.okBlock('export').querySelector('button').click();
     await b.until(b.ended);
     ok([1,2,4].every(k => b.cell(k).startsWith('Exported')) && b.cell(3).includes('Waiting for Graphic'), 'exports the three ready decks');
     ok(b.posts().filter(x => x.line.includes('new-session/export')).length === 3, 'only three export requests');
-    ok([1,2,4].every(k => b.q(`tr[data-k="${k}"] td.bt-build a.bt-dl`)?.getAttribute('download') === b.ids[k - 1] + '_mt.zip') && !b.q('tr[data-k="3"] a.bt-dl'), 'v1.37.0: Continue batch: the three exported decks each have Download MT package, the deck waiting for Graphic has none', [1,2,3,4].map(k => b.q(`tr[data-k="${k}"] a.bt-dl`)?.getAttribute('download') || null));
-    ok([1,2,4].every(k => b.q(`tr[data-k="${k}"] td.bt-build a.bt-pdf`)?.getAttribute('download') === b.ids[k - 1] + '.pdf') && !b.q('tr[data-k="3"] a.bt-pdf'), 'v1.37.3: Continue batch: the three exported decks each have Download PDF, the deck waiting for Graphic has none', [1,2,3,4].map(k => b.q(`tr[data-k="${k}"] a.bt-pdf`)?.getAttribute('download') || null));
+    ok([1,2,4].every(k => b.q(`#bt-table [data-k="${k}"] .bt-build a.bt-dl`)?.getAttribute('download') === b.ids[k - 1] + '_mt.zip') && !b.q('#bt-table [data-k="3"] a.bt-dl'), 'v1.37.0: Continue batch: the three exported decks each have Download MT package, the deck waiting for Graphic has none', [1,2,3,4].map(k => b.q(`#bt-table [data-k="${k}"] a.bt-dl`)?.getAttribute('download') || null));
+    ok([1,2,4].every(k => b.q(`#bt-table [data-k="${k}"] .bt-build a.bt-pdf`)?.getAttribute('download') === b.ids[k - 1] + '.pdf') && !b.q('#bt-table [data-k="3"] a.bt-pdf'), 'v1.37.3: Continue batch: the three exported decks each have Download PDF, the deck waiting for Graphic has none', [1,2,3,4].map(k => b.q(`#bt-table [data-k="${k}"] a.bt-pdf`)?.getAttribute('download') || null));
   }));
   await step('CONT mixed five',()=>continuation(['ready','open','empty','exported','changed'],async b=>{
     await b.until(()=>b.okBlock('export'));
@@ -819,7 +818,7 @@ function engineLabels(src) {
     let release;
     b.ctl.gate.top={re:/fetch-parent-question/,p:new Promise(done=>release=done)};
     b.q('.bt-wait button').click();
-    b.q('tr[data-k="1"] .bt-stop').click();
+    b.q('#bt-table [data-k="1"] .bt-stop').click();
     release();
     await b.until(()=>b.okBlock('export'));
     ok(!b.frame(1) && b.cell(1)==='Stopped at Publish in QMS' && b.okLines('export').length===1,'late check cannot revive stopped row');
@@ -1133,7 +1132,7 @@ function engineLabels(src) {
       // press: mousedown, then a full re-render (any change event on the table re-renders while the batch builds), then the click
       const btn2 = rowStop(b, 2);
       btn2.dispatchEvent(new b.w.MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      const tr = btn2.closest('tr');
+      const tr = btn2.closest('[data-k]');
       tr.dispatchEvent(new b.w.Event('change', { bubbles: true }));
       ok(!btn2.isConnected || /^Stop/.test(b.cell(2)), 'WR-02 set-up: the re-render replaced the Stop button (or the deck already stops)', btn2.isConnected);
       btn2.dispatchEvent(new b.w.MouseEvent('click', { bubbles: true, button: 0 }));
@@ -1178,7 +1177,7 @@ function engineLabels(src) {
     const sim = makeSim(seed);
     const x = await batch(decks, ids.slice(0, names.length).map(link), sim, { bridge: true, tm: true });
     const ks = names.map((_, i) => i + 1);
-    const choose = (k, v) => { const s = x.q(`#bt-table tr[data-k="${k}"] select.bt-choice`); if (!s) return false; s.value = v; s.dispatchEvent(new x.w.Event('change', { bubbles: true })); return s.value === v; };
+    const choose = (k, v) => { const s = x.q(`#bt-table [data-k="${k}"] select.bt-choice`); if (!s) return false; s.value = v; s.dispatchEvent(new x.w.Event('change', { bubbles: true })); return s.value === v; };
     const tickAll = () => { for (const t of x.qa('input.bt-anyway')) { t.checked = true; t.dispatchEvent(new x.w.Event('change', { bubbles: true })); } };
     const ended = () => x.q('#bt-stopall').hidden && /^Batch ended/.test(x.q('#bt-msg').textContent);
     // gives every OK and every QMS publish until the batch ends (the decks' questions are published just before Continue)
@@ -1378,14 +1377,59 @@ function engineLabels(src) {
     ok(!o.calls[1].length && !o.posts(SID_2).length, 'open in this tab: its frame was never started and no POST names its session', o.calls[1].slice(0, 5));
   });
 
+  // v1.38.0: Check all reads the drafts again (EG G9 T2 S03: a session built between the first read and the batch was “not started”
+  // on every Build all, whatever Check all said)
+  await step('Check all refreshes the draft', async () => {
+    const b = await trio(['deck', 'deck']);
+    try {
+      await b.checkAll([1, 2]);
+      b.choose(1, 'skip');
+      b.sim.S[SID_1].sess.items = [{ kind: 'slide', slideId: 'SLD900000001' }];
+      await b.checkAll([1, 2]);
+      b.tickAll();
+      ok(/1\//.test((b.q('#bt-table [data-k="1"] .bt-draft') || {}).textContent || ''), 'Check all: the row shows the draft as it is now', (b.q('#bt-table [data-k="1"] .bt-draft') || {}).textContent);
+      b.choose(1, 'continue');
+      b.buildBtn().click();
+      await b.drive(60000);
+      ok(b.detail(1) !== 'draft changed since the check – Re-check' && b.cell(1) !== 'Stopped: not started', 'Check all: a draft changed before it no longer blocks Build all', [b.cell(1), b.detail(1)]);
+    } finally { b.w.close(); }
+  });
+  await step('Re-check and Build now while the others build', async () => {
+    const b = await trio(['deck', 'deck']);
+    let release;
+    try {
+      await b.checkAll([1, 2]); b.tickAll();
+      b.sim.S[SID_1].sess.items = [{ kind: 'slide', slideId: 'SLD900000001' }];
+      b.ctl.gate['d2m-deck-2'] = { re: /slide-widget\/compile/, p: new Promise(r => { release = r; }) };
+      b.buildBtn().click();
+      await waitUntil(() => b.cell(1) === 'Stopped: not started' && b.cell(2) === 'Building', 20000);
+      const re = () => b.q('#bt-table [data-k="1"] .bt-recheck'), live = b.q('#bt-table [data-k="2"] .bt-recheck');
+      ok(re() && !re().disabled && live.disabled, 'during a build: Re-check is on for the stopped deck, off for the one building', [b.cell(1), b.cell(2)]);
+      ok(!b.q('#bt-table [data-k="1"] .bt-join'), 'no Build now before the new check');
+      re().click();
+      await waitUntil(() => /^(Ready|Issues)/.test(b.status(1)), 60000);
+      ok(b.cell(2) === 'Building', 'the other deck is still building after the Re-check', b.cell(2));
+      b.tickAll(); b.choose(1, 'continue');
+      const join = b.q('#bt-table [data-k="1"] .bt-join');
+      ok(!!join, 'Build now is offered once it is checked and not on Skip', b.q('#bt-table [data-k="1"]').textContent.slice(0, 300));
+      if (!join) return;
+      join.click();
+      ok(!b.q('#bt-table [data-k="1"] .bt-join'), 'Build now goes away once pressed');
+      release();
+      await b.drive(90000);
+      ok([1, 2].every(k => b.cell(k).startsWith('Exported')), 'both decks finish in the same batch', [b.cell(1), b.detail(1), b.cell(2), b.detail(2)]);
+      ok(/2 exported/i.test(b.q('#bt-report').textContent), 'one report for both', b.q('#bt-report').textContent);
+    } finally { if (release) release(); b.w.close(); }
+  });
+
   await step('waiting deck after Re-check', async () => {
     const b = await pair('deck','deck');
     try {
       b.sim.S[SID_1] = { sess:{sessionId:SID_1, items:[{kind:'slide', slideId:'SLD900000001'}]}, deleted:false };
       b.w.localStorage.setItem('d2m-runs', JSON.stringify({[SID_1]:{deck:link(ID1),graphicSent:1}}));
-      b.q('tr[data-k="1"] .bt-recheck').click();
+      b.q('#bt-table [data-k="1"] .bt-recheck').click();
       await waitUntil(() => !b.q('#bt-check').disabled,6000);
-      ok(b.qa('tr[data-k="1"] .bt-choice option').map(o => o.value).join() === 'skip,clear', 'waiting restriction after Re-check');
+      ok(b.qa('#bt-table [data-k="1"] .bt-choice option').map(o => o.value).join() === 'skip,clear', 'waiting restriction after Re-check');
     } finally { b.w.close(); }
   });
   // scenario F: two Continue rows. Row 1 holds a part-built draft from its deck; row 2 a built draft that this browser sent to
@@ -1395,7 +1439,7 @@ function engineLabels(src) {
     const built = [...Array.from({ length: NSL }, (_, i) => ({ kind: 'slide', slideId: 'SLD9000001' + String(i).padStart(2, '0') })), ...QIDS.map(q => ({ kind: 'question', questionId: q, role: 'practice' }))];
     const b = await trio(['deck', 'deck'], { [SID_1]: { items: [{ kind: 'slide', slideId: 'SLD900000001' }, { kind: 'question', questionId: QIDS[0], role: 'practice' }] }, [SID_2]: { items: built } });
     const o = { b, prompts: { 1: new Set(), 2: new Set() } };
-    o.drafts = [1, 2].map(k => { const d = b.q(`#bt-table tr[data-k="${k}"] .bt-draft`); return d ? d.textContent : ''; });
+    o.drafts = [1, 2].map(k => { const d = b.q(`#bt-table [data-k="${k}"] .bt-draft`); return d ? d.textContent : ''; });
     o.checked = await b.checkAll([1, 2]);
     b.tickAll();
     o.chosen = b.choose(1, 'continue') && b.choose(2, 'continue');
@@ -1423,8 +1467,8 @@ function engineLabels(src) {
     const built = [...Array.from({ length: NSL }, (_, i) => ({ kind: 'slide', slideId: 'SLD9000001' + String(i).padStart(2, '0') })), ...old.map(q => ({ kind: 'question', questionId: q, role: 'practice' }))];
     const b = await trio(['deck-new', 'deck'], { [SID_1]: { items: built }, [SID_2]: { items: built.slice(0, 1) } });
     b.w.localStorage.setItem('d2m-ids:' + SID_1 + ':' + ID1, JSON.stringify({ new01: { id: old[0], jobId: 'oldjob' } }));
-    b.q('#bt-read').click(); await waitUntil(() => !b.q('#bt-read').disabled && b.q('#bt-table tr[data-k="1"] .bt-draft'), 15000);
-    const draft = b.q('#bt-table tr[data-k="1"] .bt-draft').textContent;
+    b.q('#bt-read').click(); await waitUntil(() => !b.q('#bt-read').disabled && b.q('#bt-table [data-k="1"] .bt-draft'), 15000);
+    const draft = b.q('#bt-table [data-k="1"] .bt-draft').textContent;
     await b.checkAll([1, 2]); b.tickAll();
     ok(/^Draft: part-built .*, 1 new/.test(draft) && b.choose(1, 'continue') && b.choose(2, 'skip'), 'the draft is this deck\'s, with 1 new question, and Continue is offered', draft);
     const from = b.all.length, sends = () => b.all.slice(from).filter(c => /^POST .*qms-jobs/.test(c.line)).length, exports = () => b.all.slice(from).filter(c => /^POST SAT\/new-session\/export /.test(c.line + ' ')).length;

@@ -1,4 +1,4 @@
-/* Deck → MT  (v1.37.5, single sessions and batches)
+/* Deck → MT  (v1.38.0, single sessions and batches)
  * Click the extension on the Session Authoring Tool page: builds a session from a Google Slides deck.
  * Click it on a QMS job page: ticks every unpublished question so you can press Publish.
  * Live steps (Send to QMS, Publish, Export) always wait for your Continue.
@@ -147,6 +147,9 @@
  * v1.37.4: the deck check's section rules (worksheet count, examples, MCQ share) run on decks with question_status: update and
  *       new questions too, and name the White-Glove rows; Continue creates questions added after the build; a reused new01 is new.
  * v1.37.5: the editing window's copy of the Session tool's code rebuilt from its frontend release 799.09e36edd (was 794; same code).
+ * v1.38.0: Batch in a new layout (deck list, the picked deck's issues in full, steps, log); Check all reads the drafts again; a stopped
+ *       deck can be checked again and put back (Build now) while the others build; the "text too long" estimate has its own sizes for
+ *       grades 4 and up; a read of the session or of the Export's progress refused by a busy server (502) is asked again.
  */
 (async () => {
   'use strict';
@@ -220,7 +223,14 @@
     }
     return j;
   }
-  const getSession = async id => (await api(`/new-session?session_id=${id}`)).session;
+  // v1.38.0: only a read, so a server that is busy for a moment (502/503/504) is asked again; one 502 here used to stop a deck
+  // whose slides were all built (EG G9 T2 S01, 22 Dec 2026)
+  const getSession = async id => {
+    for (let k = 0; ; k++) {
+      try { return (await api(`/new-session?session_id=${id}`)).session; }
+      catch (e) { if (!BUSY(e.status) || k >= 3) throw e; await sleep([5, 15, 30][k] * 1000); }
+    }
+  };
   // v1.36.2 (live 2026-12-17, G3 T2 S02-S04): when questions are added, the Session tool now stores part 1's type on every part of a
   // multi-part question (its own `parts` list still has each part's type), and Export then refuses “type mismatch - XML 'mcq', API 'frq'”.
   // Each part's ref gets its own type back from that list (as in sessions that exported, e.g. 796196386857). → the parts changed
@@ -252,7 +262,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.37.5';
+  const VERSION = 'v1.38.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -675,17 +685,24 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // (in % of the slide's width; the slide is 75 high): the body starts 10.3 down, a line is 3.3 (+0.8 after each paragraph,
   // +4.8 for a subtitle), about 68 characters fit across the page and 46 in the text column beside a picture. Within ~2.5 of
   // the real slides; text estimated to end past 70 is reported. Only slides whose text sits in one column we know.
-  const FIT_COLUMN = { text_left_image_right: 46, text_left_images_right: 46, lines_images_right: 46, text_block: 68 };
-  function satFitWarning(slide) {
+  const FIT_COLUMN = { text_left_image_right: 'column', text_left_images_right: 'column', lines_images_right: 'column', text_block: 'full' };
+  // v1.38.0: those sizes are the slides of grades 1–3 (nagwagrade = low). From grade 4 the Session tool's text is smaller: measured on
+  // the compiled G9 T2 S01–S03 slides, 86 characters fit across the page and 48 beside a picture, +0.65 after a paragraph; the
+  // estimate is 0.8–2 above where the text of all six really ends (S01 slide 5: 68, was estimated at 84), so reported past 73.
+  const FIT = { low: { full: 68, column: 46, para: 0.8, from: 70 }, high: { full: 86, column: 48, para: 0.65, from: 73 } };
+  function satFitWarning(slide, grade) {
     const lay = slide.layoutTag || '', base = layoutBase(lay);
     const texts = (slide.blocks || []).filter(b => b.type === 'text');
     if (!texts.length || (lay ? !(base in FIT_COLUMN) : (slide.blocks || []).some(b => b.type !== 'text'))) return '';
-    const C = lay ? FIT_COLUMN[base] : 68;
+    const F = FIT[gradeStyle(grade)], C = F[lay ? FIT_COLUMN[base] : 'full'];
     const lines = t => { let n = 1, cur = 0; for (const w of String(t).split(/\s+/).filter(Boolean)) { if (cur && cur + 1 + w.length > C) { n++; cur = w.length; } else cur += (cur ? 1 : 0) + w.length; } return n; };
     let y = 10.3, ps = texts.flatMap(b => b.ps || []);
     if (/_subtitle$/.test(lay) && texts.length > 1) { y += 4.8; ps = texts.slice(1).flatMap(b => b.ps || []); }
-    for (const p of ps) y += 3.3 * (p.gap || 0) + String(p.text || '').split('\n').reduce((a, t) => a + 3.3 * lines(t), 0) + 0.8;
-    return y > 70 ? `Slide ${slide.n}: its text is likely too long for one slide in the Session tool (about ${Math.round(y)} of 75 of the slide's height; the tool's text is larger than the deck's), so the last lines may run off the bottom` : '';
+    for (const p of ps) y += 3.3 * (p.gap || 0) + String(p.text || '').split('\n').reduce((a, t) => a + 3.3 * lines(t), 0) + F.para;
+    const at = Math.round(y);
+    // the estimate can be about 2.5 off, so text that just fits may still run off: said as close, not as too long (v1.38.0)
+    return y <= F.from ? '' : at > 75 ? `Slide ${slide.n}: its text is likely too long for one slide in the Session tool (about ${at - 75} over the limit: ${at}, and a slide holds 75; the tool's text is larger than the deck's), so the last lines may run off the bottom`
+      : `Slide ${slide.n}: its text almost fills the slide in the Session tool (about ${at}, and a slide holds 75; the tool's text is larger than the deck's), so the last line may touch or run off the bottom`;
   }
 
   async function readDeck(url) {
@@ -2508,6 +2525,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     try { r = await bridgeCall('writer-call', { url, payload: { action: 'watch-graphics', tag, session } }, 120000); } catch (e) { r = { ok: false, error: e.message }; }
     if (r.ok && r.data && r.data.ok) { log(`Graphics notify: the team's Chat space will be told when the Graphics team finishes items of “${esc(tag)}”.`); return; }
     if (r.needsAuth) { log(`Graphics notify needs your permission once: <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>, allow, then Build or Continue again.`, 'warn'); return; }
+    if (/permissions? (is|are) not sufficient|Required permissions/i.test((r.data && r.data.error) || '')) { log('Graphics notify is off: its script has lost its permission to read the Graphics sheets, so no Chat message will come for this session. This is not about your account: the script’s owner opens it at script.google.com, runs setup, and allows every permission it asks for. The build is not affected.', 'warn'); return; }
     log(`Graphics notify: this session was not registered (${esc((r.data && r.data.error) || r.error || ('HTTP ' + r.status))}). No Chat message will come for it.`, 'warn');
   }
   async function graphicsNote(tag) {
@@ -3828,18 +3846,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // it was. window.__d2mBatch.selection() hands the rows on (D-16).
   const BATCH_CSS = `
 #d2m-bt{position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:stretch;justify-content:center;padding:18px;z-index:2;font:13px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text)}
-#d2m-bt .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1400px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+#d2m-bt .win{background:var(--bg);border-radius:16px;display:flex;flex-direction:column;width:min(1600px,100%);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
 #d2m-bt .top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--accent);color:#fff}
 #d2m-bt .win[hidden]{display:none}
-#d2m-bt .check-body{padding:18px clamp(16px,4vw,54px);overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
-#d2m-bt .check-body>*{max-width:82ch;margin-inline:auto}
-#d2m-bt .check-body article{padding:8px 16px;margin-bottom:12px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}
-#d2m-bt .check-body h3{margin:0;font-size:15px}
-#d2m-bt .check-body strong[data-kind=error]{color:var(--err)}
-#d2m-bt .check-body strong[data-kind=warning]{color:var(--warn)}
-#d2m-bt .check-body summary{padding:6px 0;color:var(--accent)}
-#d2m-bt .check-body li{margin-bottom:6px}
-#d2m-bt .check-body summary{cursor:pointer;font-weight:600}
 #d2m-bt .top b{flex:1;font-size:14px}
 #d2m-bt .top .seg{min-width:190px}
 #d2m-bt .main{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;min-height:0}
@@ -3879,16 +3888,50 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 #d2m-bt .bt-oknote{font-size:11px;color:var(--muted)}
 #d2m-bt .bt-okline{font-size:13px;font-weight:400}
 #d2m-bt .bt-keep{font-size:11px;color:var(--muted)}
-#d2m-bt td.bt-build .bt-bs{font-weight:600}
-#d2m-bt td.bt-build .run{color:var(--text)}#d2m-bt td.bt-build .wait{color:var(--warn)}#d2m-bt td.bt-build .done{color:var(--ok)}#d2m-bt td.bt-build :is(.stopped,.invalid){color:var(--err)}#d2m-bt td.bt-build .off{color:var(--muted)}
-#d2m-bt td.bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+#d2m-bt .bt-build .bt-bs{font-weight:600}
+#d2m-bt .bt-build .run{color:var(--text)}#d2m-bt .bt-build .wait{color:var(--warn)}#d2m-bt .bt-build .done{color:var(--ok)}#d2m-bt .bt-build :is(.stopped,.invalid){color:var(--err)}#d2m-bt .bt-build .off{color:var(--muted)}
+#d2m-bt .bt-build .bt-bd{font-size:11px;font-weight:400;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
 #d2m-bt .bt-acts a.bt-dl{font-size:11.5px;color:var(--accent);text-decoration:underline}
+#d2m-bt [hidden]{display:none!important}
+#d2m-bt .main{font-size:14px}
+#d2m-bt summary{cursor:pointer;font-weight:600;padding:4px 0}
+#d2m-bt .bt-tools{flex-wrap:wrap}#d2m-bt #bt-msg{font-size:13.5px;color:var(--text)}
+#d2m-bt #bt-attn{position:sticky;top:-14px;z-index:1;background:var(--bg);padding:4px 0}
+#d2m-bt #bt-cols{display:grid;grid-template-columns:minmax(250px,340px) minmax(0,1fr);border:1px solid var(--line);border-radius:14px;flex:none}
+#d2m-bt #bt-list{background:var(--soft);border-right:1px solid var(--line);border-radius:14px 0 0 14px;padding:10px;display:flex;flex-direction:column;gap:8px}
+#d2m-bt #bt-list button{display:grid;gap:4px;width:100%;text-align:left;font:inherit;color:var(--text);background:var(--bg);border:1.5px solid transparent;border-radius:11px;padding:11px 12px;cursor:pointer}
+#d2m-bt #bt-list button[aria-current]{border-color:var(--accent)}
+#d2m-bt :is(button,summary,a,select,.bt-log):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#d2m-bt .bt-ch{display:flex;justify-content:space-between;gap:10px}#d2m-bt .bt-cs{font-weight:600;text-align:right}
+#d2m-bt .bt-cs.run{color:var(--link)}#d2m-bt .bt-cs.wait{color:var(--warn)}#d2m-bt .bt-cs.done{color:var(--ok)}#d2m-bt .bt-cs:is(.stopped,.invalid){color:var(--err)}#d2m-bt .bt-cs.off{color:var(--muted)}
+#d2m-bt .bt-small{font-size:12px}
+#d2m-bt .bt-pr{height:5px;border-radius:5px;background:var(--line);overflow:hidden}#d2m-bt .bt-pr i{display:block;height:100%;background:var(--accent)}
+#d2m-bt #bt-table{padding:18px clamp(14px,2vw,28px);overflow-wrap:anywhere}
+#d2m-bt #bt-table section{display:flex;flex-direction:column;gap:12px}
+#d2m-bt #bt-table h2{margin:0;font-size:19px;line-height:1.25}#d2m-bt #bt-table h3{margin:14px 0 6px;font-size:15px}
+#d2m-bt .bt-facts{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted)}#d2m-bt #bt-table a{color:var(--link)}
+#d2m-bt .bt-steps{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;list-style:none}
+#d2m-bt .bt-steps li{flex:1 1 70px;border-top:4px solid var(--line);padding-top:4px;font-size:12px;color:var(--muted)}
+#d2m-bt .bt-steps .d{border-color:var(--ok);color:var(--text)}#d2m-bt .bt-steps .o{border-color:var(--accent);color:var(--link);font-weight:600}
+#d2m-bt .bt-build:empty{display:none}#d2m-bt .bt-build .bt-bs{font-size:15px}#d2m-bt .bt-build .bt-bd{font-size:13.5px;color:var(--text);max-width:85ch}
+#d2m-bt .bt-acts{flex-wrap:wrap;align-items:center;margin:8px 0}
+#d2m-bt .bt-acts button,#d2m-bt .bt-stop{font-size:13px;font-weight:600;text-decoration:none;padding:7px 13px;border-radius:9px;background:var(--soft);border:1px solid var(--line);color:var(--link)}
+#d2m-bt .bt-stop{color:var(--err);margin-top:8px}#d2m-bt .bt-acts .bt-join{background:#4f46e5;border-color:#4f46e5;color:#fff}
+#d2m-bt .bt-anyway-l{font-size:13px;margin:0;white-space:nowrap}#d2m-bt .bt-anyway-l input{width:auto}#d2m-bt .bt-status{font-size:15px}
+#d2m-bt .bt-issue{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;font-size:14px;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 13px;margin-bottom:8px}
+#d2m-bt .bt-issue>b{color:var(--warn)}#d2m-bt .bt-issue.err>b{color:var(--err)}#d2m-bt .bt-issue>span{max-width:85ch}#d2m-bt .bt-issue>span:only-child{grid-column:1/-1}
+#d2m-bt .bt-fix{display:block;color:var(--muted)}
+#d2m-bt #bt-table details{border-top:1px solid var(--line);padding:6px 0}#d2m-bt #bt-table li{margin-bottom:5px;max-width:95ch}
+#d2m-bt .bt-log{max-height:340px;overflow:auto;background:var(--log);color:var(--logtext);border-radius:10px;padding:10px 12px;font-size:12.5px}
+#d2m-bt .bt-log div{padding:2px 0}#d2m-bt .bt-log .err{color:var(--err)}#d2m-bt .bt-log .warn{color:var(--warn)}#d2m-bt .bt-log .ok{color:var(--ok)}
+@media (max-width:900px){#d2m-bt{padding:6px}#d2m-bt #bt-cols{grid-template-columns:minmax(0,1fr)}#d2m-bt #bt-list{border-right:0;border-radius:14px 14px 0 0}#d2m-bt .bt-issue{grid-template-columns:minmax(0,1fr);gap:2px}}
 @media (prefers-reduced-motion:no-preference){
 #d2m-bt .win{animation:d2m-in .28s cubic-bezier(.2,.8,.2,1)}
 #d2m-bt :is(.bt-ok,.bt-wait){animation:d2m-fade .3s ease-out}
 #d2m-bt .bt-ok button.b.build:not(:disabled){animation:d2m-glow 1.8s ease-in-out infinite}
-#d2m-bt td.bt-build :is(.bt-bs.run,.bt-bs.wait)::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px;background:currentColor;animation:blink 1.2s ease-in-out infinite}
-#d2m-bt tbody tr{transition:background-color .2s ease-out}
+#d2m-bt .bt-build :is(.bt-bs.run,.bt-bs.wait)::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px;background:currentColor;animation:blink 1.2s ease-in-out infinite}
+#d2m-bt #bt-list button{transition:background-color .2s ease-out}
+#d2m-bt .bt-pr i{transition:width .3s ease-out}
 }`;
   const BATCH = { el: null, rows: [], text: '', lastList: null, reading: false, again: null, cancelConfirm: null, framesEl: null, shown: null, checking: 0, building: false, build: null };
   $('d2m-batch').onclick = () => { if (RUN.active) return; openBatch(); };
@@ -3932,7 +3975,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const selected = waiting();
     if (!selected.length || selected.length > 5 || BATCH.checking || BATCH.reading || BATCH.building) return;
     dropFrames();
-    BATCH.contTable = true;
+    BATCH.contTable = true; BATCH.sel = 1;
     BATCH.rows = selected.map((r,i) => ({
       k:i+1, url:r.url, name:r.name, sid:r.sid, expected:r.sid, override:gfxOverride(r.state) ? r.state : '',
       flags:[], buildable:true, continuing:true, choice:null, status:'Checking Graphic…'
@@ -4175,11 +4218,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const el = document.createElement('div'); el.id = 'd2m-bt'; BATCH.el = el;
     el.innerHTML = `<div class="win"><div class="top"><b>Deck → MT</b><div class="seg" role="group" aria-label="Deck mode"><button class="sg" id="bt-back" aria-pressed="false">Single deck</button><button class="sg on" aria-pressed="true">Batch</button></div></div>
       <div class="main">
-        <label for="bt-links"><b>Start a new batch</b></label><textarea id="bt-links" placeholder="Paste 2 to 5 deck links, one per line. They are read as soon as you paste."></textarea>
-        <div class="msg">Checking reads the decks without changing them.</div><div class="row"><button class="b dry" id="bt-check" title="Dry run every deck that can be built, all at once, each in its own hidden frame. Nothing is created, sent or changed.">Check all</button><button class="b build" id="bt-build" disabled>Build all</button><button class="b val" id="bt-read" title="Read the same links again (a deck changed since)">Read decks again</button><button class="b stop" id="bt-stopall" title="Stop every deck that is still building or waiting." hidden>Stop all</button><div class="msg" id="bt-msg"></div></div>
+        <details id="bt-linkbox" open><summary>Deck links</summary><textarea id="bt-links" aria-label="Deck links" placeholder="Paste 2 to 5 deck links, one per line. They are read as soon as you paste."></textarea><div class="msg">Checking reads the decks without changing them.</div></details>
+        <div class="row bt-tools"><button class="b dry" id="bt-check" title="Dry run every deck that can be built, all at once, each in its own hidden frame. Nothing is created, sent or changed.">Check all</button><button class="b build" id="bt-build" disabled>Build all</button><button class="b val" id="bt-read" title="Read the same links again (a deck changed since)">Read decks again</button><button class="b stop" id="bt-stopall" title="Stop every deck that is still building or waiting." hidden>Stop all</button><div class="msg" id="bt-msg" role="status"></div></div>
         <div class="bt-keep" id="bt-keep" hidden>Keep this tab visible while the batch runs (its own window is fine). Chrome slows down hidden tabs.</div>
         <div class="row" id="bt-report" role="status" hidden></div>
-        <table id="bt-table"><thead><tr><th>Deck</th><th>Session</th><th>Grade / term</th><th>Slides</th><th>Questions</th><th>Draft</th><th>Choice</th><th>Check</th><th>Build</th></tr></thead><tbody></tbody></table>
+        <div id="bt-cols" hidden><nav id="bt-list" aria-label="Decks"></nav><div id="bt-table"></div></div>
         <section id="bt-gfx" class="cf">
           <b id="bt-gfx-heading">Waiting for Graphic</b>
           <div id="bt-gfx-empty" class="msg">No deck is waiting for Graphic in this browser.</div>
@@ -4192,7 +4235,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     ROOT.appendChild(el);
     const q = s => el.querySelector(s);
     showBatchReport();
-    q('#bt-links').value = BATCH.text;
+    q('#bt-links').value = BATCH.text; q('#bt-linkbox').open = !BATCH.rows.length;
     q('#bt-back').onclick = closeBatch;
     q('#bt-build').onclick = () => { buildAll(); };
     q('#bt-stopall').onclick = () => {
@@ -4207,25 +4250,36 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#bt-links').addEventListener('change', () => readLinks(false));
     q('#bt-read').onclick = () => readLinks(true);
     q('#bt-read').disabled = BATCH.reading;
-    q('#bt-check').onclick = () => { if (!BATCH.checking && !BATCH.reading && !BATCH.building) checkRows(BATCH.rows); };  // D-09: every deck again
-    q('#bt-table tbody').addEventListener('change', e => {
-      const tr = e.target.closest('tr[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k); if (!r) return;
-      if (BATCH.building) { render(); return; }  // the choices are fixed while the batch builds
+    q('#bt-check').onclick = () => { if (!BATCH.checking && !BATCH.reading && !BATCH.building) refreshRows(BATCH.rows); };  // D-09: every deck again
+    q('#bt-list').addEventListener('click', e => {
+      const c = e.target.closest('[data-pick]'); if (!c) return;
+      BATCH.sel = Number(c.dataset.pick); render();
+      if (q('#bt-cols').offsetTop && window.innerWidth < 900) q('#bt-table').scrollIntoView({ block: 'nearest' });
+    });
+    // what is folded open stays open when the pane is drawn again
+    q('#bt-table').addEventListener('toggle', e => {
+      const k = e.target.dataset?.fold, r = k && BATCH.rows.find(x => String(x.k) === e.target.closest('[data-k]').dataset.k);
+      if (r) { (r.folds ||= {})[k] = e.target.open; if (k === 'log') fillLog(r); }
+    }, true);
+    q('#bt-table').addEventListener('change', e => {
+      const tr = e.target.closest('[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k); if (!r) return;
+      if (BATCH.building && !r.rechecked) { render(); return; }  // the choices are fixed while the batch builds, except for a stopped deck checked again
       if (e.target.matches('select.bt-choice')) r.choice = e.target.value;  // only marks the row: nothing is sent (D-13)
       if (e.target.matches('input.bt-anyway')) r.anyway = !!e.target.checked;  // D-07: only marks the row
       render();  // Build all follows the choices and ticks (D-15)
     });
     // WR-02: a row's Stop acts when the button is pressed (mousedown), so a re-render between press and release can't lose it
-    q('#bt-table tbody').addEventListener('mousedown', e => {
-      const b = e.button === 0 && e.target.closest('button.bt-stop'), tr = b && b.closest('tr[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
+    q('#bt-table').addEventListener('mousedown', e => {
+      const b = e.button === 0 && e.target.closest('button.bt-stop'), tr = b && b.closest('[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
       if (!r || b.disabled) return;
       if (canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
     });
-    q('#bt-table tbody').addEventListener('click', e => {
-      const b = e.target.closest('button'), tr = e.target.closest('tr[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
+    q('#bt-table').addEventListener('click', e => {
+      const b = e.target.closest('button'), tr = e.target.closest('[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
       if (!b || !r || b.disabled) return;
       if (b.classList.contains('bt-stop') && canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
       if (b.classList.contains('bt-recheck')) recheck(r);
+      if (b.classList.contains('bt-join')) joinBatch(r);
       if (r.b?.state === 'parked' && r.b.type === 'export') {
         if (b.classList.contains('bt-edit') && !REVIEW.el) {
           r.b.editing = true;
@@ -4239,13 +4293,12 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           r.b.R.querySelector('[data-session-preview]')?.click();
         }
       }
-      if (b.classList.contains('bt-details')) showCheckDetails(r);
       if (b.classList.contains('bt-show')) showFrame(r);
     });
     render();
     window.__d2mBatch = { selection, confirmClears, classify, PROMPTS, waiting };
     setupWaiting(el);
-    q('#bt-links').focus();
+    if (!BATCH.rows.length) q('#bt-links').focus();
   }
   function closeBatch() {
     if (BATCH.checking || BATCH.reading || BATCH.building) return;  // Back is off while a deck is being checked or built, or the rows are read (WR-04)
@@ -4269,7 +4322,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     BATCH.text = box.value; BATCH.lastList = list;
     if (links.length < 2 || links.length > 5) { BATCH.rows = []; msg.textContent = 'Paste 2 to 5 deck links, one per line.'; render(); return; }
     const rows = links.map((url, i) => ({ k: i + 1, url, flags: [], reading: true, draft: null, choice: null, buildable: false }));
-    BATCH.rows = rows; BATCH.reading = true; BATCH.el.querySelector('#bt-read').disabled = true;
+    BATCH.el.querySelector('#bt-linkbox').open = false;
+    BATCH.rows = rows; BATCH.reading = true; BATCH.sel = 1; BATCH.el.querySelector('#bt-read').disabled = true;
     msg.textContent = `Reading ${rows.length} decks…`; render();
     try {
       await Promise.all(rows.map(r => readRow(r).catch(e => { r.flags.push(`can't read the deck: ${e.message}`); }).finally(() => { r.reading = false; })));
@@ -4341,13 +4395,19 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function render() {
     if (!BATCH.el) return;
     BATCH.el.querySelector('#bt-gfx').hidden = BATCH.building;
-    const tb = BATCH.el.querySelector('#bt-table tbody');
-    tb.innerHTML = BATCH.rows.map(r => `<tr data-k="${r.k}">
-      <td class="bt-name"><div>${r.reading ? 'Reading…' : esc(r.name || '')}</div><div class="bt-url mono">${esc(r.url)}</div>${r.flags.map(f => `<span class="bt-flag">${esc(f)}</span>`).join('')}</td>
-      <td class="bt-sid mono">${esc(r.sid || '')}</td><td class="bt-gt">${esc(r.gradeTerm || '')}</td>
-      <td class="bt-slides">${r.slides ?? ''}</td><td class="bt-qs">${r.questions ?? ''}</td>
-      <td class="bt-draft-cell">${r.draft ? `<span class="bt-draft">${esc(draftText(r.draft))}</span>${r.waiting ? '<div class="bt-small bt-amber">Waiting for Graphic. Finish it with Continue batch above.</div>' : ''}` : ''}</td>
-      <td class="bt-choice-cell">${r.choice ? `<select class="bt-choice"${BATCH.building ? ' disabled' : ''}>${draftChoices(r).map(c => `<option value="${c}"${c === r.choice ? ' selected' : ''}>${CHOICE_LABEL[c]}</option>`).join('')}</select>` : ''}</td><td class="bt-check">${checkCell(r)}</td><td class="bt-build">${buildCell(r)}</td></tr>`).join('');
+    const rows = BATCH.rows, sel = (rows.find(r => r.k === BATCH.sel) || rows[0] || {}).k;
+    BATCH.el.querySelector('#bt-cols').hidden = !rows.length;
+    // every deck's pane is drawn; only the picked one is shown
+    BATCH.el.querySelector('#bt-table').innerHTML = rows.map(r => `<section data-k="${r.k}" aria-label="${gfxAttr(r.name || r.url)}"${r.k === sel ? '' : ' hidden'}>
+      <div class="bt-name"><h2>${r.reading ? 'Reading…' : esc(r.name || 'Deck ' + r.k)}</h2>${r.flags.map(f => `<span class="bt-flag">${esc(f)}</span>`).join('')}</div>
+      <div class="bt-facts">${r.sid ? `<span>Session <span class="bt-sid mono">${esc(r.sid)}</span></span>` : '<span class="bt-sid"></span>'}${r.gradeTerm ? `<span>Grade / term <span class="bt-gt">${esc(r.gradeTerm)}</span></span>` : ''}${r.slides != null ? `<span><span class="bt-slides">${r.slides}</span> slides</span>` : ''}${r.questions != null ? `<span><span class="bt-qs">${r.questions}</span> questions</span>` : ''}
+        ${r.draft ? `<span class="bt-draft">${esc(draftText(r.draft))}</span>` : ''}${/^https:\/\/docs\.google\.com\//.test(r.url) ? `<a href="${gfxAttr(r.url)}" target="_blank" rel="noopener">Open deck</a>` : `<span class="mono">${esc(r.url)}</span>`}</div>
+      ${r.waiting ? '<div class="bt-amber">Waiting for Graphic. Finish it with Continue batch below.</div>' : ''}
+      ${stepsBar(r)}<div class="bt-build">${buildCell(r)}</div>
+      ${r.choice ? `<label class="bt-choice-cell">When building: <select class="bt-choice"${BATCH.building && !r.rechecked ? ' disabled' : ''}>${draftChoices(r).map(c => `<option value="${c}"${c === r.choice ? ' selected' : ''}>${CHOICE_LABEL[c]}</option>`).join('')}</select></label>` : ''}
+      <div class="bt-check">${checkCell(r)}</div></section>`).join('');
+    for (const r of rows) if (r.folds?.log) fillLog(r);
+    renderList();
     const any = BATCH.checking > 0, q = s => BATCH.el.querySelector(s);
     continueControls();
     q('#bt-check').title = BATCH.contTable ? CONT_TABLE : 'Dry run every deck that can be built, all at once. Nothing is changed.';
@@ -4360,20 +4420,76 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#bt-links').readOnly = BATCH.building;
     renderAttn();
   }
+  // The deck list on the left: each deck's state in a few words, and how far its build is
+  function cardState(r) {
+    const b = r.b, checking = r.checking || r.reading;
+    if (b && !checking && !(b.state === 'ended' && r.rechecked)) return [b.status || '', b.cls || 'off'];
+    if (r.reading) return ['Reading…', 'off'];
+    if (r.flags.length) return ["Can't be built", 'stopped'];
+    const n = issueRows(r).length;  // the same count as the deck's own list
+    return r.status === 'Issues' ? [n ? `${n} issue${n === 1 ? '' : 's'}` : 'Issues', 'wait'] : [r.status || 'Not checked', /^Ready/.test(r.status || '') ? 'done' : 'off'];
+  }
+  const stageAt = r => !r.b || r.b.end === 'done' ? (r.b ? STAGES.length : 0) : STAGES.findIndex(([k]) => k === r.b.stage);
+  function renderList() {
+    const nav = BATCH.el && BATCH.el.querySelector('#bt-list'); if (!nav) return;
+    const rows = BATCH.rows, sel = (rows.find(r => r.k === BATCH.sel) || rows[0] || {}).k;
+    // the buttons stay the same elements, so a click is not lost when a status changes under the pointer
+    if (nav.children.length !== rows.length) nav.innerHTML = rows.map(r => `<button data-pick="${r.k}"></button>`).join('');
+    rows.forEach((r, i) => {
+      const [text, cls] = cardState(r), el = nav.children[i], at = stageAt(r), d = r.b && r.b.state !== 'ended' ? String(r.b.detail || '') : '';
+      const html = `<span class="bt-ch"><b>${esc(shortName(r))}</b><span class="bt-cs ${cls}">${esc(text)}</span></span><span class="bt-small">${esc(r.name || r.url)}</span>${d ? `<span class="bt-small">${esc(d)}</span>` : ''}`
+        + (r.b && r.b.facts && at > 0 ? `<span class="bt-pr"><i style="width:${Math.round(at / STAGES.length * 100)}%"></i></span>` : '');
+      if (el._html !== html) { el._html = html; el.innerHTML = html; }
+      el.dataset.pick = r.k;
+      if (r.k === sel) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+  }
+  function stepsBar(r) {
+    const at = stageAt(r);
+    return !r.b || !r.b.facts ? '' : `<ol class="bt-steps">${STAGES.map(([, t], i) => `<li class="${i < at ? 'd' : i === at ? 'o' : ''}">${t}</li>`).join('')}</ol>`;
+  }
+  // the deck's own log, read from its frame while it is folded open
+  function fillLog(r) {
+    const box = BATCH.el && BATCH.el.querySelector(`#bt-table [data-k="${r.k}"] .bt-log`); if (!box || !r.folds?.log) return;
+    let lines = []; try { const R = r.frame?.contentDocument?.getElementById('d2m-host')?.shadowRoot; if (R) lines = readResult(r, R).lines; } catch (e) {}
+    if (!lines.length) lines = r.result?.lines || [];
+    box.innerHTML = lines.map(l => `<div class="${l.kind}">${esc(l.text)}</div>`).join('') || 'Nothing yet.';
+  }
   function checkCell(r) {
     if (r.reading) return '';
     if (r.continuing && !r.graphic && r.b?.state === 'ended') return '';
     const cls = /^Ready/.test(r.status || '') ? 'ready' : r.status === 'Issues' ? 'issues' : 'busy';
     const st = r.status ? `<div class="bt-status ${cls}">${esc(r.status)}</div>` : '';
-    const iss = (r.issues || []).map(t => `<div class="bt-issue">${esc(t)}</div>`).join('');
-    const notes = /^Ready/.test(r.status || '') ? (r.notes || []).slice(0, 3).map(t => `<div class="bt-note">${esc(t.length > 90 ? t.slice(0, 89) + '…' : t)}</div>`).join('') : '';
-    const tick = r.status === 'Issues' && r.buildable ? `<label class="bt-anyway-l"><input type="checkbox" class="bt-anyway"${r.anyway ? ' checked' : ''}${BATCH.building ? ' disabled' : ''}> build anyway</label>` : '';
     const shown = BATCH.shown === r, framed = !!(r.frame && r.frame.isConnected);
-    const acts = `<div class="bt-acts">${r.result ? '<button class="bt-details">Check details</button>' : ''}<button class="bt-recheck"${r.checking || BATCH.reading || BATCH.building ? ' disabled' : ''} title="Read this deck again and Dry run only this deck">Re-check</button>${framed ? `<button class="bt-show" title="Show or hide this deck's own panel and full log">${shown ? 'Hide' : 'Show'}</button>` : ''}</div>`;
-    if (r.continuing) return st + (r.graphic ? graphicItems(r.graphic) : '') +
-      (framed ? '<button class="bt-show">' + (shown ? 'Hide' : 'Show') + '</button>' : '');
-    return st + iss + notes + tick + acts;
+    const show = framed ? `<button class="bt-show" title="Show or hide this deck's own panel">${shown ? 'Hide' : 'Show'}</button>` : '';
+    if (r.continuing) return st + (r.graphic ? graphicItems(r.graphic) : '') + (show ? `<div class="bt-acts">${show}</div>` : '') + logFold(r);
+    const tick = r.status === 'Issues' && r.buildable ? `<label class="bt-anyway-l"><input type="checkbox" class="bt-anyway"${r.anyway ? ' checked' : ''}${BATCH.building && !r.rechecked ? ' disabled' : ''}> build anyway</label>` : '';
+    const acts = `<div class="bt-acts"><button class="bt-recheck"${canRecheck(r) ? '' : ' disabled'} title="Read this deck again and Dry run only this deck">Re-check</button>${canJoin(r) ? '<button class="bt-join" title="Build this deck in the running batch. Its live steps wait for your OK as usual.">Build now</button>' : ''}${show}${tick}</div>`;
+    return st + acts + issueList(r) + noteList(r) + (r.result ? logFold(r) : '');
   }
+  // every issue in full, by slide, with what to do (the writer's report and the check's errors)
+  function issueRows(r) {
+    const rep = r.result?.report || [], errs = (r.result?.lines || []).filter(l => l.kind === 'err').map(l => l.text);
+    const row = (slide, what, fix, kind) => `<div class="bt-issue ${kind}"><b>${slide ? `Slide ${esc(slide)}:` : 'Whole deck:'}</b> <span>${esc(what)}${fix ? `<span class="bt-fix">${esc(fix)}</span>` : ''}</span></div>`;
+    const list = rep.slice().sort((a, b) => (parseInt(a.slide, 10) || 1e6) - (parseInt(b.slide, 10) || 1e6)).map(x => row(x.slide, x.what, x.fix, ''))
+      .concat(errs.map(t => { const m = /^Slide (\d+):\s*(.*)$/is.exec(t); return row(m?.[1], m ? m[2] : t, '', 'err'); }));
+    if (r.status === 'Issues' && r.result?.timedOut) list.push(row('', `Didn't finish in ${LIMIT_MIN} minutes`, '', 'err'));
+    else if (r.status === 'Issues' && r.result && !r.result.finished) list.push(row('', "Didn't finish", '', 'err'));
+    if (!list.length) list.push(...(r.issues || []).map(t => `<div class="bt-issue err"><span>${esc(t)}</span></div>`));
+    return list;
+  }
+  function issueList(r) {
+    const list = issueRows(r);
+    return list.length ? `<h3>${list.length} issue${list.length === 1 ? '' : 's'}</h3>${list.join('')}` : '';
+  }
+  function noteList(r) {
+    const notes = (r.result?.lines || []).filter(l => l.kind === 'warn' && !l.box).map(l => l.text)
+      .filter(t => !(r.result.report || []).some(x => t.replace(/^Slide \d+:\s*/i, '').startsWith(x.what)));
+    const passed = (r.result?.lines || []).filter(l => l.kind === 'ok').map(l => l.text), ul = a => `<ul>${a.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
+    return (notes.length ? `<details class="bt-notes" data-fold="notes"${r.folds?.notes === false ? '' : ' open'}><summary>Notes (${notes.length})</summary>${ul(notes)}</details>` : '')
+      + (passed.length ? `<details data-fold="passed"${r.folds?.passed ? ' open' : ''}><summary>Passing checks (${passed.length})</summary>${ul(passed)}</details>` : '');
+  }
+  const logFold = r => `<details data-fold="log"${r.folds?.log ? ' open' : ''}><summary>Full log</summary><div class="bt-log" tabindex="0" aria-label="Full log"></div></details>`;
   // D-14/D-15: one confirm for every session to be cleared, each with its deck name and draft, and the last 4 digits of each.
   // Resolves true only when every box matches and the button is pressed; Cancel (or Back) resolves false. It never clears
   // anything itself: Phase 3 wires the true result to the real clear.
@@ -4414,7 +4530,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const check = () => { go.disabled = !fours.every(f => f.value.trim() === f.dataset.want); };
     fours.forEach(f => { f.oninput = check; });
     acts.appendChild(cancel); acts.appendChild(go); box.appendChild(acts);
-    const main = BATCH.el.querySelector('.main'); main.insertBefore(box, BATCH.el.querySelector('#bt-table'));
+    const main = BATCH.el.querySelector('.main'); main.insertBefore(box, BATCH.el.querySelector('#bt-cols'));
     box.scrollIntoView({ block: 'nearest' });
     return new Promise(res => {
       const done = v => { box.remove(); BATCH.cancelConfirm = null; res(v); };
@@ -4510,7 +4626,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     [/^Updated questions \(section (\d+)\): .*Preview found (\d+) of (\d+), (\d+) with errors/i, m => `Section ${m[1]}: updated questions Preview ${m[2]}/${m[3]}, ${m[4]} with errors`],
     [/^Unknown tag (@\w+)/, m => `unknown tag ${m[1]}`],
     [/^Tag (\w+) written without its @/, m => `tag ${m[1]} written without its @`],
-    [/^MMT check: (.*)$/i, m => `MMT check: ${m[1].replace(/^Slide \d+:\s*/i, '').slice(0, 50)}`],
+    [/^MMT check: (.*)$/i, m => `MMT check: ${m[1].replace(/^Slide \d+:\s*/i, '')}`],
+    [/likely too long for one slide/i, () => 'text likely too long for one slide in the Session tool, the last lines may run off the bottom. Split or shorten it'],
+    [/almost fills the slide/i, () => 'text almost fills the slide in the Session tool. Check the last line in preview'],
     [/audio_script/i, () => 'audio_script'],
     [/not found in QMS/i, () => 'question not found in QMS'],
     [/session will refuse it|blocked/i, () => 'question the session will refuse'],
@@ -4520,23 +4638,23 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (const r of report) {
       let reason = '';
       for (const [re, f] of REASONS) { const m = re.exec(r.what); if (m) { reason = f(m); break; } }
-      if (!reason) reason = r.what.length > 60 ? r.what.slice(0, 59) + '…' : r.what;
+      if (!reason) reason = r.what.replace(/^Slide \d+:\s*/i, '');  // in full: the cell wraps (v1.38.0)
       if (!groups.has(reason)) groups.set(reason, []);
       if (r.slide && !groups.get(reason).includes(r.slide)) groups.get(reason).push(r.slide);
     }
     const out = [...groups].map(([reason, sl]) => sl.length ? `${sl.length > 1 ? 'Slides' : 'Slide'} ${sl.sort((a, b) => a - b).join(', ')}: ${reason}`
       : /^Section \d+:/.test(reason) ? reason : `Whole deck: ${reason}`);
-    if (errs.length) out.push(errs[0].text.length > 60 ? errs[0].text.slice(0, 59) + '…' : errs[0].text);
+    if (errs.length) out.push(errs[0].text);
     if (res.timedOut) out.push(`Didn't finish in ${LIMIT_MIN} minutes`);
     else if (!res.finished) out.push('Didn\'t finish');
     return out;
   }
   // every buildable row at once (D-10); a flagged row is not checked (D-07)
   async function checkRows(list) {
-    showBatchReport();
+    if (!BATCH.building) showBatchReport();
     for (const r of list) if (!r.buildable && !r.reading) { r.status = `Not checked${r.flags.length ? ': ' + r.flags.join('; ') : ''}`; r.issues = []; r.notes = []; r.anyway = false; }
     const todo = list.filter(r => r.buildable && !r.checking);
-    for (const r of todo) Object.assign(r, { checking: true, status: 'Checking…', issues: [], notes: [], anyway: false, result: null, stale: false, b: null });  // a new check: Build all may build the row again
+    for (const r of todo) Object.assign(r, { checking: true, status: 'Checking…', issues: [], notes: [], anyway: false, result: null, stale: false, rechecked: BATCH.building, b: BATCH.building ? r.b : null });  // a new check: Build all may build the row again (in a running batch its ended result stays until Build now)
     BATCH.checking += todo.length; render();
     await Promise.all(todo.map(r => checkOne(r)
       .catch(e => { r.status = 'Issues'; r.issues = [`The check failed: ${String(e && e.message || e).slice(0, 60)}`]; })
@@ -4552,64 +4670,29 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     r.result = res; r.status = v.status; r.notes = v.notes; r.issues = v.status === 'Issues' ? summarise(res.report, v.errs, res) : [];
   }
   // D-09: read that deck again, flag duplicates again over every row, then Dry run only that deck
-  async function recheck(r) {
-    if (r.checking || BATCH.reading || BATCH.building) return;
-    showBatchReport();
-    Object.assign(r, { flags: [], reading: true, draft: null, choice: null, buildable: false, status: '', issues: [], notes: [], anyway: false, checking: true });
-    BATCH.checking++; render();
-    try { await readRow(r).catch(e => { r.flags.push(`can't read the deck: ${e.message}`); }); }
-    finally { r.reading = false; r.checking = false; BATCH.checking--; }
+  // v1.38.0: Check all does the same for every row. It used to run the Dry run only and keep the draft as first read, so a session
+  // changed since then (built in the single-deck panel) was “not started” on every Build all (EG G9 T2 S03). The choice is kept.
+  const canRecheck = r => !r.checking && !BATCH.reading && (!BATCH.building || (BATCH.build?.kind === 'build' && r.b?.state === 'ended' && r.b.end !== 'done'));
+  const recheck = r => refreshRows([r]);
+  async function refreshRows(list) {
+    list = list.filter(canRecheck);
+    if (!list.length) return;
+    if (!BATCH.building) showBatchReport();
+    for (const r of list) Object.assign(r, { flags: [], reading: true, draft: null, wanted: r.choice, choice: null, buildable: false, status: '', issues: [], notes: [], anyway: false, checking: true, rechecked: false });
+    BATCH.checking += list.length; render();
+    await Promise.all(list.map(r => readRow(r).catch(e => { r.flags.push(`can't read the deck: ${e.message}`); })
+      .finally(() => { r.reading = false; r.checking = false; BATCH.checking--; })));
     for (const x of BATCH.rows) x.flags = x.flags.filter(f => f !== 'session ID used by another row');
     markDuplicates(BATCH.rows);
     for (const x of BATCH.rows) {
       x.buildable = !x.flags.length && /^\d{12}$/.test(x.sid || '');
-      const ch = x.buildable && x.draft && draftChoices(x);
-      x.choice = ch ? (x.choice && ch.includes(x.choice) ? x.choice : 'skip') : null;
+      const ch = x.buildable && x.draft && draftChoices(x), was = x.choice || x.wanted;
+      x.choice = ch ? (was && ch.includes(was) ? was : 'skip') : null;
+      x.wanted = null;
     }
     render();
-    await checkRows([r]);
+    await checkRows(list);
   }
-  function showCheckDetails(r) {
-    const batch = BATCH.el, result = r.result;
-    if (!result || !batch) return;
-    const tableView = batch.querySelector('.win');
-    const view = document.createElement('section');
-    view.className = 'win';
-    view.setAttribute('aria-label', 'Check details');
-    const lines = result.lines || [], report = result.report || [];
-    const groups = new Map();
-    const add = (slide, kind, message) => {
-      const key = slide || '';
-      if (!groups.has(key)) groups.set(key, new Map());
-      const items = groups.get(key);
-      items.set(message, items.get(message) === 'Error' ? 'Error' : kind);
-    };
-    for (const row of report) add(row.slide, 'Warning', row.what + (row.fix ? ' → ' + row.fix : ''));
-    for (const line of lines.filter(l => l.kind === 'err' || (l.kind === 'warn' && !l.box))) {
-      const m = /^Slide (\d+):\s*(.*)$/i.exec(line.text);
-      add(m?.[1], line.kind === 'err' ? 'Error' : 'Warning', m ? m[2] : line.text);
-    }
-    const list = items => '<ul>' + items.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>';
-    const findings = [...groups].sort(([a], [b]) => (Number(a) || Infinity) - (Number(b) || Infinity)).map(([slide, items]) =>
-      '<article><h3>' + (slide ? 'Slide ' + esc(slide) : 'Deck checks') + '</h3>' + [...items].map(([msg, kind]) =>
-        '<p><strong data-kind="' + kind.toLowerCase() + '">' + kind + '</strong> · ' + esc(msg) + '</p>').join('') + '</article>').join('');
-    const passed = lines.filter(l => l.kind === 'ok').map(l => l.text);
-    view.innerHTML = '<div class="top"><b>' + esc(r.name || shortName(r)) + '</b><button class="b dry">Back to batch</button></div>' +
-      '<div class="check-body"><h2>Check details</h2><p>' + esc(r.status) + ' · ' + [...groups.keys()].filter(Boolean).length + ' slide(s) flagged</p>' + findings +
-      (passed.length ? '<details><summary>Passing checks (' + passed.length + ')</summary>' + list(passed) + '</details>' : '') +
-      '<details><summary>Full check log</summary>' + list(lines.map(l => l.text)) + '</details></div>';
-    tableView.hidden = true;
-    batch.appendChild(view);
-    const back = view.querySelector('button');
-    back.onclick = () => {
-      view.remove();
-      tableView.hidden = false;
-      tableView.querySelector('tr[data-k="' + r.k + '"] .bt-details')?.focus();
-    };
-    view.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); back.click(); } };
-    back.focus();
-  }
-
   // D-02: one deck's own panel and full log on screen (one at a time); the frame only changes style, it is never moved
   function showFrame(r) {
     const f = r.frame; if (!f || !f.isConnected) return;
@@ -4623,7 +4706,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           back.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;padding:8px 12px;border:0;border-radius:8px;background:#4f46e5;color:white;font:600 14px system-ui;cursor:pointer';
           doc.body.appendChild(back);
         }
-        back.onclick = () => { if (BATCH.shown === r) { showFrame(r); BATCH.el?.querySelector('tr[data-k="' + r.k + '"] .bt-show')?.focus(); } };
+        back.onclick = () => { if (BATCH.shown === r) { showFrame(r); BATCH.el?.querySelector('[data-k="' + r.k + '"] .bt-show')?.focus(); } };
       } }
     render();
   }
@@ -4755,7 +4838,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     RUN.stop = false;  // as openBatch: a Stop pressed earlier in this tab would make the page's reads fail
     const todo = BATCH.rows.filter(r => r.buildable && r.choice !== 'skip'), skipped = BATCH.rows.filter(r => r.buildable && r.choice === 'skip');
     showBatchReport();
-    BATCH.building = true; BATCH.build = { kind: continuing ? 'continue' : 'build', grants: new Map(), okd: {}, open: {}, releasing: {}, titleWas: document.title, alerts: [], waitList: [] };
+    BATCH.building = true; BATCH.build = { kind: continuing ? 'continue' : 'build', grants: new Map(), okd: {}, open: {}, releasing: {}, titleWas: document.title, alerts: [], waitList: [], joined: [] };
     const Audio = window.AudioContext || window.webkitAudioContext;
     try { if (Audio) BATCH.build.audio = new Audio(); } catch (_) { /* sound is optional */ }
     for (const r of BATCH.rows) r.b = null;
@@ -4772,6 +4855,33 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         }));
         return;
       }
+      cancelled = !await startRows(todo);
+      // a stopped deck checked again and put back with Build now belongs to this batch: it ends when that deck has ended too
+      while (BATCH.build.joined.length) await BATCH.build.joined.shift();
+    } catch (e) {
+      for (const r of todo) if (canStop(r.b)) endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: String((e && e.message) || e) });
+    } finally {
+      BATCH.building = false;
+      document.title = BATCH.build.titleWas;
+      try { BATCH.build.audio?.close?.()?.catch?.(() => {}); } catch (_) { /* already closed */ }
+      BATCH.build.audio = null;
+      if (cancelled) {
+        // Cancel: nothing was cleared or started. The Not started rows keep their reason; a drifted one needs a Re-check.
+        for (const r of BATCH.rows) if (!(r.b && r.b.end === 'not-started')) r.b = null; else if (r.b.detail === DRIFT) r.stale = true;
+        if (BATCH.el) BATCH.el.querySelector('#bt-msg').textContent = 'Nothing was cleared or started.';
+        render();
+      } else {
+        for (const r of todo) if (!r.rechecked) r.stale = true;  // UI-SPEC Open Item 6: Build all again needs a new Check all / Re-check
+        for (const r of BATCH.rows) if (!r.b) notStarted(r, "can't be built: " + r.flags.join('; '));
+        completeReport(BATCH.build.kind, BATCH.rows);
+        refreshWaiting(true);
+        if (BATCH.el) BATCH.el.querySelector('#bt-msg').textContent = 'Batch ended.';
+        barrier();
+      }
+    }
+  }
+  // Build all's start for the rows given (also one deck put back with Build now). False: the Clear confirm was cancelled.
+  async function startRows(todo) {
       // D-16: GETs only; a row whose draft is not the one its check saw is not started (the others go ahead)
       await Promise.all(todo.map(async r => {
         const d = await draftMatch(r.sid, r.pl, r.url).catch(e => ({ kind: 'unknown', error: e.message }));
@@ -4787,7 +4897,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const clears = todo.filter(r => canStop(r.b) && r.choice === 'clear');
       if (clears.length) {
         const sel = selection();
-        if (!await confirmClears(clears.map(r => sel.find(e => e.k === r.k)))) { cancelled = true; return; }
+        if (!await confirmClears(clears.map(r => sel.find(e => e.k === r.k)))) return false;
         // D-17: one after another, never at once; a failed clear Stops only its deck
         for (const r of clears) {
           if (!canStop(r.b)) continue;
@@ -4815,27 +4925,21 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const go = todo.filter(r => canStop(r.b));
       barrier();
       await Promise.all(go.map(r => driveDeck(r).catch(e => endDeck(r, { end: 'stopped', status: `Stopped at ${r.b.step || 'start'}`, cls: 'stopped', detail: String((e && e.message) || e) }))));
-    } catch (e) {
-      for (const r of todo) if (canStop(r.b)) endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: String((e && e.message) || e) });
-    } finally {
-      BATCH.building = false;
-      document.title = BATCH.build.titleWas;
-      try { BATCH.build.audio?.close?.()?.catch?.(() => {}); } catch (_) { /* already closed */ }
-      BATCH.build.audio = null;
-      if (cancelled) {
-        // Cancel: nothing was cleared or started. The Not started rows keep their reason; a drifted one needs a Re-check.
-        for (const r of BATCH.rows) if (!(r.b && r.b.end === 'not-started')) r.b = null; else if (r.b.detail === DRIFT) r.stale = true;
-        if (BATCH.el) BATCH.el.querySelector('#bt-msg').textContent = 'Nothing was cleared or started.';
-        render();
-      } else {
-        for (const r of todo) r.stale = true;  // UI-SPEC Open Item 6: Build all again needs a new Check all / Re-check
-        for (const r of BATCH.rows) if (!r.b) notStarted(r, "can't be built: " + r.flags.join('; '));
-        completeReport(BATCH.build.kind, BATCH.rows);
-        refreshWaiting(true);
-        if (BATCH.el) BATCH.el.querySelector('#bt-msg').textContent = 'Batch ended.';
-        barrier();
-      }
-    }
+      return true;
+  }
+  const canJoin = r => BATCH.building && !!r.rechecked && !r.checking && r.b?.state === 'ended' && r.buildable && r.choice !== 'skip' && checkedOk(r);
+  function joinBatch(r) {
+    const B = BATCH.build;
+    if (!canJoin(r)) return;
+    const before = r.b;
+    r.rechecked = false;
+    B.grants.delete(r.k);  // an OK given before it stopped doesn't cover this run
+    for (const t of OK_TYPES) B.okd[t]?.delete(r.k);
+    r.b = { facts: checkFacts(r), state: 'starting', status: 'Starting…', cls: 'run', detail: '' };
+    barrier();
+    B.joined.push(startRows([r]).then(started => {
+      if (!started && canStop(r.b)) { r.b = before; r.rechecked = true; barrier(); }  // Clear cancelled: nothing changed
+    }).catch(e => endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: String((e && e.message) || e) })));
   }
   // D-17: the first half of single-deck Clear draft (doClear): delete, the 404 check, the cleared run record. Not the after-clear
   // note and not the reload (D-18); the question IDs this browser remembers are kept.
@@ -5326,7 +5430,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function renderAttn() {
     const el = BATCH.el; if (!el) return;
     let at = el.querySelector('#bt-attn');
-    if (!at) { at = document.createElement('div'); at.id = 'bt-attn'; at.hidden = true; el.querySelector('.main').insertBefore(at, el.querySelector('#bt-gfx')); }
+    if (!at) { at = document.createElement('div'); at.id = 'bt-attn'; at.hidden = true; el.querySelector('.main').insertBefore(at, el.querySelector('#bt-cols')); }
     const B = BATCH.build, open = B && BATCH.building ? B.open : {};
     const blocks = [];
     for (const t of OK_TYPES) {
@@ -5375,38 +5479,36 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     at.hidden = !blocks.length && !list.length;
   }
   // BUILD-07: the Build cell; deck-derived text goes through esc()
-  const cutDetail = d => d.length > 120 ? d.slice(0, 119) + '…' : d;
   const hasRowStop = b => canStop(b) && b.state !== 'clearing';
   function buildCell(r) {
     const b = r.b; if (!b) return '';
-    const d = String(b.detail || ''), cut = cutDetail(d);
+    const d = String(b.detail || '');
     const stop = hasRowStop(b) ? '<button class="bt-stop" title="Stop this deck. The others carry on. Finish it later with Continue….">Stop</button>' : '';
     const review = b.state === 'parked' && b.type === 'export' ?
       '<div class="bt-acts"><button class="bt-edit">Edit slides</button><button class="bt-preview">Preview all slides</button></div>' : '';
-    const all = BATCH.shown === r, issues = b.issues || [];
-    const preview = issues.slice(0, all ? issues.length : 3).map(t =>
-      '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(all ? t : cutDetail(t)) + '</div>').join('');
-    const more = !all && issues.length > 3 ? '<div class="bt-bd">' + (issues.length - 3) + ' more under Show.</div>' : '';
+    const preview = (b.issues || []).map(t => '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(t) + '</div>').join('');
     // v1.37.0: an exported deck's MT package, the same download as the single-deck panel gives after Export (v1.37.3: and its PDF)
     const dl = b.end === 'done' && /^\d{12}$/.test(r.sid || '') ?
       `<div class="bt-acts"><a class="bt-dl" href="${SAT}/session/download-mt?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}_mt.zip" title="Download this deck's exported MT package">Download MT package</a> · <a class="bt-dl bt-pdf" href="${SAT}/session/download-pdf?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}.pdf" title="Download this deck's exported session PDF">Download PDF</a></div>` : '';
-    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(all ? d : cut)}</div>` : ''}${preview}${more}${dl}${review}${stop}`;
+    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(d)}</div>` : ''}${preview}${dl}${review}${stop}`;
   }
   // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
   // the row's Build cell in place, so the row's buttons (Stop, Show, Re-check) stay the same elements under the pointer; a
   // change of status, colour or the Stop button re-renders the table.
   function showRow(r) {
     const b = r.b; if (!b) return;
+    if (r.folds?.log) fillLog(r);
     const sig = `${b.status}|${b.cls}|${b.detail}`;
     if (b.sig === sig) return;
     b.sig = sig;
-    const td = BATCH.el && BATCH.el.querySelector(`#bt-table tr[data-k="${r.k}"] td.bt-build`), bs = td && td.querySelector('.bt-bs');
+    renderList();
+    const td = BATCH.el && BATCH.el.querySelector(`#bt-table [data-k="${r.k}"] .bt-build`), bs = td && td.querySelector('.bt-bs');
     if (!bs || bs.textContent !== String(b.status || '') || bs.className !== `bt-bs ${b.cls || 'off'}` || !!td.querySelector('.bt-stop') !== hasRowStop(b)) return render();
     const d = String(b.detail || '');
     let bd = td.querySelector('.bt-bd');
     if (!d) { if (bd) bd.remove(); return; }
     if (!bd) { bd = document.createElement('div'); bd.className = 'bt-bd'; bs.after(bd); }
-    bd.title = d; bd.textContent = cutDetail(d);
+    bd.title = d; bd.textContent = d;
   }
 
   async function run(dry) {
@@ -5509,8 +5611,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     log(`Sections: ${pl.sections.map(s => `${s.sectionId} “${esc(s.title)}” (${s.type})`).join(', ') || 'none'}`);
     log(`${slides.length} slides → ${sl.length} explanation slide(s) to build, ${questionCount(qs)} question(s), counting each part. QMS records: ${newQs.length} new, ${oldQs.length} existing. Teacher notes on ${pl.items.filter(i => i.notes).length} item(s).`);
     for (const slide of sl) for (const warning of textFitWarnings(slide, slides.size)) log(esc(warning), 'warn');
-    const tooLong = sl.map(s => [s.n, satFitWarning(s)]).filter(x => x[1]);
-    for (const [n, w] of tooLong) { log(`${esc(w)}. Split it into two slides or shorten the text, then check it in preview.`, 'warn'); wr(n, w, 'Split it into two slides or shorten the text.'); }
+    const tooLong = sl.map(s => [s.n, satFitWarning(s, meta.grade)]).filter(x => x[1]);
+    for (const [n, w] of tooLong) { const fix = /almost fills/.test(w) ? 'Check it in preview; shorten the text if the last line is cut.' : 'Split it into two slides or shorten the text, then check it in preview.'; log(`${esc(w)}. ${fix}`, 'warn'); wr(n, w, fix); }
     for (const [section, count] of worksheetCounts(qs)) log('Section ' + section + ': ' + count + ' worksheet questions, counting each practice or checkpoint part.');
     pl.skipped.forEach(s => log(esc(s)));
     pl.warnings.forEach(w => { log(esc(w), 'warn'); wr(slideOf(w), w); });
@@ -6607,7 +6709,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     pv.dataset.sessionPreview = '1';
     if (!await checkpoint('the session is built and ready to export (no blockers).',
       'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.' +
-        (tooLong.length ? ` <b>Look first at slide(s) ${tooLong.map(x => x[0]).join(', ')} of the deck: their text is likely too long for one slide.</b>` : ''),
+        (tooLong.length ? ` <b>Look first at slide(s) ${tooLong.map(x => x[0]).join(', ')} of the deck: their text may not fit on one slide.</b>` : ''),
       'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;
     const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
     ui.stage('export');
@@ -6618,10 +6720,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }));
     const line = log('Exporting…');
     const st = await attempt('Follow the Export', async () => {
-      let st;
-      for (let i = 0; i < 360; i++) { await sleep(5000); st = await api(`/session/finalize-status?jobId=${ex.jobId}&operationId=${ex.operationId}`); line.textContent = `Exporting… ${st.phase || st.state} ${st.completed || 0}/${st.total || 0}`; if (st.done) break; }
+      let st, busy = 0;
+      for (let i = 0; i < 360; i++) {
+        await sleep(5000);
+        // v1.38.0: only a look at the progress, so a busy or restarting server (502/503/504) is asked again for up to 3 minutes
+        try { st = await api(`/session/finalize-status?jobId=${ex.jobId}&operationId=${ex.operationId}`); busy = 0; }
+        catch (e) { if (!BUSY(e.status) || ++busy > 36) throw e; line.textContent = `Exporting… the Session tool's server is not answering (HTTP ${e.status}), asking again`; continue; }
+        line.textContent = `Exporting… ${st.phase || st.state} ${st.completed || 0}/${st.total || 0}`; if (st.done) break;
+      }
       return st;
     });
+    if (st && st.errorCode === 'export_interrupted_by_server_restart') throw new Error('The Session tool\'s server restarted before the Export finished, so nothing was published. The session is complete: press Continue to export it again.');
     if (!st || st.state !== 'completed') throw new Error(`Export ended as “${st && st.state}”${st && st.errorCode ? ' (' + st.errorCode + ')' : ''}. Open Export in the tool for details.`);
     line.textContent = 'Export finished and published.';
     runSave(sid, { exported: true });

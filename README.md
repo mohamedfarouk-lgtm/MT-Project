@@ -103,5 +103,6 @@ node tools/deck-to-mt/extension-tests/test-build-all.js tools/deck-to-mt/extensi
 GFX=1 node tools/deck-to-mt/extension-tests/test-run.js --userscript tools/deck-to-mt/userscript/deck-to-mt.user.js   # Graphics status… button end to end (v1.34)
 DECK=deck-update.pptx MMT_SHAPES=real node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # section rules on a deck with update tags (v1.37.4); also DECK=deck-new.pptx, deck-question-alt.pptx
 CONTINUE=1 DECK_LATER=deck-new.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --stop-when '^Questions in the session'   # a question added after the build (v1.37.4)
+DECK=deck-fit.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # text that fits from grade 4 (v1.38.0); GRADE=G2: too long. READ502=1 (no DECK, no --dry): a 502 on reading the session is asked again; EXPORT502=1 / restart: the same while the Export runs
 powershell -File tools/deck-to-mt/mtvalidate-tests/run-tests.ps1   # needs Python
 ```

@@ -43,6 +43,7 @@ BESIDE = "--beside" in sys.argv
 QALT = "--question-alt" in sys.argv
 NUMS = "--numbers" in sys.argv
 LONG = "--long-text" in sys.argv
+FIT = "--fit" in sys.argv  # deck-fit.pptx (v1.38.0): a full page of text that fits from grade 4, not in grades 1-3 (as G9 T2 S01 slide 5)
 BOLD = "--bold" in sys.argv
 TWO = "--two" in sys.argv  # deck-two.pptx (v1.37.3): a second section; 999900001111 (in QMS section 555566667777) sits on the first section's slides
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
@@ -305,6 +306,13 @@ if LONG:  # deck-long-text.pptx (v1.36.3): G3 T2 S04 slide 5's story (too long a
         tf = s.shapes.add_textbox(450000, 800000, 5000000, 4000000).text_frame; tf.text = body[0]
         for l in body[1:]: tf.add_paragraph().text = l
         s.shapes.add_picture(io.BytesIO(PNG), 5800000, 1200000, 2800000, 1800000)._element.nvPicPr.cNvPr.set("descr", "Image ID: 563108023125")
+if FIT:  # 16 lines at the grade 4+ size (ends near 68 of 75), 20 at the grade 1-3 size
+    para = "People in this town have looked after the old garden for many years, and every spring they plant new trees, clean the paths, and paint the benches together. "
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(6600000, 50000, 2400000, 400000).text_frame; tf.text = "slide_id: new"; tf.add_paragraph().text = "layout: text_block"
+    body = ["Read the text and pay attention to the words in bold.", "", "The Garden", (para * 2 + "Everyone is proud.").strip(), (para * 2 + "Everyone is proud.").strip(), (para * 3).strip()[:440]]
+    tf = s.shapes.add_textbox(450000, 500000, 8200000, 4300000).text_frame; tf.text = body[0]
+    for l in body[1:]: tf.add_paragraph().text = l
 if NUMS:  # deck-numbers.pptx (v1.36.2): typed numbers with a plain line between them (G3 T2 S02 slide 28 built "1., 1.")
     lines = ["Practice saying these rules.", "1. Student A: Stop!", "Student B: Wait for the light.", "2. Student A: Be careful!", "Student B: Wear your helmet."]
     s = p.slides.add_slide(p.slide_layouts[6])
@@ -325,5 +333,5 @@ if TWO:
     slide(["section_id: 555566667777", "section_title: Other shapes"])
     slide(["slide_id: new", "Some shapes roll.", "A sphere rolls."])
 slide(["slide_title: Thank you!"])
-args = [a for a in sys.argv[1:] if a not in ("--two", "--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text", "--bold")]
-p.save(args[0] if args else ("deck-two.pptx" if TWO else "deck-bold.pptx" if BOLD else "deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))
+args = [a for a in sys.argv[1:] if a not in ("--two", "--more", "--update", "--new", "--unknown", "--cards", "--audio", "--report", "--grid", "--reuse", "--listen", "--layouts", "--columns", "--cells", "--blank-lines", "--parts", "--graphic-layout", "--beside", "--question-alt", "--numbers", "--long-text", "--fit", "--bold")]
+p.save(args[0] if args else ("deck-two.pptx" if TWO else "deck-bold.pptx" if BOLD else "deck-fit.pptx" if FIT else "deck-long-text.pptx" if LONG else "deck-numbers.pptx" if NUMS else "deck-question-alt.pptx" if QALT else "deck-more.pptx" if MORE else "deck-parts.pptx" if PARTS else "deck-beside.pptx" if BESIDE else "deck-update.pptx" if UPD else "deck-new.pptx" if NEW else "deck-graphic-layout.pptx" if GLAY else "deck-unknown.pptx" if UNK else "deck-cards.pptx" if CARDS else "deck-audio.pptx" if AUDIO else "deck-report.pptx" if REPORT else "deck-grid.pptx" if GRID else "deck-reuse.pptx" if REUSE else "deck-listen.pptx" if LISTEN else "deck-layouts.pptx" if LAYOUTS else "deck-blank-lines.pptx" if BLANKS else "deck-cells.pptx" if CELLS else "deck-columns.pptx" if COLUMNS else "deck.pptx"))

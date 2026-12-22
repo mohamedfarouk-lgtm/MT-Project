@@ -3,8 +3,13 @@
 # Prints only failures and a total; exit code = number of failures. Needs: cd tools/deck-to-mt/mmt && npm ci (once).
 cd "$(dirname "$0")/../../.." || exit 99
 E=tools/deck-to-mt/extension; T=tools/deck-to-mt/extension-tests; U=tools/deck-to-mt/userscript/deck-to-mt.user.js
-fails=0; n=0
-run() { n=$((n+1)); out=$("$@" 2>&1); c=$?; if [ $c -ne 0 ] || echo "$out" | grep -q "^FAIL"; then fails=$((fails+1)); echo "FAIL: $*"; echo "$out" | grep -E "FAIL|Error" | head -5; fi; }
+# JOBS checks run at once (default 4; each is its own process with its own simulated tool). JOBS=1: one after another.
+n=0; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+run() {
+  n=$((n+1)); local i=$n
+  while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-4}" ]; do sleep 0.1; done
+  ( out=$("$@" 2>&1); c=$?; if [ $c -ne 0 ] || echo "$out" | grep -q "^FAIL"; then { echo "FAIL: DECK=${DECK:-} GRADE=${GRADE:-} ONLY=${ONLY:-} $*"; echo "$out" | grep -E "FAIL|Error" | head -5; } > "$D/$i"; fi ) &
+}
 for t in preview question-text alt-text notes session-tag oq-direction readiness review audio; do run node $T/test-$t.js $E/engine.js; done
 [ -f $T/test-report.js ] && run node $T/test-report.js $E/engine.js
 run node tools/deck-to-mt/deck-writer/test-writer.js tools/deck-to-mt/deck-writer/Code.gs
@@ -38,6 +43,11 @@ COURSE_TYPE='Exam Models' run node $T/test-run.js $E   # v1.37.3: the Temp line 
 DECK=deck-two.pptx COURSE_TYPE='Exam Models' run node $T/test-run.js $E   # v1.37.3: a question kept in the session's other section is named
 DECK=deck-long-text.pptx run node $T/test-run.js $E
 DECK=deck-long-text.pptx run node $T/test-run.js $E --dry
+DECK=deck-fit.pptx run node $T/test-run.js $E --dry   # v1.38.0: the grade 4+ text size
+DECK=deck-fit.pptx GRADE=G2 run node $T/test-run.js $E --dry
+EXPORT502=1 run node $T/test-run.js $E   # v1.38.0: a busy or restarted server while the Export runs
+EXPORT502=restart run node $T/test-run.js $E
+READ502=1 run node $T/test-run.js $E   # v1.38.0: a busy server on reading the session
 DECK=deck-unknown.pptx ADD_NEEDS_HASH=1 GRAPHIC_FAIL=1 run node $T/test-run.js $E
 DECK=deck-layouts.pptx run node $T/test-run.js $E --dry
 DECK=deck-layouts.pptx MMT_SHAPES=real run node $T/test-run.js $E --dry   # v1.34.3: MMT's slide_id lines on layout-tagged slides not counted
@@ -77,6 +87,9 @@ run node $T/test-arrange.js $E
 run node $T/test-code-edit.js $E   # v1.37.2: a layout-template slide edited as its code in Check & edit slides
 run node $T/test-review-session.js $E   # v1.31.3: Check & edit slides opens the session being built
 run node $T/test-batch.js $E   # batch page (Phase 2): rows, missing/duplicate session ID, draft choice, Clear confirm clears nothing
-run node $T/test-build-all.js $E   # Build all (Phase 3): parallel decks, one OK per live step type, status column, label table
+# Build all (Phase 3): parallel decks, one OK per live step type, status column, label table. In parts; the last one runs what the others don't name
+P1='CONT'; P2='SEND|WR-|D-26|CR-01|IN-0|ublish|wait list|Check again|job id|extension'; P3='Clear|clear|came back|d2m-runs|D-16|open in|refreshes|Build now|Re-check|Continue row|fetch images'
+for o in "$P1" "$P2" "$P3" "^(?!.*($P1|$P2|$P3))"; do ONLY="$o" run node $T/test-build-all.js $E; done
+wait; fails=$(ls "$D" | wc -l | tr -d " "); cat "$D"/* 2>/dev/null
 echo "$((n-fails)) of $n checks passed"
-exit $fails
+exit "$fails"

@@ -1,4 +1,4 @@
-# Deck → MT — Chrome extension (v1.37.5)
+# Deck → MT — Chrome extension (v1.38.0)
 
 Replaces the Deck → MT bookmark (v1.8). **For the team, use the Tampermonkey version** (`../userscript/README.md`: install from a link, Update button); it is built from these files. Same engine, same stops for your OK before every live step, same rule: it only uses **your own sign-in** to the Nagwa tools and Google — no API keys, nothing stored.
 
@@ -28,6 +28,9 @@ Since v1.24 the extension works on the **live** tools only: https://content-tool
 
 1. Open **Batch** and paste two to five Google Slides links under **Start a new batch** for distinct sessions. Use **Check all** to dry-run the eligible decks. Review the session ID, findings and existing draft on each row.
 2. Select the decks to build and choose what to do with each draft. **Clear and rebuild** deletes the existing draft after confirmation. Use **Build all** when the selected rows are ready. Review the deck names and counts at each approval. Complete manual publication in QMS when prompted.
+   - **The batch page (v1.38.0).** The decks are listed on the left with their state; click one to see it on the right: every issue in full by slide, notes, build steps and full log. What needs your OK stays at the top.
+   - **A stopped deck while the others build (v1.38.0).** Press **Re-check** on it, then **Build now**: it joins the running batch, and its live steps still wait for your OK. **Check all** also reads the drafts again, so a draft changed since the first reading no longer stops the deck with "draft changed since the check".
+   - **"Text is likely too long for one slide".** The tool estimates where the text ends from the number of lines it wraps to, so long paragraphs and many short lines both count. Grades 1–3 and grades 4+ have their own sizes (v1.38.0). It is an estimate: look at the slide in the preview.
 3. Read the result for each deck and its validation details after Export. **Download report (CSV)** saves the results. The last completed report is available when you reopen Batch in the same browser profile. Each exported deck has its own **Download MT package** link in its row (v1.37.0) and a **Download PDF** link for its session PDF (v1.37.3).
 4. When Graphic finishes, reopen **Batch** in that profile. Select the waiting decks and use **Continue batch**. Review the fresh status checks and approve Export when prompted. Choose **Read decks again** to start another build.
 

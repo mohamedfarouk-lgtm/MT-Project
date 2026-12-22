@@ -104,6 +104,7 @@ function route(method, p, body) {
   if (P === 'SAT/new-session/export-readiness') return { blockers: [], validationWarnings: [], uxSummary: { compileSlides: slideN, questionsReferenced: Object.keys(QS).length } };
   if (P === 'SAT/new-session/export' && process.env.PART_TYPES) { const bad = Object.values(sess.questionRefs || {}).find(r => { const p = (r.parts || []).find(p => p.partNumber === r.partNumber); return p && p.questionType !== r.questionType; }); if (bad) return [400, `Question ${bad.questionId} (live '${bad.questionId}'): type mismatch - XML '${bad.questionType}', API 'frq'`]; }
   if (P === 'SAT/new-session/export') { exportBody = body; } if (P === 'SAT/new-session/export') return { jobId: 'J1', operationId: 'O1' };
+  if (P === 'SAT/session/finalize-status' && process.env.EXPORT502 === 'restart' && export502 >= 2) return { state: 'interrupted', phase: 'interrupted', done: true, errorCode: 'export_interrupted_by_server_restart' };
   if (P === 'SAT/session/finalize-status') return { state: 'completed', phase: 'done', done: true };
   if (P === 'SAT/session/download-mt') return { bytes: mtZip };
   return [404];
@@ -128,11 +129,13 @@ let lastActivity = Date.now();
 const norm = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\d+/g, 'd2m-KEY');
 // HANG=lost|landed|stop (v1.31.3, Mohamed): the first slide save never answers. lost: it never reached the draft; landed: it
 // did, only the answer never came; stop: the person presses Stop while it hangs. A hung call ends only if the page cancels it.
-let hung = 0, hungAt = 0;
+let hung = 0, hungAt = 0, read502 = 0, export502 = 0;
 w.fetch = async (input, init = {}) => {
   lastActivity = Date.now();
   await new Promise(r => realSetTimeout(r, 15));  // like a server: each call takes a moment
   const url = String(input), method = (init.method || 'GET').toUpperCase();
+  if (process.env.EXPORT502 && export502 < 2 && /finalize-status/.test(url)) { export502++; return new Response('', { status: 502 }); }
+  if (process.env.READ502 && read502 < 2 && /\/new-session\?session_id=/.test(url) && saves.length) { read502++; return new Response('', { status: 502 }); }
   if (process.env.HANG && !hung && url.includes('/new-session/slide-widget/save')) {
     hung = 1; hungAt = calls.length; calls.push('POST SAT/new-session/slide-widget/save (no answer)');
     if (process.env.HANG === 'landed') { const b = JSON.parse(init.body); sess.items.push({ kind: 'slide', slideId: b.slideId, inRecapZone: !!b.inRecapZone }); sess.slideRefs[b.slideId] = { slideId: b.slideId }; saves.push(b); }
@@ -735,6 +738,27 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : dry ? (!/Report for the deck’s writer[\s\S]*its text is likely too long for one slide/.test(L) ? 'not in the report for the writer' : '')
       : !new RegExp(`Look first at slide\\(s\\) ${m[0].match(/\d+/)[0]} of the deck`).test(L) ? 'not named at the Export checkpoint' : '';
     console.log(g ? `FAIL long text: ${g}` : `PASS long text: the long slide is reported${dry ? ' (dry run)' : ''}, the short one is not`);
+    if (g) process.exitCode = 1;
+  }
+  // deck-fit.pptx (v1.38.0): the same full page of text is fine from grade 4 and too long in grades 1–3 (each has its own text size)
+  if (process.env.DECK === 'deck-fit.pptx') {
+    const low = /^G?[1-3]$/.test(process.env.GRADE || 'G4'), hit = /its text is likely too long for one slide|its text almost fills the slide/.test(log.join('\n'));
+    const g = failed ? `stopped at ${failed}` : hit !== low ? (hit ? 'reported although it fits' : 'not reported although it is too long') : '';
+    console.log(g ? `FAIL text fit: ${g}` : `PASS text fit: ${low ? 'too long in grades 1–3' : 'fits from grade 4'}`);
+    if (g) process.exitCode = 1;
+  }
+  // EXPORT502 (v1.38.0): looking at the Export's progress fails twice with a 502: asked again, the run finishes. restart: the server had
+  // restarted and dropped the Export (G9 T2 S03, 22 Dec 2026): said in words, never shown as exported
+  if (process.env.EXPORT502) {
+    const text = log.join('\n') + ' ' + out.status + ' ' + (failed || ''), said = /server restarted before the Export finished, so nothing was published/.test(text);
+    const g = export502 !== 2 ? `${export502} looks failed, expected 2` : process.env.EXPORT502 === 'restart' ? (!said ? 'the restart is not explained' : /Export finished and published/.test(text) ? 'shown as exported' : '') : failed ? `stopped at ${failed}` : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
+    console.log(g ? `FAIL busy export: ${g}` : `PASS busy export (${process.env.EXPORT502})`);
+    process.exitCode = g ? 1 : 0;
+  }
+  // READ502 (v1.38.0): the session's read fails twice with a 502 once the slides are in: asked again, the run finishes, nothing twice
+  if (process.env.READ502) {
+    const n = (sess.items || []).map(x => x.slideId || x.questionId), g = read502 !== 2 ? `${read502} reads failed, expected 2` : failed ? `stopped at ${failed}` : new Set(n).size !== n.length ? 'an item is in the session twice' : !/^done/i.test(out.status) ? `final status ${out.status}` : '';
+    console.log(g ? `FAIL busy read: ${g}` : 'PASS busy read: a 502 on reading the session is asked again, the run finishes');
     if (g) process.exitCode = 1;
   }
   // deck-bold.pptx (v1.37.0): grades 1–3 build bold as the Session tool's Blue (HTML and code); other grades keep bold

@@ -113,9 +113,9 @@ L.D = 'hello';
   const waitFor = async (cond, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (cond()) return true; await pause(10); } return !!cond(); };
   // a read is running while "Read decks again" is disabled; wait a little (the paste read starts one tick later), then until it ends
   const idle = async () => { await pause(40); await waitFor(() => q('#bt-read') && !q('#bt-read').disabled); await pause(20); };
-  const rows = () => qa('#bt-table tr[data-k]');
-  const rowText = k => { const r = q(`#bt-table tr[data-k="${k}"]`); return r ? r.textContent.replace(/\s+/g, ' ') : ''; };
-  const flagOf = k => { const r = q(`#bt-table tr[data-k="${k}"]`); return r ? qa(`#bt-table tr[data-k="${k}"] .bt-flag`).map(x => x.textContent).join(' | ') : ''; };
+  const rows = () => qa('#bt-table [data-k]');
+  const rowText = k => { const r = q(`#bt-table [data-k="${k}"]`); return r ? r.textContent.replace(/\s+/g, ' ') : ''; };
+  const flagOf = k => { const r = q(`#bt-table [data-k="${k}"]`); return r ? qa(`#bt-table [data-k="${k}"] .bt-flag`).map(x => x.textContent).join(' | ') : ''; };
   const box = () => q('#bt-links');
   const paste = text => { box().value = text; box().dispatchEvent(new w.Event('paste', { bubbles: true })); };
   const change = text => { box().value = text; box().dispatchEvent(new w.Event('change', { bubbles: true })); };
@@ -166,7 +166,7 @@ L.D = 'hello';
     const a = rowText(1), b = rowText(2);
     ok(a.includes('EG_G04_T1_English_S21_Regular') && a.includes(SID_A), 'row 1: deck name and session ID from the title slide', a);
     ok(a.includes('G4 / 1'), 'row 1: grade / term from the Session tool (a row read works after the earlier Stop)', a);
-    ok(q('#bt-table tr[data-k="1"] .bt-slides').textContent.trim() === String(NSL) && q('#bt-table tr[data-k="1"] .bt-qs').textContent.trim() === String(QIDS.length), 'row 1: slide and question counts as plan() counts them', [q('#bt-table tr[data-k="1"] .bt-slides').textContent, q('#bt-table tr[data-k="1"] .bt-qs').textContent]);
+    ok(q('#bt-table [data-k="1"] .bt-slides').textContent.trim() === String(NSL) && q('#bt-table [data-k="1"] .bt-qs').textContent.trim() === String(QIDS.length), 'row 1: slide and question counts as plan() counts them', [q('#bt-table [data-k="1"] .bt-slides').textContent, q('#bt-table [data-k="1"] .bt-qs').textContent]);
     ok(b.includes('EG_G04_T1_English_S22_Regular') && b.includes(SID_B) && b.includes('G4 / 1'), 'row 2: its own deck name, session ID and grade / term', b);
     ok(!flagOf(1) && !flagOf(2), 'rows 1 and 2 have no flag', [flagOf(1), flagOf(2)]);
     ok(/no session ID/.test(flagOf(3)), 'row 3 (no metasession_id): flagged “no session ID”', flagOf(3));
@@ -226,13 +226,13 @@ L.D = 'hello';
   /* ---------- 7. draft per row and its choices (D-11, D-12) ---------- */
   await step('draft rows', async () => {
     paste([L.A, L.P, L.F, L.BUILT].join('\n')); await idle();
-    const dr = k => { const c = q(`#bt-table tr[data-k="${k}"] .bt-draft`); return c ? c.textContent.trim() : ''; };
-    const opts = k => qa(`#bt-table tr[data-k="${k}"] select.bt-choice option`).map(o => o.value);
-    const chosen = k => { const s = q(`#bt-table tr[data-k="${k}"] select.bt-choice`); return s ? s.value : null; };
-    ok(dr(1) === 'Draft: none' && !q('#bt-table tr[data-k="1"] select.bt-choice'), 'draft: session with no draft (404) → “Draft: none”, no choice', dr(1));
+    const dr = k => { const c = q(`#bt-table [data-k="${k}"] .bt-draft`); return c ? c.textContent.trim() : ''; };
+    const opts = k => qa(`#bt-table [data-k="${k}"] select.bt-choice option`).map(o => o.value);
+    const chosen = k => { const s = q(`#bt-table [data-k="${k}"] select.bt-choice`); return s ? s.value : null; };
+    ok(dr(1) === 'Draft: none' && !q('#bt-table [data-k="1"] select.bt-choice'), 'draft: session with no draft (404) → “Draft: none”, no choice', dr(1));
     ok(dr(2).startsWith(`Draft: part-built 2/${NSL} slides, 1/${QIDS.length} questions`), 'draft: session with 2 slides and 1 question of this deck → part-built 2/N, 1/Q', dr(2));
     ok(opts(2).join() === 'skip,continue,clear' && chosen(2) === 'skip', 'draft from this deck: choice Skip (selected), Continue, Clear & rebuild', [opts(2), chosen(2)]);
-    ok(qa('#bt-table tr[data-k="2"] select.bt-choice option').map(o => o.textContent).join('|') === 'Skip|Continue|Clear & rebuild', 'draft choice labels: Skip, Continue, Clear & rebuild');
+    ok(qa('#bt-table [data-k="2"] select.bt-choice option').map(o => o.textContent).join('|') === 'Skip|Continue|Clear & rebuild', 'draft choice labels: Skip, Continue, Clear & rebuild');
     ok(/^Draft: from something else/.test(dr(3)) && /exported/.test(dr(3)), 'draft: a question not in the deck → “from something else”, exported shown', dr(3));
     ok(opts(3).join() === 'skip,clear' && chosen(3) === 'skip', 'draft from something else: choice Skip (selected) and Clear & rebuild only (no Continue)', [opts(3), chosen(3)]);
     ok(dr(4).startsWith(`Draft: built ${NSL}/${NSL} slides, ${QIDS.length}/${QIDS.length} questions`) && opts(4).join() === 'skip,continue,clear', 'draft: every slide and question in → built, same choices', dr(4));
@@ -242,7 +242,7 @@ L.D = 'hello';
     ok(by(SID_F).draft && by(SID_F).draft.kind === 'other' && by(SID_BUILT).draft && by(SID_BUILT).draft.kind === 'built', 'selection(): draft kinds other and built', s.map(e => e.draft && e.draft.kind));
     // choosing Clear & rebuild only marks the row: nothing is sent
     const n = calls.length;
-    for (const k of [2, 3]) { const se = q(`#bt-table tr[data-k="${k}"] select.bt-choice`); se.value = 'clear'; se.dispatchEvent(new w.Event('change', { bubbles: true })); }
+    for (const k of [2, 3]) { const se = q(`#bt-table [data-k="${k}"] select.bt-choice`); se.value = 'clear'; se.dispatchEvent(new w.Event('change', { bubbles: true })); }
     await pause(50);
     ok(by(SID_P).choice === 'clear' && by(SID_F).choice === 'clear', 'choice Clear & rebuild is kept in selection()', [by(SID_P).choice, by(SID_F).choice]);
     ok(calls.length === n, 'choosing Clear & rebuild sends nothing', calls.slice(n));
@@ -398,8 +398,8 @@ L.D = 'hello';
     ok(gfx().length === 8 && !calls.slice(mark).some(c => /^POST/.test(c)), 'removing pasted links removes their rows, no writes');
     records[SID_P] = {deck:L.P, deckName:'Waiting', graphicSent:1, at:Date.now()}; save();
     paste([L.P,L.BUILT].join('\n')); await idle();
-    const choices = k => qa('#bt-table tr[data-k="'+k+'"] option').map(x => x.value).join();
-    ok(choices(1)==='skip,clear' && choices(2)==='skip,continue,clear' && rows()[0].textContent.includes('Finish it with Continue batch above.'),'waiting deck for Build all excludes Continue only for waiting draft');
+    const choices = k => qa('#bt-table [data-k="'+k+'"] option').map(x => x.value).join();
+    ok(choices(1)==='skip,clear' && choices(2)==='skip,continue,clear' && rows()[0].textContent.includes('Finish it with Continue batch below.'),'waiting deck for Build all excludes Continue only for waiting draft');
     q('#bt-read').click(); await idle();
     ok(choices(1)==='skip,clear','waiting restriction survives reread');
     q('#bt-gfx-read').click();
@@ -593,14 +593,14 @@ async function checkAll() {
   const topLog = R.getElementById('d2m-log').innerHTML, topD2m = w.__d2m;
   R.getElementById('d2m-batch').click();
   const box = q('#bt-links'); box.value = [LA, LR, LC].join('\n'); box.dispatchEvent(new w.Event('paste', { bubbles: true }));
-  await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && qa('#bt-table tr[data-k]').length === 3, 20000);
+  await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && qa('#bt-table [data-k]').length === 3, 20000);
   const sel = () => (w.__d2mBatch && w.__d2mBatch.selection ? w.__d2mBatch.selection() : []);
   ok(sel().map(e => e.buildable).join() === 'true,true,false', 'Check all set-up: rows A and R buildable, row C (no session ID) flagged', sel().map(e => e.buildable));
   const chk = () => q('#bt-check');
   if (!chk()) { ok(false, 'the batch page has a “Check all” button (#bt-check); the Check all cases are skipped'); return; }
   ok(/Check all/.test(chk().textContent) && !chk().disabled, 'the batch page has an enabled “Check all” button', chk().textContent);
-  const status = k => { const s = q(`#bt-table tr[data-k="${k}"] .bt-status`); return s ? s.textContent.trim() : ''; };
-  const issues = k => qa(`#bt-table tr[data-k="${k}"] .bt-issue`).map(x => x.textContent.trim());
+  const status = k => { const s = q(`#bt-table [data-k="${k}"] .bt-status`); return s ? s.textContent.trim() : ''; };
+  const issues = k => qa(`#bt-table [data-k="${k}"] .bt-issue`).map(x => x.textContent.trim());
   const frames = () => [...w.document.querySelectorAll('iframe')].filter(f => /^d2m-deck-/.test(f.name));
   const frameRoot = f => { const h = f.contentDocument && f.contentDocument.getElementById('d2m-host'); return h ? h.shadowRoot : null; };
   const running = () => frames().filter(f => { const r = frameRoot(f), s = r && r.getElementById('d2m-stop'); return s && !s.disabled; }).length;
@@ -620,7 +620,7 @@ async function checkAll() {
   ok(status(1).startsWith('Ready'), 'row A (deck.pptx): Ready', status(1));
   ok(status(2) === 'Issues', 'row R (the deck-report copy): Issues', status(2));
   const slidesIn = issues(2).flatMap(t => ((t.match(/^Slides? ([\d, ]+):/) || [])[1] || '').split(/,\s*/).filter(Boolean));
-  ok(['9', '10', '11'].every(n => slidesIn.includes(n)) && issues(2).every(t => t.length <= 120), 'row R: one short line per problem, with slides 9, 10 and 11', issues(2));
+  ok(['9', '10', '11'].every(n => slidesIn.includes(n)) && issues(2).every(t => !/…/.test(t)), 'row R: one line per problem in full (v1.38.0: nothing cut), with slides 9, 10 and 11', issues(2));
   ok(reportIs(reportRows(f2.contentWindow)), 'row R: the frame\'s report rows are exactly run-all.sh\'s EXPECT_REPORT rows (no extra row)', reportRows(f2.contentWindow));
   ok(!injectsNoBridge.length, 'no bridge on the page: Check all asks for no frame-inject (the frames get the engine another way)', injectsNoBridge);
   ok(!frames().some(f => f.name === 'd2m-deck-3') && /Not checked/.test(status(3)), 'row C (flagged): no frame, its Check cell says it was not checked', status(3));
@@ -645,8 +645,8 @@ async function checkAll() {
     { frameOnly: [...fa.inOrder, ...fa.gets].filter(c => ![...sa.inOrder, ...sa.gets].includes(c)), soloOnly: [...sa.inOrder, ...sa.gets].filter(c => ![...fa.inOrder, ...fa.gets].includes(c)), n: [fa.inOrder.length + fa.gets.length, sa.inOrder.length + sa.gets.length] });
 
   /* ---------- build anyway, selection() (D-07, D-16) ---------- */
-  const tick = () => q('#bt-table tr[data-k="2"] input.bt-anyway');
-  ok(!!tick() && tick().checked === false && !q('#bt-table tr[data-k="1"] input.bt-anyway') && !q('#bt-table tr[data-k="3"] input.bt-anyway'), '[T3] the Issues row has an unticked “build anyway” tick; the Ready and flagged rows have none');
+  const tick = () => q('#bt-table [data-k="2"] input.bt-anyway');
+  ok(!!tick() && tick().checked === false && !q('#bt-table [data-k="1"] input.bt-anyway') && !q('#bt-table [data-k="3"] input.bt-anyway'), '[T3] the Issues row has an unticked “build anyway” tick; the Ready and flagged rows have none');
   if (tick()) { tick().checked = true; tick().dispatchEvent(new w.Event('change', { bubbles: true })); }
   const s2 = sel().find(e => e.sid === P2.SID_R) || {}, s1 = sel().find(e => e.sid === P2.SID_A) || {};
   ok(s2.anyway === true && s1.anyway === false, '[T3] ticking “build anyway” shows in selection() (anyway true)', [s1.anyway, s2.anyway]);
@@ -654,7 +654,7 @@ async function checkAll() {
 
   /* ---------- Re-check one row (D-09) ---------- */
   const f2log = frameRoot(f2).getElementById('d2m-log').innerHTML, n1 = (frameCalls['d2m-deck-1'] || []).length, exA = exportsOf(ID.A);
-  const re1 = q('#bt-table tr[data-k="1"] .bt-recheck');
+  const re1 = q('#bt-table [data-k="1"] .bt-recheck');
   ok(!!re1 && !re1.disabled, 'row A has an enabled Re-check');
   if (re1) {
     re1.click();
@@ -665,20 +665,20 @@ async function checkAll() {
     ok(frameRoot(f2).getElementById('d2m-log').innerHTML === f2log && frames().length === 2 && frames()[0] === f1, 'Re-check runs only that deck (frame 2 untouched, no new frame)');
   }
 
-  const details = q('#bt-table tr[data-k="2"] .bt-details');
-  ok(!!details, 'checked deck offers Check details');
-  if (details) {
-    details.click();
-    const view = q('section[aria-label="Check details"]');
-    ok(view && view.textContent.includes('Unknown tag @GUILDELINES') && view.textContent.includes('Did you mean @GUIDELINES') &&
-      view.querySelector('details:last-child').textContent.includes('Dry run finished.'), 'details include the full writer issue, suggested fix and check log');
-    ok(view.querySelector('article strong[data-kind="warning"]') && !view.querySelector('details')?.open,
-      'writer warnings keep warning severity and passing checks start collapsed');
-    view.querySelector('button').click();
-    ok(!q('section[aria-label="Check details"]') && !q('.win').hidden && status(2) === 'Issues', 'Back to batch restores the existing table');
-  }
+  // v1.38.0: the picked deck's pane shows everything (it was a separate Check details view)
+  const card = k => q(`#bt-list [data-pick="${k}"]`), pane = k => q(`#bt-table section[data-k="${k}"]`);
+  ok(card(1) && card(2) && !pane(1).hidden && pane(2).hidden && card(1).hasAttribute('aria-current'), 'the first deck is picked, the others\' panes are hidden');
+  ok((/(\d+) issues?/.exec(card(2).querySelector('.bt-cs').textContent) || [])[1] === String(pane(2).querySelectorAll('.bt-issue').length), 'the list counts the same issues as the pane', [card(2).textContent, pane(2).querySelectorAll('.bt-issue').length]);
+  card(2).click();
+  ok(pane(1).hidden && !pane(2).hidden && card(2).hasAttribute('aria-current'), 'a click on a deck shows its pane');
+  ok(pane(2).textContent.includes('Unknown tag @GUILDELINES') && pane(2).textContent.includes('Did you mean @GUIDELINES') && issues(2).every(t => /^(Slide \d+|Whole deck):/.test(t)), 'the pane has every issue in full, with its slide and what to do', issues(2));
+  ok(!pane(2).querySelector('[data-fold="passed"]')?.open, 'passing checks start folded');
+  const logBox = pane(2).querySelector('[data-fold="log"]');
+  logBox.open = true; await pause(30);
+  ok(pane(2).querySelector('.bt-log').textContent.includes('Dry run finished.'), 'the full log is in the pane');
+  const evil = pane(2).querySelector('.bt-log script, .bt-issue script'); ok(!evil, 'log and issues are text, never markup');
   /* ---------- Show / Hide (D-02) ---------- */
-  const show = k => q(`#bt-table tr[data-k="${k}"] .bt-show`);
+  const show = k => q(`#bt-table [data-k="${k}"] .bt-show`);
   ok(!!show(2) && show(2).textContent.trim() === 'Show', '[T3] row R has a Show link', show(2) && show(2).textContent);
   if (show(2)) {
     show(2).click();
@@ -691,7 +691,7 @@ async function checkAll() {
   if (q('#bt-back')) q('#bt-back').click();
   R.getElementById('d2m-batch').click();
   ok(status(1).startsWith('Ready') && status(2) === 'Issues' && issues(2).length > 0, '[T3] reopen: the table still shows the verdicts', [status(1), status(2)]);
-  const re1b = q('#bt-table tr[data-k="1"] .bt-recheck'), n1b = (frameCalls['d2m-deck-1'] || []).length;
+  const re1b = q('#bt-table [data-k="1"] .bt-recheck'), n1b = (frameCalls['d2m-deck-1'] || []).length;
   if (re1b) { re1b.click(); await waitUntil(() => !done(1), 2000); await waitUntil(() => done(1) && chk() && !chk().disabled, 60000); }
   ok(!!re1b && (frameCalls['d2m-deck-1'] || []).length > n1b && status(1).startsWith('Ready') && frames().filter(f => f.name === 'd2m-deck-1').length === 1 && frames()[0] === f1 && f1.isConnected,
     '[T3] reopen: Re-check works on the same frame element (no new d2m-deck-1)', [frames().map(f => f.name), status(1)]);
@@ -703,7 +703,7 @@ async function checkAll() {
   if (show(2)) show(2).click();  // a frame on screen when Read decks again is pressed
   const shownBefore = f2.style.left !== '-3000px';
   q('#bt-read').click();
-  await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && qa('#bt-table tr[data-k]').length === 3, 20000);
+  await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && qa('#bt-table [data-k]').length === 3, 20000);
   ok(shownBefore && frames().length === 0 && !f2.isConnected, 'WR-01: Read decks again on the same list removes the old frames (the one on screen too)', { shownBefore, frames: frames().map(f => f.name), f2: f2.isConnected });
   chk().click();
   { const t1 = Date.now(); while (Date.now() - t1 < 120000) { if (Date.now() - t1 > 300 && done(1) && done(2) && chk() && !chk().disabled) break; await pause(5); } }
@@ -750,9 +750,9 @@ async function delivery() {
     const R = pg.R, q = s => R.querySelector(s);
     R.getElementById('d2m-batch').click();
     const box = q('#bt-links'); box.value = links.join('\n'); box.dispatchEvent(new pg.w.Event('paste', { bubbles: true }));
-    await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && R.querySelectorAll('#bt-table tr[data-k]').length === links.length, 20000);
-    const status = k => { const s = q(`#bt-table tr[data-k="${k}"] .bt-status`); return s ? s.textContent.trim() : ''; };
-    const issues = k => [...R.querySelectorAll(`#bt-table tr[data-k="${k}"] .bt-issue`)].map(x => x.textContent.trim());
+    await pause(40); await waitUntil(() => q('#bt-read') && !q('#bt-read').disabled && R.querySelectorAll('#bt-table [data-k]').length === links.length, 20000);
+    const status = k => { const s = q(`#bt-table [data-k="${k}"] .bt-status`); return s ? s.textContent.trim() : ''; };
+    const issues = k => [...R.querySelectorAll(`#bt-table [data-k="${k}"] .bt-issue`)].map(x => x.textContent.trim());
     const idle = () => q('#bt-check') && !q('#bt-check').disabled;
     const checkAllNow = async ks => { q('#bt-check').click(); await pause(300); await waitUntil(() => ks.every(k => /^(Ready|Issues)/.test(status(k))) && idle(), 120000); };
     const frames = () => [...pg.w.document.querySelectorAll('iframe')].filter(f => /^d2m-deck-/.test(f.name));
@@ -768,7 +768,7 @@ async function delivery() {
     ok(JSON.stringify(inj) === JSON.stringify(['frame-inject d2m-deck-1', 'frame-inject d2m-deck-2']), 'extension: Check all asks the bridge for frame-inject once per new frame, by its name d2m-deck-<k>', inj);
     ok(b.frames().length === 2 && b.frames().every(f => f.getAttribute('src') === FRAME_SRC), `extension: the frames load ${FRAME_SRC}`, b.frames().map(f => f.getAttribute('src')));
     ok(b.status(1).startsWith('Ready') && b.status(2) === 'Issues' && !b.issues(2).some(t => /did not start/.test(t)), 'extension: the engine put in by frame-inject runs each deck\'s Dry run (row A Ready, row R Issues)', [b.status(1), b.status(2), b.issues(2)]);
-    const re = b.q('#bt-table tr[data-k="1"] .bt-recheck');
+    const re = b.q('#bt-table [data-k="1"] .bt-recheck');
     if (re) { re.click(); await waitUntil(() => !/^(Ready|Issues)/.test(b.status(1)), 2000); await waitUntil(() => /^(Ready|Issues)/.test(b.status(1)) && b.idle(), 60000); }
     const inj2 = asked.filter(x => /^frame-inject/.test(x));
     ok(!!re && inj2.length === 2 && b.status(1).startsWith('Ready'), 'extension: Re-check uses the frame it has, no second frame-inject', [inj2, b.status(1)]);
