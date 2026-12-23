@@ -85,6 +85,8 @@ DECK=deck-update.pptx UPD_TYPE=1 node tools/deck-to-mt/extension-tests/test-run.
 FIX_OPEN=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Export waits for a question fixed in the preview (v1.41.0)
 FIX_LATE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # a fix comes into the session while Export is asked: readiness is checked again (v1.41.0)
 TOOL_FILE=main TOOL_RELEASE=999.abcdef12 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # the Session tool runs a newer release than the editing window's copy: the panel says so (v1.41.1)
+node tools/deck-to-mt/extension-tests/test-local-build.js tools/deck-to-mt/extension   # the panel's side of the helper on this PC: what runs off a slide, a question's files
+node --test tools/deck-to-mt/helper/test/   # the helper itself (needs: cd tools/deck-to-mt/helper && npm ci; TeX, Nagwa's class files and Chrome on this computer)
 node tools/deck-to-mt/extension-tests/test-layout-edit.js tools/deck-to-mt/extension   # Check & edit slides: a layout slide's texts typed in place, its pictures resized together (v1.39.0)
 node tools/deck-to-mt/extension-tests/test-change-picture.js tools/deck-to-mt/extension   # Change picture on layout, block and free slides, against a server that renames files as the real one does (v1.39.0)
 DECK=deck-blank-lines.pptx node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # empty lines between paragraphs kept as space, dropped at the start and end of a box (v1.34.5)

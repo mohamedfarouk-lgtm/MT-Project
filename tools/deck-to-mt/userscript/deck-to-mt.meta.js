@@ -13,6 +13,7 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_openInTab
+// @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @connect      docs.google.com
 // @connect      googleusercontent.com
@@ -20,6 +21,10 @@
 // @connect      script.googleusercontent.com
 // @connect      raw.githubusercontent.com
 // @connect      images.nagwa.com
+// @connect      self
+// @connect      127.0.0.1
+// @connect      classes-resources.nagwa.com
+// @connect      session-authoring-tool-assets.nagwa.com
 // @updateURL    https://raw.githubusercontent.com/mohamedfarouk-lgtm/MT-Project/main/tools/deck-to-mt/userscript/deck-to-mt.meta.js
 // @downloadURL  https://raw.githubusercontent.com/mohamedfarouk-lgtm/MT-Project/main/tools/deck-to-mt/userscript/deck-to-mt.user.js
 // @run-at       document-idle

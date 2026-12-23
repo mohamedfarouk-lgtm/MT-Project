@@ -20,3 +20,7 @@ Thumbs.db
 tools/mt-validation/data/temp/
 # The 65 MB real MT package is too big for Git; keep it on Drive (the two small packages in issue/ are enough for the tests)
 tools/mt-validation/data/input/212124826357_mt.zip
+
+# --- Nagwa class files and fonts: never in this project (the team installs from a public link) ---
+nagwa-latex-cls-main/
+nagwa-latex-cls-main.zip

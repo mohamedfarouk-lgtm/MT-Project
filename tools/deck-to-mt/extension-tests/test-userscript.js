@@ -33,11 +33,14 @@ function install(w, google, version = '0.1', before = null) {
   }, 1);
   w.postMessage = (data) => setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
   w.open = u => { w.opened = u; };
+  w.GM_registerMenuCommand = (name, f) => { (w.menu ||= {})[name] = f; };
   if (before) before(w);
   w.eval(src);
   const ask = (type, data) => new Promise(res => {
-    const on = e => { if (e.data && e.data.__d2m === type + '-result') { w.removeEventListener('message', on); res(e.data); } };
+    const on = e => { if (e.data && e.data.__d2m === type + '-result' && e.data.id === 'X') {  // the panel takes only the answer to its own message
+      w.removeEventListener('message', on); res(e.data); } };
     w.addEventListener('message', on); w.postMessage({ __d2m: type, id: 'X', ...data });
+    if (/^(helper-|picture-file|question-file)/.test(type)) setTimeout(() => res({ ok: false, error: 'no answer' }), 1000);  // a script without these calls never answers
   });
   return { w, seen, ask };
 }
@@ -137,6 +140,45 @@ function framePage(url, name, google, version = '0.1', nested = false) {
   { const p = page(SAT, pptx, '9.9'); await wait(20); const u = p.w.document.querySelector('#d2m-launcher').shadowRoot.querySelector('#u');
     ok('newer version on GitHub → "Update to v9.9" button', !u.hidden && /9\.9/.test(u.textContent) && p.w.document.documentElement.dataset.d2mUpdate === '9.9');
     u.click(); ok('Update opens the install link (Tampermonkey shows Update)', /deck-to-mt\.user\.js$/.test(p.w.opened || '')); }
+  /* ---------- the helper on this PC (Build on this PC) ---------- */
+  { const HELP = 'http://127.0.0.1:47615', CODE = 'ABCD2345', KEY = 'd2m-helper-code', J = 'content-type: application/json\r\n';
+    const json = (o, status = 200) => ({ status, responseHeaders: J, responseText: JSON.stringify(o) }), heard = [];
+    const helper = o => { heard.push({ url: o.url, method: o.method, code: (o.headers || {})['X-D2M-Code'], data: o.data }); return (o.headers || {})['X-D2M-Code'] === CODE ? json({ ok: true, helper: '0.1.0', pdf: 'UERG' }) : json({ ok: false, error: 'wrong code' }, 401); };
+    let p = page(SAT, helper); delete store[KEY];
+    let r = await p.ask('helper-compile', { job: { id: '1' } }); ok('helper: no code yet → "Connect the helper first", nothing sent', !r.ok && /Connect the helper/.test(r.error) && !heard.length);
+    const menu = Object.keys(p.w.menu || {}).find(k => /connect the helper on this PC/.test(k)), says = []; ok('helper: a menu command to connect it', !!menu);
+    const pair = async typed => { says.length = 0; p.w.prompt = () => typed; p.w.alert = t => says.push(t); if (menu) await p.w.menu[menu](); return says.join(); };
+    ok('helper: a wrong code is not kept', /not right/.test(await pair('ABCD2346')) && !store[KEY]); ok('helper: no code typed → nothing', await pair(null) === '' && !store[KEY]);
+    heard.length = 0; ok('helper: something that is not a code is not even sent', /8 letters/.test(await pair('hello')) && !heard.length && !store[KEY]);
+    ok('helper: the right code, typed in small letters with a space → kept', /connected/i.test(await pair(' abcd 2345 ')) && store[KEY] === CODE);
+    heard.length = 0; r = await p.ask('helper-compile', { job: { id: '123456789012', tex: 'x' }, url: 'https://evil.example', code: 'ZZZZ9999' });
+    ok('helper: compile goes to the helper with the kept code; an address or code from the page is not used', r.ok && r.pdf === 'UERG' && heard.length === 1 && heard[0].url === HELP + '/compile' && heard[0].method === 'POST' && heard[0].code === CODE && heard[0].data === JSON.stringify({ id: '123456789012', tex: 'x' }));
+    const st = await p.ask('helper-status', {}), qd = await p.ask('helper-question', { job: { url: 'https://x' } });
+    ok('helper: status and question', st.ok && qd.ok && heard[1].url === HELP + '/status' && heard[1].method === 'GET' && heard[2].url === HELP + '/question');
+    ok('helper: no answer to the page has the code', ![r, st, qd].some(x => JSON.stringify(x).includes(CODE)) && !p.w.document.documentElement.outerHTML.includes(CODE));
+    heard.length = 0; r = await p.ask('helper-compile', { job: { tex: 'x'.repeat(61e6) } }); ok('helper: over 60 MB is not sent (Tampermonkey would answer nothing any more)', !r.ok && /too big/.test(r.error) && !heard.length);
+    store[KEY] = 'OLDC2345'; r = await p.ask('helper-status', {}); ok('helper: another code since → says to connect again', !r.ok && /code is not right/i.test(r.error) && /connect the helper/i.test(r.error)); store[KEY] = CODE;
+    p = page(SAT, () => ({ error: 'refused' })); r = await p.ask('helper-status', {}); ok('helper: off → "The helper is not running"', !r.ok && /The helper is not running/.test(r.error));
+    p = page(SAT, () => html()); r = await p.ask('helper-status', {}); ok('helper: another program on its port → not taken as the helper', !r.ok && /not running|another program/.test(r.error));
+    p = page(SAT, () => json({ ok: false, error: 'too big' }, 413)); r = await p.ask('helper-compile', { job: {} }); ok('helper: its own error comes back', !r.ok && /too big/.test(r.error));
+    heard.length = 0; p = page('https://qms.nagwa.com/jobs', helper); ok('helper: not answered on QMS, no menu there', await Promise.race([p.ask('helper-status', {}), wait(80).then(() => null)]) === null && !heard.length && !Object.keys(p.w.menu || {}).length);
+    ok('helper: only the helper of this computer may be reached', /@connect\s+127\.0\.0\.1\n/.test(src) && !/@connect\s+(\*|localhost)/.test(src)); }
+  { const jpg = new Uint8Array([255, 216, 255, 224, 1, 2]).buffer, pngB = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer, bin = b => ({ status: 200, responseHeaders: 'content-type: binary/octet-stream\r\n', response: b }), no = { status: 403, responseHeaders: '', response: new ArrayBuffer(0) };
+    let p = page(SAT, o => /\.jpg$/.test(o.url) ? bin(jpg) : no), r = await p.ask('picture-file', { picture: '212178282703' });
+    ok('photo: {id}.jpg from images.nagwa.com, no sign-in sent', r.ok && r.ext === 'jpg' && r.bytes.byteLength === 6 && p.seen.filter(u => /images/.test(u)).join() === 'https://images.nagwa.com/212178282703.jpg');
+    p = page(SAT, o => /\.png$/.test(o.url) ? bin(pngB) : no); r = await p.ask('picture-file', { picture: '212178282703' }); ok('photo: .jpg refused, then .png', r.ok && r.ext === 'png');
+    p = page(SAT, () => no); r = await p.ask('picture-file', { picture: '212178282703' }); ok('photo: not there → says so with the ID', !r.ok && /212178282703/.test(r.error) && p.seen.filter(u => /images/.test(u)).length === 3);
+    p = page(SAT, () => html()); r = await p.ask('picture-file', { picture: '212178282703' }); ok('photo: a web page is not a picture', !r.ok && !r.bytes);
+    p = page(SAT, () => ({ status: 500, responseHeaders: '' })); r = await p.ask('picture-file', { picture: '212178282703' }); ok('photo: a server error is not "not there"', !r.ok && /500/.test(r.error));
+    p = page(SAT, () => bin(jpg)); for (const id of ['../x', '12', '', undefined]) { r = await p.ask('picture-file', { picture: id }); ok(`photo: ID ${id} refused`, !r.ok && !p.seen.some(u => /images/.test(u))); } }
+  { const T = 'https://content-tools.nagwa.com/session-authoring-tool/api/', good = [T + 'nagwa-questions-engine/assets/index-CTw7lI5V.js', T + 'questions/543190157023/v/60cd0ffa05e6/assets/543190157023_01.png', T + 'questions/814148052614.01/v/92a12fb3b2aa/assets/814148052614_01.mp3',
+      'https://classes-resources.nagwa.com/engines/unzipped/nagwa_questions_engine/assets/a-b_1.woff2', 'https://session-authoring-tool-assets.nagwa.com/cdn/public/question-assets/1/2/x.png'];
+    const bad = ['http://content-tools.nagwa.com/session-authoring-tool/api/nagwa-questions-engine/assets/a.js', T + 'new-session?session_id=1', T + 'nagwa-questions-engine/assets/../../new-session', T + 'questions/543190157023/preview', 'https://evil.example/engines/a.js', 'https://classes-resources.nagwa.com.evil.example/engines/a.js', 'https://classes-resources.nagwa.com/engines/%2e%2e/a', T + 'nagwa-questions-engine/assets/a.js?x=1', 'file:///etc/hosts', '', undefined];
+    let p = page(SAT, () => ({ status: 200, responseHeaders: 'content-type: font/woff2; x\r\n', response: new ArrayBuffer(5) })), all = [];
+    for (const url of good) all.push(await p.ask('question-file', { url })); ok('question file: the engine\'s and the questions\' own files', all.every(r => r.ok && r.type === 'font/woff2' && r.bytes.byteLength === 5));
+    const n = p.seen.length; all = []; for (const url of bad) all.push(await p.ask('question-file', { url })); ok('question file: any other address → not allowed, nothing asked', all.every(r => !r.ok && /not allowed/.test(r.error)) && p.seen.length === n);
+    p = page(SAT, () => html()); let r = await p.ask('question-file', { url: good[0] }); ok('question file: a sign-in page is not a file', !r.ok && !r.bytes);
+    p = page(SAT, () => ({ status: 404, responseHeaders: '' })); r = await p.ask('question-file', { url: good[1] }); ok('question file: 404 → an error', !r.ok && /404/.test(r.error)); }
   /* ---------- publishing a QMS update job (moves / updates) ---------- */
   const JOB = '257557f8-fada-4f24-9e86-fc45f50c2d12', JOBURL = `https://qms.nagwa.com/questions/update/questions/${JOB}`;
   const card = (id, label = 'Publish') => `<div class="question-card"><h3 class="question-card__title">Question <span class="question-card__id">(${id})</span></h3><button class="question-card__publish-btn"><span>${label}</span></button></div>`;

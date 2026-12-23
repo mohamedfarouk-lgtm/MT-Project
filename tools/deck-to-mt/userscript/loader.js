@@ -13,6 +13,7 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
 // @grant        GM_openInTab
+// @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @connect      docs.google.com
 // @connect      googleusercontent.com
@@ -20,6 +21,10 @@
 // @connect      script.googleusercontent.com
 // @connect      raw.githubusercontent.com
 // @connect      images.nagwa.com
+// @connect      self
+// @connect      127.0.0.1
+// @connect      classes-resources.nagwa.com
+// @connect      session-authoring-tool-assets.nagwa.com
 // @updateURL    __META_URL__
 // @downloadURL  __USER_URL__
 // @run-at       document-idle
@@ -31,7 +36,9 @@
  *  - Deck writer calls (only its /exec URL, only replace-question-ids);
  *  - checks GitHub for a newer version and shows “Update” (Tampermonkey also checks by itself about once a day);
  *  - publishes a move / update job in QMS when the person chose “publish it for me” in the panel (only that job's questions).
- * Nothing is stored and no keys are used.
+ *  - talks to the Deck → MT helper on this PC (127.0.0.1, slides → PDF, questions → pictures), and downloads photos and questions'
+ *    files for it. Its pairing code is typed once in Tampermonkey's menu and kept in Tampermonkey; the page never gets it.
+ * Nothing else is stored and no keys are used.
  */
 (function () {
   'use strict';
@@ -63,6 +70,52 @@
     if (!/svg/.test(header(r, 'content-type'))) return { ok: false, error: 'not an SVG' };
     const text = r.responseText || '';
     return text.length > 5e6 ? { ok: false, error: 'the SVG is too big' } : { ok: true, text };
+  }
+
+  /* ---------- the helper on this PC (tools/deck-to-mt/helper) ---------- */
+  const HELPER = 'http://127.0.0.1:47615', HELPER_CODE = 'd2m-helper-code', CONNECT = 'Tampermonkey menu → “Deck → MT: connect the helper on this PC”';
+  const HELPER_CALLS = { 'helper-status': ['GET', '/status', 20000], 'helper-compile': ['POST', '/compile', 15 * 60000], 'helper-question': ['POST', '/question', 10 * 60000] };  // a slide or question may wait for the ones before it
+  async function helperCall(type, job, code = GM_getValue(HELPER_CODE)) {
+    if (!code) return { ok: false, error: `Connect the helper first: ${CONNECT}.` };
+    const [method, at, timeout] = HELPER_CALLS[type], data = method === 'POST' ? JSON.stringify(job || {}) : undefined; let r, a = null;
+    if (data && data.length > 60e6) return { ok: false, error: 'This slide or question is too big for the helper (over 60 MB).' };  // over 64 MB Tampermonkey 5.5.1 answers nothing, and nothing after it
+    try { r = await gm({ method, url: HELPER + at, timeout, anonymous: true, headers: { 'X-D2M-Code': code, ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) }, ...(data ? { data } : {}) }); }
+    catch (e) { return { ok: false, error: /timed out/.test(e.message) ? 'The helper did not answer in time.' : 'The helper is not running on this PC.' }; }
+    try { a = JSON.parse(r.responseText); } catch { }
+    if (r.status === 401) return { ok: false, error: `The code is not right. Connect the helper again: ${CONNECT}.` };
+    if (!a || typeof a.ok !== 'boolean') return { ok: false, error: 'The helper is not running on this PC (another program answers in its place).' };
+    return a;
+  }
+  async function connectHelper() {
+    const typed = window.prompt('The code the Deck → MT helper on this PC shows (8 letters and numbers):'); if (!typed) return;
+    const code = typed.replace(/\s/g, '').toUpperCase();
+    if (!/^[A-HJKMNP-Z2-9]{8}$/.test(code)) return window.alert('That is not a helper code. It has 8 letters and numbers, without I, L, O, 0 and 1.');
+    const r = await helperCall('helper-status', null, code);
+    if (!r.ok) return window.alert(/code is not right/.test(r.error) ? 'The code is not right. Nothing was changed.' : r.error);
+    GM_setValue(HELPER_CODE, code); window.alert('Deck → MT is connected to the helper on this PC.');
+  }
+  // a library photo by its ID, as the file itself. The site calls every file "binary/octet-stream": its first bytes say what it is.
+  const FILE_MAX = 40e6;
+  async function pictureFile(id) {
+    if (!/^\d{12}$/.test(id || '')) return { ok: false, error: 'not a picture ID' };
+    for (const e of ['jpg', 'png', 'jpeg']) {
+      const r = await gm({ method: 'GET', url: `https://images.nagwa.com/${id}.${e}`, anonymous: true, responseType: 'arraybuffer', timeout: 120000 });
+      if (r.status === 403 || r.status === 404) continue;  // the site answers 403 for a file it doesn't have
+      if (r.status !== 200 || !r.response) return { ok: false, error: `picture ${id}: HTTP ${r.status}` };
+      const b = new Uint8Array(r.response), ext = b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF ? 'jpg' : b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 ? 'png' : '';
+      if (!ext) return { ok: false, error: `picture ${id}: the file is not a JPG or PNG` };
+      return b.length > FILE_MAX ? { ok: false, error: `picture ${id} is too big` } : { ok: true, bytes: r.response, ext };
+    }
+    return { ok: false, error: `picture ${id} is not on images.nagwa.com` };
+  }
+  // the files a question's preview uses: Nagwa's question engine, its fonts, the question's pictures and sounds
+  const QUESTION_FILE = /^https:\/\/(content-tools\.nagwa\.com\/session-authoring-tool\/api\/(nagwa-questions-engine|questions\/\d{12}(\.\d{1,2})?\/v\/\w+)\/assets|classes-resources\.nagwa\.com\/engines|session-authoring-tool-assets\.nagwa\.com\/cdn\/public\/question-assets)(\/[\w-][\w.-]*)+$/;
+  async function questionFile(url) {
+    if (!QUESTION_FILE.test(url || '')) return { ok: false, error: 'URL not allowed' };
+    const r = await gm({ method: 'GET', url, anonymous: !url.startsWith('https://content-tools.'), responseType: 'arraybuffer', timeout: 120000 }), type = header(r, 'content-type').split(';')[0].trim();
+    if (r.status !== 200 || !r.response) return { ok: false, error: `HTTP ${r.status}` };
+    if (!type || type === 'text/html') return { ok: false, error: 'a web page came instead of the file' };
+    return r.response.byteLength > FILE_MAX ? { ok: false, error: 'the file is too big' } : { ok: true, bytes: r.response, type };
   }
 
   // The quality team's approved skips (the skipping_validations sheet validate_mt.py reads): read only, this one fixed URL (v1.20)
@@ -244,14 +297,17 @@
   page.addEventListener('message', async e => {
     if ((e.source !== page && e.source !== window) || e.origin !== location.origin || !e.data) return;
     const { __d2m: type, id } = e.data;
-    if (type !== 'deck-fetch' && type !== 'writer-call' && type !== 'qms-publish' && type !== 'picture-fetch' && type !== 'skips-fetch' && type !== 'graphics-fetch') return;
-    if (type === 'qms-publish' && !onSat()) return;
+    const calls = { 'deck-fetch': d => deckFetch(d.url), 'writer-call': d => writerCall(d.url, d.payload), 'picture-fetch': d => pictureFetch(d.url), 'skips-fetch': () => skipsFetch(), 'graphics-fetch': d => graphicsFetch(d.tag),
+      ...(onSat() ? { 'qms-publish': d => qmsPublish(d.jobId, d.ids), 'picture-file': d => pictureFile(d.picture), 'question-file': d => questionFile(d.url), 'helper-status': () => helperCall('helper-status'),
+        'helper-compile': d => helperCall('helper-compile', d.job), 'helper-question': d => helperCall('helper-question', d.job) } : {}) };
+    if (typeof type !== 'string' || !Object.hasOwn(calls, type)) return;
     let res;
-    try { res = type === 'skips-fetch' ? await skipsFetch() : type === 'graphics-fetch' ? await graphicsFetch(e.data.tag) : type === 'deck-fetch' ? await deckFetch(e.data.url) : type === 'picture-fetch' ? await pictureFetch(e.data.url) : type === 'writer-call' ? await writerCall(e.data.url, e.data.payload) : await qmsPublish(e.data.jobId, e.data.ids); }
+    try { res = await calls[type](e.data); }
     catch (err) { res = { ok: false, error: String((err && err.message) || err) }; }
     page.postMessage({ __d2m: type + '-result', id, ...res }, location.origin);
   });
   if (onSat()) { root.dataset.d2mBridge = '1'; root.dataset.d2mPublish = '1'; }
+  if (onSat() && !DECK_FRAME) GM_registerMenuCommand('Deck → MT: connect the helper on this PC', connectHelper);
 
   /* ---------- the engine, put into the page on demand ---------- */
   const SAT_CODE = __SAT_CODE__;
