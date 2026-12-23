@@ -11,7 +11,7 @@
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom'));
 const JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip'));
-const moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [], audioGen = [], qatPastes = [];
+const updLater = {}, moveJobs = [], pendingJobs = {}, qmsTabs = [], QCONTENT = {}, qatLog = [], audioGen = [], qatPastes = [];
 
 const usIdx = process.argv.indexOf('--userscript'), userscript = usIdx > 0 ? path.resolve(process.argv[usIdx + 1]) : null;
 const extDir = path.resolve(userscript ? path.join(__dirname, '../extension') : (process.argv[2] || path.join(__dirname, '../extension')));
@@ -116,6 +116,7 @@ function route(method, p, body) {
 const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: userscript ? 'dangerously' : 'outside-only', pretendToBeVisual: true });  // the userscript puts the engine in with a <script>
 const w = dom.window;
 const GFX_NOTIFY = 'https://script.google.com/macros/s/AKfyGFXNOTIFY/exec', gfxWatches = [];
+if (process.env.FIX_OPEN) w.localStorage.setItem('d2m-fixes:' + SID, JSON.stringify({ 777788889999: { state: 'saved', content: { parts: [] }, before: { parts: [] } } }));
 if (process.env.GFX) w.localStorage.setItem('d2m-gfx-notify-url', GFX_NOTIFY);  // v1.34: Graphics notify set up in this browser
 // TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
 if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
@@ -166,6 +167,8 @@ w.fetch = async (input, init = {}) => {
       if (userscript) pendingJobs[jobId] = jsons;  // published later through the (simulated) QMS tab
       if (f.tool === 'update') jsons.forEach(j => { j.__update = true; });
       if (userscript) {} else if (!process.env.MOVE_UNPUBLISHED) jsons.forEach(j => { QS[j.question_id] = j.section_id; if (j.__update) QCONTENT[j.question_id] = j.content; });  // the person publishes the job in QMS
+      // UPD_TYPE=1 (v1.41.0): the update changes only the type: QMS still has the question with the same text and its old type
+      if (process.env.UPD_TYPE) for (const j of jsons) { updLater[j.question_id] = j.content; QCONTENT[j.question_id] = { ...j.content, parts: j.content.parts.map(p => ({ ...p, type: 'opinion' })) }; }
       return Response.json({ user_id: '1', original_filename: f.zipFile, job_type: 'update', job_id: jobId });
     }
     calls.push(`${method} JET${J} (not simulated)`); return new Response('{}', { status: 404 });
@@ -259,7 +262,7 @@ if (userscript) {
       w.postMessage({ __d2m: t + '-result', id: e.data.id, ...(ok ? { ok: true, text: OLD_SVG } : { ok: false, error: 'not simulated' }) });
     });
   }
-  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
 }
 
 /* ---------- a fake Questions Authoring Tool page (iframe): editor, section, Preview, Create JSON, Download ZIP ---------- */
@@ -362,10 +365,29 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     const go = btns.find(b => /^(Continue|I published|build anyway)/i.test(text(b)));
     const retry = btns.find(b => /^Retry/.test(text(b)));
     if (retry) { failed = text(retry); break; }
+    if (go && process.env.UPD_TYPE && /^I published/.test(text(go))) Object.assign(QCONTENT, JSON.parse(JSON.stringify(updLater)));
+    // FIX_OPEN=1 (v1.41.0): a question fixed in the preview and not sent; it is finished when Export asks again
+    if (go && process.env.FIX_OPEN && text(go) === 'Continue: export MT package' && checkpoints.includes(text(go))) w.localStorage.removeItem('d2m-fixes:' + SID);
+    // FIX_LATE=1 (v1.41.0): a fix comes into the session while Export is being asked
+    if (go && process.env.FIX_LATE && text(go) === 'Continue: export MT package') { calls.push('OK to export'); w.localStorage.setItem('d2m-fixes:' + SID, JSON.stringify({ 777788889999: { state: 'done', at: 5, content: { parts: [] }, before: { parts: [] } } })); }
     if (go) { checkpoints.push(text(go)); go.click(); lastActivity = Date.now(); continue; }
     const n = root().querySelectorAll('#d2m-log .d2m-line').length;
     if (n !== lastLines) { lastLines = n; lastActivity = Date.now(); }
     if (Date.now() - lastActivity > 10000) break;
+  }
+  if (process.env.UPD_TYPE) {
+    const g = failed ? `stopped at ${failed}` : !Object.keys(updLater).length ? 'no update was sent' : !log0().some(l => /^Before Export: QMS doesn't show these update/.test(l)) ? 'an update that changes only the type was taken as published' : !exportBody ? 'not exported after it was published' : '';
+    console.log(g ? `FAIL update of the type: ${g}` : 'PASS update of the type: not published until QMS has the new type'); if (g) process.exitCode = 1;
+  }
+  if (process.env.FIX_LATE) {
+    const a = calls.indexOf('OK to export'), r = calls.findIndex((c, i) => i > a && /export-readiness/.test(c)), e = calls.findIndex(c => /^POST SAT\/new-session\/export\b(?!-)/.test(c) || /^POST .*\/new-session\/export\b(?!-)/.test(c));
+    const g = failed ? `stopped at ${failed}` : a < 0 ? 'Export was not asked' : e < 0 ? 'not exported' : !(r > a && r < e) ? 'exported without asking the readiness check about the changed session' : calls.filter(c => c === 'OK to export').length !== 1 ? 'Export asked twice' : '';
+    console.log(g ? `FAIL late question fix: ${g}` : 'PASS late question fix: the readiness check runs again before Export'); if (g) process.exitCode = 1;
+  }
+  if (process.env.FIX_OPEN) {
+    const n = checkpoints.filter(c => c === 'Continue: export MT package').length, ex = calls.filter(c => /^POST SAT\/new-session\/export /.test(c) || /new-session\/export\b(?!-)/.test(c) && /^POST/.test(c)).length;
+    const g = failed ? `stopped at ${failed}` : n !== 2 ? `Export asked ${n} time(s)` : ex !== 1 ? `${ex} export(s)` : !log0().some(l => /^Export waits:.*777788889999/.test(l)) ? 'the question is not named' : '';
+    console.log(g ? `FAIL open question fix: ${g}` : 'PASS open question fix: Export waits, names the question, and goes on when it is finished'); if (g) process.exitCode = 1;
   }
   // SRC_STALE (v1.33.5): a refused add-batch refreshes the section and tries again; still refused → the questions QMS doesn't have there, by name and slide
   if (process.env.SRC_STALE) {

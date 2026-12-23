@@ -108,7 +108,7 @@ const pptx = () => new Response(bytes, { status: 200, headers: { 'content-type':
     ok('Graphic rows are no longer written: refused', !r.ok && /not allowed/.test(r.error) && bg.seen.length === 0); }
   /* ---------- batch mode (Phase 2): frame-inject puts the engine into the batch page's own deck frames only ---------- */
   const SATURL = 'https://content-tools.nagwa.com/session-authoring-tool/';
-  const TOP = { tab: { id: 1, url: SATURL }, frameId: 0, url: SATURL }, FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js'];
+  const TOP = { tab: { id: 1, url: SATURL }, frameId: 0, url: SATURL }, FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js'];
   const noAllFramesFiles = bg => bg.injected.every(o => !(o.target && o.target.allFrames && o.files));
   { const bg = loadBackground(() => { throw new Error('no fetch'); });
     const r = await bg.send({ type: 'frame-inject', name: 'd2m-deck-1' }, TOP), [probe, br, eng] = bg.injected;

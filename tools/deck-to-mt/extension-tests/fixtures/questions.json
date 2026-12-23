@@ -1,0 +1,347 @@
+{
+ "mcq": {
+  "id": "412107193280",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "mcq",
+     "stem": "<p><span>Choose the correct answer.<br>I drink </span><span data-node-type=\"blank-line\" data-node-variation=\"space\">&nbsp;</span><span> milk every day.</span></p>",
+     "choices": [
+      {
+       "label": "A",
+       "value": "<p><span>an</span></p>",
+       "is_correct": false
+      },
+      {
+       "label": "B",
+       "value": "<p><span>a</span></p>",
+       "is_correct": false
+      },
+      {
+       "label": "C",
+       "value": "<p><span>some</span></p>",
+       "is_correct": true
+      }
+     ],
+     "correct_answer": {
+      "label": "C",
+      "value": "<p><span>some</span></p>"
+     }
+    }
+   ]
+  }
+ },
+ "mrq": {
+  "id": "179157872842",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "mrq",
+     "stem": "<p><span>Read the sentences and choose the true ones.</span></p>",
+     "choices": [
+      {
+       "label": "A",
+       "value": "<p><span>Water helps our body work well.</span></p>",
+       "is_correct": true
+      },
+      {
+       "label": "B",
+       "value": "<p><span>Too much sugar is good for your body.</span></p>",
+       "is_correct": false
+      },
+      {
+       "label": "C",
+       "value": "<p><span>Vegetables give us protein.</span></p>",
+       "is_correct": false
+      },
+      {
+       "label": "D",
+       "value": "<p><span>Food gives us energy.</span></p>",
+       "is_correct": true
+      },
+      {
+       "label": "E",
+       "value": "<p><span>Fruits give us vitamins.</span></p>",
+       "is_correct": true
+      }
+     ],
+     "correct_answer": [
+      {
+       "label": "A",
+       "value": "<p><span>Water helps our body work well.</span></p>"
+      },
+      {
+       "label": "D",
+       "value": "<p><span>Food gives us energy.</span></p>"
+      },
+      {
+       "label": "E",
+       "value": "<p><span>Fruits give us vitamins.</span></p>"
+      }
+     ],
+     "explanation": null
+    }
+   ]
+  }
+ },
+ "gap": {
+  "id": "462170625763",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "gap",
+     "stem": "<p><span>Read and complete the text with the correct words.<br>To be healthy, it is important to eat good food. Fruits give you </span><span data-node-type=\"blank-line\" data-node-variation=\"gap\"> </span><span> to help you not get sick. Meat gives you </span><span data-node-type=\"blank-line\" data-node-variation=\"gap\"> </span><span> to make your muscles strong.</span></p>",
+     "gap_keys": [
+      {
+       "value": "protein",
+       "display_order": 1,
+       "correct_order": 2
+      },
+      {
+       "value": "sugar",
+       "display_order": 2
+      },
+      {
+       "value": "vitamins",
+       "display_order": 3,
+       "correct_order": 1
+      }
+     ],
+     "correct_answer": "<p><span>Read and complete the text with the correct words.<br>To be healthy, it is important to eat good food. Fruits give you vitamins to help you not get sick. Meat gives you protein to make your muscles strong.</span></p>"
+    }
+   ]
+  }
+ },
+ "ordering": {
+  "id": "684198329685",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "ordering",
+     "stem": "<p><span>Put the words in the correct order to make a sentence.</span></p>",
+     "direction": "horizontal",
+     "correct_answer": [
+      "<p><span>The</span></p>",
+      "<p><span>children</span></p>",
+      "<p><span>can</span></p>",
+      "<p><span>dress</span></p>",
+      "<p><span>themselves.</span></p>"
+     ],
+     "items": [
+      {
+       "value": "<p><span>children</span></p>",
+       "display_order": 1,
+       "correct_order": 2
+      },
+      {
+       "value": "<p><span>themselves.</span></p>",
+       "display_order": 2,
+       "correct_order": 5
+      },
+      {
+       "value": "<p><span>can</span></p>",
+       "display_order": 3,
+       "correct_order": 3
+      },
+      {
+       "value": "<p><span>The</span></p>",
+       "display_order": 4,
+       "correct_order": 1
+      },
+      {
+       "value": "<p><span>dress</span></p>",
+       "display_order": 5,
+       "correct_order": 4
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "matching": {
+  "id": "947168738904",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "matching",
+     "stem": "<p><span>Match the word to the correct picture.</span></p>",
+     "items": {
+      "A": [
+       {
+        "value": "<p><span>Soup</span></p>",
+        "label": "A1"
+       },
+       {
+        "value": "<p><span>Yogurt</span></p>",
+        "label": "A2"
+       },
+       {
+        "value": "<p><span>Honey</span></p>",
+        "label": "A3"
+       }
+      ],
+      "B": [
+       {
+        "value": "<p><span class=\"LexicalTheme__image LexicalTheme__image--block h-scroll\" data-node-type=\"image\" data-node-variation=\"block\"><img alt=\"honey\" class=\"displayed-image\" src=\"947168738904_01.svg\" style=\"aspect-ratio: 232/320;\" height=\"320\" width=\"232\"/></span></p>",
+        "label": "B1",
+        "matches": "A3"
+       },
+       {
+        "value": "<p><span class=\"LexicalTheme__image LexicalTheme__image--block h-scroll\" data-node-type=\"image\" data-node-variation=\"block\"><img alt=\"&amp;amp;nbsp; soup\" class=\"displayed-image\" src=\"947168738904_02.svg\" style=\"aspect-ratio: 298/320;\" height=\"320\" width=\"298\"/></span></p>",
+        "label": "B2",
+        "matches": "A1"
+       },
+       {
+        "value": "<p><span class=\"LexicalTheme__image LexicalTheme__image--block h-scroll\" data-node-type=\"image\" data-node-variation=\"block\"><img alt=\"yogurt\" class=\"displayed-image\" src=\"947168738904_03.svg\" style=\"aspect-ratio: 386/320;\" height=\"320\" width=\"386\"/></span></p>",
+        "label": "B3",
+        "matches": "A2"
+       }
+      ]
+     },
+     "correct_answer": [
+      {
+       "A": "<p><span>Soup</span></p>",
+       "B": "<p><span class=\"LexicalTheme__image LexicalTheme__image--block h-scroll\" data-node-type=\"image\" data-node-variation=\"block\"><img alt=\"&amp;amp;nbsp; soup\" class=\"displayed-image\" src=\"947168738904_02.svg\" style=\"aspect-ratio: 298/320;\" height=\"320\" width=\"298\"/></span></p>"
+      },
+      {
+       "A": "<p><span>Yogurt</span></p>",
+       "B": "<p><span class=\"LexicalTheme__image LexicalTheme__image--block h-scroll\" data-node-type=\"image\" data-node-variation=\"block\"><img alt=\"yogurt\" class=\"displayed-image\" src=\"947168738904_03.svg\" style=\"aspect-ratio: 386/320;\" height=\"320\" width=\"386\"/></span></p>"
+      },
+      {
+       "A": "<p><span>Honey</span></p>",
+       "B": "<p><span class=\"LexicalTheme__image LexicalTheme__image--block h-scroll\" data-node-type=\"image\" data-node-variation=\"block\"><img alt=\"honey\" class=\"displayed-image\" src=\"947168738904_01.svg\" style=\"aspect-ratio: 232/320;\" height=\"320\" width=\"232\"/></span></p>"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "string": {
+  "id": "767168258918",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "string",
+     "stem": "<p><span>Listen and write the missing letter(s).<br></span><span class=\"audio-wrapper\" data-node-type=\"audio\"><audio class=\"audio-player\" data-transcribed-by=\"gemini-2.5-pro\" data-transcript=\"I like to eat meat with rice.\" src=\"767168258918_01.mp3\"></audio></span><span>&nbsp;<br>I like to eat m</span><span data-node-type=\"blank-line\" data-node-variation=\"space\"> </span><span>t with rice.</span></p>",
+     "ai_template_id": "810101820742",
+     "acceptable_answers": [
+      "<p><span>ea</span></p>"
+     ],
+     "guidelines": [
+      {
+       "student_answer": "ea",
+       "mark": 1,
+       "comment": "Correct answer."
+      }
+     ],
+     "explanation": null
+    }
+   ]
+  }
+ },
+ "reading": {
+  "id": "909154989720",
+  "content": {
+   "statement": "<p><span>Read the text and answer the questions.<br>Food gives us energy to play, learn, and grow. Different foods give us different kinds of energy. Meat gives our body protein to make us strong. Fruits and vegetables give us vitamins to keep us healthy. They also help us fight sickness. Sugar gives us quick energy, but too much sugar is not good for our health. Water is very important because it helps our body work well. When we eat the right food and drink enough water, we have good energy every day.</span></p>",
+   "parts": [
+    {
+     "n": 1,
+     "type": "mcq",
+     "stem": "<p><span>What is the text mainly about?</span></p>",
+     "choices": [
+      {
+       "label": "A",
+       "value": "<p><span>Why water is cold</span></p>",
+       "is_correct": false
+      },
+      {
+       "label": "B",
+       "value": "<p><span>How different foods give us energy</span></p>",
+       "is_correct": true
+      },
+      {
+       "label": "C",
+       "value": "<p><span>How to grow fruits and vegetables</span></p>",
+       "is_correct": false
+      }
+     ],
+     "correct_answer": {
+      "label": "B",
+      "value": "<p><span>How different foods give us energy</span></p>"
+     },
+     "explanation": null
+    },
+    {
+     "n": 2,
+     "type": "mcq",
+     "stem": "<p><span>What does the word “sickness” mean in the text?</span></p>",
+     "choices": [
+      {
+       "label": "A",
+       "value": "<p><span>Being ill</span></p>",
+       "is_correct": true
+      },
+      {
+       "label": "B",
+       "value": "<p><span>Being hungry</span></p>",
+       "is_correct": false
+      },
+      {
+       "label": "C",
+       "value": "<p><span>Being strong</span></p>",
+       "is_correct": false
+      }
+     ],
+     "correct_answer": {
+      "label": "A",
+      "value": "<p><span>Being ill</span></p>"
+     },
+     "explanation": null
+    },
+    {
+     "n": 3,
+     "type": "frq",
+     "stem": "<p><span>How does protein help us?</span></p>",
+     "ai_template_id": "360195767417",
+     "acceptable_answers": [
+      "<p><span>Protein helps make us strong.</span></p>"
+     ],
+     "explanation": null
+    },
+    {
+     "n": 4,
+     "type": "frq",
+     "stem": "<p><span>What helps us fight sickness?</span></p>",
+     "ai_template_id": "360195767417",
+     "acceptable_answers": [
+      "<p><span>Fruits and vegetables help us fight sickness.</span></p>"
+     ],
+     "explanation": null
+    }
+   ]
+  }
+ },
+ "frq": {
+  "id": "819159407264",
+  "content": {
+   "parts": [
+    {
+     "n": 1,
+     "type": "frq",
+     "stem": "<p><span>Write two sentences about your favorite food.</span></p>",
+     "ai_template_id": "360195767417",
+     "acceptable_answers": [
+      "<p><span>My favorite food is fish. It gives me protein to make me strong.</span></p>"
+     ],
+     "explanation": null
+    }
+   ]
+  }
+ }
+}

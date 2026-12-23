@@ -87,6 +87,12 @@ run node $T/test-free-move.js $E
 run node $T/test-arrange.js $E
 run node $T/test-layout-parts.js $E   # v1.39.0: a layout slide's code read into parts and written back
 run node $T/test-layout-edit.js $E
+DECK=deck-update.pptx UPD_TYPE=1 run node $T/test-run.js $E   # v1.41.0: an update that changes only the type is not “already published”
+FIX_OPEN=1 run node $T/test-run.js $E   # v1.41.0: Export waits for a question fixed in the preview
+FIX_LATE=1 run node $T/test-run.js $E   # v1.41.0: a fix that comes into the session while Export is asked: the readiness check runs again
+run node $T/test-question-parts.js $E   # v1.41.0: a question's texts and type read and written back
+run node $T/test-question-edit.js $E   # v1.41.0: questions in Check & edit slides
+run node $T/test-question-fix.js $E   # v1.41.0: a question fix saved, sent, published, then brought into the session
 run node $T/test-change-picture.js $E
 run node $T/test-code-edit.js $E   # v1.37.2: a layout-template slide edited as its code in Check & edit slides
 run node $T/test-review-session.js $E   # v1.31.3: Check & edit slides opens the session being built

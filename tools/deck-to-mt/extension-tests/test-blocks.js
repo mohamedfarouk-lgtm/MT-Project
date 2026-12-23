@@ -41,7 +41,7 @@ w.fetch = async (url, init = {}) => {
   return J({});
 };
 w.localStorage.setItem('session-builder.last-active-session-id', SID);
-for (const f of ['sat-editor.js', 'layout-parts.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+for (const f of ['sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js']) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
 const R = w.document.getElementById('d2m-host').shadowRoot;
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const until = async (f, what) => { for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await tick(10); } throw new Error('timed out: ' + what); };

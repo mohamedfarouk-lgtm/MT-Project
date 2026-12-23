@@ -159,6 +159,9 @@
  * v1.40.0: pictures side by side on a layout slide (word cards) are built equally tall, also when Graphic's pictures come in later;
  *   Same height in Check & edit slides does it on a slide already built. Question types the Session tool stored wrong on later parts
  *   are corrected before the readiness check too, which now refuses them.
+ * v1.41.0: a question's words, answers and type (all seven types) are changed from the preview or Check & edit slides, sent to QMS and
+ *   published as an update; Export waits until the published question and the session have the change (question-parts.js reads and writes
+ *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
  */
 (async () => {
   'use strict';
@@ -210,7 +213,7 @@
   // critical; a call given a time limit (`limit`, ms) is cancelled when it runs out and fails like a server timeout (504),
   // so apiPatient checks whether it went through anyway and retries only if it didn't.
   const inflight = new Set();
-  async function api(path, body, base = SAT, limit = 0) {
+  async function api(path, body, base = SAT, limit = 0, method = body === undefined ? 'GET' : 'POST') {
     if (RUN.stop && !RUN.critical) throw stoppedHere();
     RUN.last = Date.now(); RUN.lastCall = path.split('?')[0];
     const call = { ac: new AbortController(), critical: RUN.critical > 0, stopped: false, late: false };
@@ -218,8 +221,8 @@
     inflight.add(call);
     let r, j;
     try {
-      r = await fetch(base + path, body === undefined ? { credentials: 'include', signal: call.ac.signal } :
-        { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: call.ac.signal });
+      r = await fetch(base + path, body === undefined ? { ...(method === 'GET' ? {} : { method }), credentials: 'include', signal: call.ac.signal } :
+        { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: call.ac.signal });
       j = await r.json().catch(e => { if (call.late || call.stopped) throw e; return {}; });
     } catch (e) {
       if (call.stopped) throw stoppedHere();
@@ -271,7 +274,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.40.0';
+  const VERSION = 'v1.41.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2467,6 +2470,211 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     return j.job_id;
   }
 
+  /* ---------- 4c. fixes of published questions, made in the session (v1.41.0) ---------- */
+  // Mohamed: a word or a type noticed in the preview is fixed there. The Session tool's own calls save and send the edit
+  // (question-updates, release 817); QMS publishes it; then the question's section is refreshed, so the draft and the
+  // readiness check know it. Its job says “completed” while it is still unpublished, so only the question's package counts.
+  // One record per question and session in this browser: saved (not sent) → sent → live (published) → done (in the session).
+  function fixes(sid, save) {
+    const k = `d2m-fixes:${sid}`;
+    if (save) { localStorage.setItem(k, JSON.stringify(save)); return save; }  // a full storage is an error here: a fix must not be forgotten
+    try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function setFix(sid, qid, rec) { const f = fixes(sid); if (rec) f[qid] = { ...rec, at: Math.max(Date.now(), ((f[qid] || {}).at || 0) + 1) }; else delete f[qid]; fixes(sid, f); window.dispatchEvent(new window.Event('d2m-fixes')); return rec; }
+  const updUrl = (sid, qid) => `/new-session/${sid}/question-updates${qid ? '/' + qid : ''}`;
+  const loadQuestion = (sid, qid) => api(updUrl(sid, qid));
+  // Saves the edit in the Session tool (not in QMS yet). Throws payload.code QUESTION_CHANGED_IN_QMS when `baseSha` is old.
+  async function saveFix(sid, qid, content, baseSha) {
+    const old = fixes(sid)[qid], going = old && old.state !== 'saved';
+    const before = (old && old.before) || (await loadQuestion(sid, qid)).originalContent;
+    const rec = { state: 'saved', content, before, baseSha, oldJobs: [...((old && old.oldJobs) || []), ...(going && old.jobId ? [old.jobId] : [])], prev: going ? { ...old, prev: undefined } : old && old.prev };
+    setFix(sid, qid, rec);
+    let now;
+    try { await critical(() => api(updUrl(sid, qid), { content, baseSha }, SAT, 0, 'PUT')); now = await loadQuestion(sid, qid); }
+    catch (e) { if (!now) setFix(sid, qid, old); throw e; }
+    // the same text as in QMS: nothing to send
+    return setFix(sid, qid, now.hasPending ? { ...rec, content: now.content } : rec.prev || null);
+  }
+  async function discardFix(sid, qid) {
+    await critical(() => api(updUrl(sid, qid), undefined, SAT, 0, 'DELETE'));
+    const r = fixes(sid)[qid]; setFix(sid, qid, (r && r.prev) || null);
+  }
+  // Export no longer waits for this fix. A saved edit is taken back; one in an update job can only be left unpublished.
+  async function dropFix(sid, qid) {
+    const f = fixes(sid)[qid]; if (!f) return;
+    if (f.state === 'saved' && !f.inTool) try { return await discardFix(sid, qid); } catch (e) { if (e.status !== 404) throw e; }  // no longer in the session
+    const p = f.prev; setFix(sid, qid, p ? { ...p, oldJobs: [...new Set([...(p.oldJobs || []), ...(f.oldJobs || []), ...(f.jobId ? [f.jobId] : [])])] } : null);
+  }
+  // the person has looked at what a refresh changed
+  const looked = (sid, qid) => { const f = fixes(sid)[qid]; if (f) setFix(sid, qid, { ...f, damage: undefined, refreshed: true }); };
+  // is the published text a fix's? Then the deck's older update job must not be asked for again
+  function fixedSince(f, published) {
+    if (!f) return false;
+    if (f.state !== 'saved') return true;
+    return f.inTool ? !!f.before && !window.D2M_QUESTION.looksSame(published, f.before) : !!f.prev && f.prev.state !== 'saved';
+  }
+  // edits waiting in the Session tool that were not made here: named, never sent
+  async function othersPending(sid) {
+    const mine = fixes(sid);
+    return ((await api(updUrl(sid))).pending || []).map(p => String(p.questionId)).filter(q => !mine[q]);
+  }
+  // Sends these edits only: an empty list would send everybody's. → { sent: [qid], failed: [{ qid, error }] }
+  async function sendFixes(sid, qids) {
+    const mine = fixes(sid), ids = qids.filter(q => mine[q] && mine[q].state === 'saved' && !mine[q].inTool), out = { sent: [], failed: [] };
+    if (!ids.length) throw new Error('there is no saved edit to send.');
+    const back = (q, error) => { setFix(sid, q, { ...fixes(sid)[q], state: 'saved', jobId: undefined }); out.failed.push({ qid: q, error: String(error || 'QMS refused it without a reason') }); };
+    const list = await api(updUrl(sid)), waiting = new Set((list.pending || []).map(p => String(p.questionId))), known = new Set((list.jobs || []).map(j => j.jobId));
+    // only the text saved here is sent: not somebody else's, and not over a newer one in QMS
+    for (const q of ids.slice()) {
+      let no = '';
+      if (waiting.has(q)) { if (!window.D2M_QUESTION.same((await loadQuestion(sid, q)).content, mine[q].content)) no = 'it was edited somewhere else after your edit. Open the question, check its text and save it again.'; }
+      else try { await critical(() => api(updUrl(sid, q), { content: mine[q].content, baseSha: mine[q].baseSha }, SAT, 0, 'PUT')); }
+      catch (e) { if (!e.payload || e.payload.code !== 'QUESTION_CHANGED_IN_QMS') throw e; no = 'it changed in QMS after your edit. Open the question, check its text and save it again.'; }
+      if (no) { back(q, no); ids.splice(ids.indexOf(q), 1); }
+    }
+    if (!ids.length) return out;
+    const res = await critical(async () => {
+      let r;
+      try { r = await api(updUrl(sid) + '/send', { questionIds: ids }); }
+      catch (e) {  // no answer: the job may be there all the same
+        if (e.status && !BUSY(e.status)) throw e;
+        r = await api(updUrl(sid)).catch(() => ({})); r.jobs = (r.jobs || []).filter(j => !known.has(j.jobId)); if (!r.jobs.some(j => (j.questions || []).some(q => ids.includes(String(q.questionId))))) throw e;
+      }
+      for (const j of r.jobs || []) for (const q of j.questions || []) if (ids.includes(String(q.questionId))) {
+        const id = String(q.questionId), f = fixes(sid)[id];  // edited again meanwhile (another tab): that edit is still to send
+        setFix(sid, id, f && f.at === mine[id].at ? { ...f, state: 'sent', jobId: j.jobId } : { ...(f || mine[id]), oldJobs: [...((f || mine[id]).oldJobs || []), j.jobId], prev: { ...mine[id], prev: undefined, state: 'sent', jobId: j.jobId } });
+      }
+      return r;
+    });
+    for (const f of res.failed || []) { const q = String(f.questionId || f); if (ids.includes(q)) back(q, f.error || f.message); }
+    for (const j of res.jobs || []) {
+      const its = (j.questions || []).map(q => String(q.questionId)).filter(q => ids.includes(q)); if (!its.length) continue;
+      let p = null;
+      for (let k = 0; k < 100 && !(p && p.state !== 'processing'); k++) { await sleep(3000); p = await api(`${updUrl(sid)}/jobs/${j.jobId}/poll`, {}).catch(e => { if (e.status && !BUSY(e.status)) throw e; return null; }); }
+      for (const q of its) {
+        const s = ((p && p.questions) || []).find(x => String(x.questionId) === q) || {};
+        if (s.error || s.status === 'failed' || (p && p.state === 'failed')) back(q, s.error); else { out.sent.push(q); if (p && fixes(sid)[q].state === 'sent') setFix(sid, q, { ...fixes(sid)[q], taken: true }); }
+      }
+    }
+    for (const q of ids) if (!out.sent.includes(q) && !out.failed.some(f => f.qid === q)) back(q, 'the Session tool made no job for it');
+    return out;
+  }
+  // the published question, from its package
+  async function packageContent(qid) {
+    const z = await window.JSZip.loadAsync(await (await jetFetch(`/questions/package/${qid}`, { cache: 'no-store' })).arrayBuffer());
+    const n = Object.keys(z.files).find(n => n.split('/').pop() === `${qid}.json`); if (!n) throw new Error(`the package of question ${qid} has no ${qid}.json.`);
+    const j = JSON.parse(await z.file(n).async('string'));
+    return (Array.isArray(j) ? j[0] : j).content;
+  }
+  // (QMS may write the same question a little differently: the same to a reader counts too, unless the old one already was)
+  async function fixLive(qid, content, before) {
+    const Q = window.D2M_QUESTION, now = await packageContent(qid);
+    return Q.same(now, content, { anyChoiceOrder: true }) || (!!before && Q.looksSame(now, content) && !Q.looksSame(before, content));
+  }
+  // fixes not finished: Export waits for them
+  const openFixes = sid => Object.entries(fixes(sid)).filter(([, f]) => f.state !== 'done').map(([q]) => q);
+  // the ones QMS doesn't show yet, after up to `seconds` → [{ qid, why }]
+  async function waitLive(sid, qids, seconds = 180) {
+    let left = qids.map(qid => ({ qid, why: '' }));
+    for (let k = 0; left.length; k++) {
+      const next = [];
+      await Promise.all(left.map(async ({ qid }) => {
+        try { const f = fixes(sid)[qid]; if (!await fixLive(qid, f.content, f.before)) next.push({ qid, why: 'it is not published in QMS yet.' }); }
+        catch (e) { next.push({ qid, why: `its published version could not be read (${e.message})`, openUrl: e.openUrl, openLabel: e.openLabel }); }
+      }));
+      left = next; if (!left.length || k * 5 >= seconds) break;
+      await sleep(5000);
+    }
+    return left;
+  }
+  const secLists = s => [s.sections || [], (s.meta && s.meta.sections) || []], wsId = x => x && x.worksheet && x.worksheet.worksheetId, WS_KEY = sid => `d2m-worksheets:${sid}`;
+  const keptWorksheets = sid => { try { return JSON.parse(localStorage.getItem(WS_KEY(sid)) || 'null'); } catch (e) { return null; } };
+  // remembered until they are back, also when saving them fails or the page is closed in between
+  function keepWorksheets(sid, s) {
+    const k = keptWorksheets(sid) || [{}, {}];
+    secLists(s).forEach((l, i) => l.forEach(x => { if (wsId(x)) k[i][x.sectionId] = wsId(x); }));
+    try { localStorage.setItem(WS_KEY(sid), JSON.stringify(k)); } catch (e) { /* storage blocked: only this run knows them */ }
+    keepWorksheets.now = { sid, k };
+  }
+  async function putWorksheetsBack(sid) {
+    const k = keptWorksheets(sid) || (keepWorksheets.now && keepWorksheets.now.sid === sid && keepWorksheets.now.k) || [{}, {}];
+    for (let t = 0; ; t++) {
+      const now = await getSession(sid); let lost = 0;
+      secLists(now).forEach((l, i) => l.forEach(x => { const w = k[i][x.sectionId]; if (w && !wsId(x)) { x.worksheet = { ...(x.worksheet || {}), worksheetId: w }; lost++; } }));
+      if (!lost) { try { localStorage.removeItem(WS_KEY(sid)); } catch (e) {} keepWorksheets.now = null; return now; }
+      try { await critical(() => api('/new-session/save', { sessionId: sid, session: now })); }
+      catch (e) { if (t >= 3 || !(BUSY(e.status) || e.status === 409)) throw new Error(`the worksheet ID of a refreshed section could not be put back (${e.message})`); await sleep(3000); }  // it may have been saved all the same: looked at again
+    }
+  }
+  // Refresh one section from QMS. The Session tool then forgets the section's worksheet ID (seen live 2026-12-23): put back.
+  // `strict`: a refresh that also moves or drops anything is an error.
+  async function refreshSection(sid, sectionId, strict = false) {
+    return critical(async () => {
+      const was = await getSession(sid); keepWorksheets(sid, was);
+      await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId, expectedRevision: was.revision, apply: true });
+      const now = await putWorksheetsBack(sid);
+      if (strict) {
+        const had = secLists(was).map(l => l.filter(wsId).map(x => x.sectionId));
+        const look = { 'the worksheet IDs': s => secLists(s).map((l, i) => l.filter(x => had[i].includes(x.sectionId)).map(wsId)), 'the sections': s => (s.sections || []).map(x => x.sectionId), 'the order of the slides and questions': s => (s.items || []).map(x => [x.kind, x.slideId || x.questionId, x.role, x.sectionId]) };
+        const bad = Object.keys(look).filter(k => JSON.stringify(look[k](was)) !== JSON.stringify(look[k](now)));
+        if (bad.length) throw Object.assign(new Error(`refreshing section ${sectionId} changed ${bad.join(' and ')}. Look at the session in the Session tool before Export.`), { damage: true });
+      }
+      return now;
+    });
+  }
+  const refsOf = (s, qid) => Object.values(s.questionRefs || {}).filter(r => String(r.questionId).slice(0, 12) === qid);
+  // Everything sent: published? then into the session. Safe to repeat. → { done: [qid], left: [{ qid, why }] }
+  async function finishFixes(sid, seconds = 180) {
+    const out = { done: [], left: [] }, all = Object.entries(fixes(sid)), ready = [];
+    // an edit made while this runs is never called published: its record is no longer the one that was checked
+    const seen = {}, mark = (q, change) => { const f = fixes(sid)[q]; if (!f || f.at !== seen[q].at) { if (f && !out.left.some(l => l.qid === q)) out.left.push({ qid: q, why: 'it was edited again meanwhile. That edit is not sent to QMS yet.' }); return false; } setFix(sid, q, { ...f, ...change }); seen[q] = fixes(sid)[q]; return true; };
+    for (const [qid, f] of all) {
+      seen[qid] = f;
+      if (f.damage) out.left.push({ qid, why: f.damage });
+      else if (f.inTool && f.state !== 'done') {
+        try {
+          const l = await loadQuestion(sid, qid);
+          if (l.hasPending) out.left.push({ qid, why: 'its edit in the Session tool is not sent to QMS yet.' });
+          else if (!await fixLive(qid, l.content)) out.left.push({ qid, why: 'its update from the Session tool is not published in QMS yet.' });
+          else if (f.state === 'saved' && f.before && window.D2M_QUESTION.same(l.content, f.before)) out.left.push({ qid, why: 'it is not edited in the Session tool yet. If you don’t want to edit it, press Drop.' });
+          else if (mark(qid, { state: 'live', content: l.content })) ready.push(qid);
+        } catch (e) { out.left.push({ qid, why: `it could not be checked (${e.message})` }); }
+      } else if (f.state === 'saved') out.left.push({ qid, why: 'the edit is not sent to QMS yet.' });
+      else if (f.state === 'done' && (f.oldJobs || []).length) {
+        try { if (!await fixLive(qid, f.content, f.before) && mark(qid, { state: 'sent' })) out.left.push({ qid, why: `QMS no longer shows this fix. An older update job (${f.oldJobs.join(', ')}) may have been published after it: edit the question again.` }); }
+        catch (e) { out.left.push({ qid, why: `its published version could not be read (${e.message})` }); }
+      } else if (f.state === 'live') ready.push(qid);
+      else if (f.state === 'sent' && f.jobId && !f.taken) {  // the window lost the job (page reloaded, no answer): did QMS take it?
+        const p = await api(`${updUrl(sid)}/jobs/${f.jobId}/poll`, {}).catch(() => null), s = ((p && p.questions) || []).find(x => String(x.questionId) === qid) || {};
+        if (s.error || s.status === 'failed' || (p && p.state === 'failed')) { if (mark(qid, { state: 'saved', jobId: undefined })) out.left.push({ qid, why: `QMS did not take it: ${s.error || 'no reason given'}. The edit is kept: correct it or send it again.` }); }
+        else if (p && p.state === 'completed') mark(qid, { taken: true });
+      }
+    }
+    const sent = all.map(([q]) => q).filter(q => (fixes(sid)[q] || {}).state === 'sent' && !out.left.some(l => l.qid === q));
+    const late = sent.length ? await waitLive(sid, sent, seconds) : [];
+    out.left.push(...late);
+    for (const q of sent) if (!late.some(l => l.qid === q) && mark(q, { state: 'live' })) ready.push(q);
+    if (!ready.length) return out;
+    // one refresh per section, for all its questions
+    const failed = new Map(), s0 = await getSession(sid), have = new Set((s0.sections || []).map(x => String(x.sectionId))), secs = new Map();
+    for (const q of ready) if (!seen[q].refreshed) for (const r of refsOf(s0, q)) if (have.has(String(r.sourceSectionId))) secs.set(String(r.sourceSectionId), [...new Set([...(secs.get(String(r.sourceSectionId)) || []), q])]);
+    for (const [sec, qs] of secs) try { await refreshSection(sid, sec, true); } catch (e) { qs.forEach(q => { failed.set(q, e.message); if (e.damage) mark(q, { damage: e.message }); }); }
+    await critical(async () => {
+      const s = await getSession(sid); let n = partTypeFixes(s).length;
+      for (const q of ready) for (const r of refsOf(s, q)) { const p = seen[q].content.parts[(r.partNumber || 1) - 1]; if (p && r.questionType && r.questionType !== p.type) { r.questionType = p.type; n++; } }
+      if (n) await api('/new-session/save', { sessionId: sid, session: s });
+    });
+    let said = [], why = '';
+    try { said = (await api(`/new-session/export-readiness?session_id=${sid}`)).blockers || []; }
+    catch (e) { const p = e.payload || {}; if (!p.blockers && !p.errors && !p.error) why = `the readiness check could not be read (${e.message})`; said = [...(p.blockers || []), ...(p.errors || []), p.error].filter(Boolean); }
+    said = said.map(b => typeof b === 'string' ? b : b.message || JSON.stringify(b));
+    for (const q of ready) {
+      const bad = failed.get(q) || why || said.find(t => t.includes(q) && /type mismatch/i.test(t));
+      if (bad) out.left.push({ qid: q, why: bad }); else if (mark(q, { state: 'done', refreshed: undefined })) out.done.push(q);
+    }
+    return out;
+  }
+
   /* ---------- 5. validations from the MMT tool (mmt-validate.js) ---------- */
   // The MMT tool (github.com/farouknagwa/mmt) holds the team's full validations: the deck before anything is built,
   // and the exported MT package. Its code calls Nagwa's APIs with keys; here every call it makes goes through mmtFetch,
@@ -3033,11 +3241,208 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const recent = Object.entries(runsGet()).filter(([id, r]) => /^\d{12}$/.test(id) && !r.exported && !r.cleared && Date.now() - (r.at || 0) < 12 * 3600000).sort((x, y) => y[1].at - x[1].at)[0];
     return recent ? recent[0] : openSessionId();
   }
-  async function openReview(want, onClose) {
+  /* ---------- questions in Check & edit slides (v1.41.0) ---------- */
+  const QUESTION_CSS = `#d2m-rv .item .qbox{background:#fff;color:#111;border-radius:6px;padding:8px;font-size:11px;line-height:1.35;min-height:34px}#d2m-rv .item .badge:empty{display:none}
+#d2m-rv .item .badge{display:inline-block;margin-top:4px;border-radius:5px;padding:1px 6px;font-size:10.5px;font-weight:600;background:#fef3c7;color:#92400e}#d2m-rv .item .badge.done{background:#dcfce7;color:#166534}
+#d2m-rv #rv-fixbar{padding:8px 14px;border-bottom:1px solid var(--line);background:#fffbeb;color:#422006;display:flex;flex-direction:column;gap:6px;max-height:40%;overflow:auto}#d2m-rv #rv-fixbar[hidden]{display:none}
+#d2m-rv #rv-fixbar .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#d2m-rv #rv-fixbar .bad{color:#b91c1c}#d2m-rv #rv-fixbar button,#d2m-rv .qform button{border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#111;padding:5px 10px;font:inherit;cursor:pointer}
+#d2m-rv #rv-fixbar button.go,#d2m-rv .qform button.go{background:#4f46e5;border-color:#4f46e5;color:#fff;font-weight:600}#d2m-rv .qform button:disabled{opacity:.45;cursor:not-allowed}
+#d2m-rv .qform{flex:1 1 460px;min-width:0;display:flex;flex-direction:column;gap:10px}#d2m-rv .qform .note{font-size:12px;color:var(--muted)}#d2m-rv .qform .warnline{font-size:12px;background:#fef3c7;color:#78350f;border-radius:7px;padding:6px 9px}
+#d2m-rv .q-part,#d2m-rv .q-passage{border:1px solid var(--line);border-radius:10px;background:#fff;color:#111;padding:10px 12px;display:flex;flex-direction:column;gap:8px}#d2m-rv .q-part .q-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#d2m-rv .q-part label,#d2m-rv .q-part .lbl,#d2m-rv .q-passage .lbl{font-size:11.5px;color:#64748b}#d2m-rv .qform select,#d2m-rv .qform textarea{font:inherit;color:#111;background:#fff;border:1px solid #cbd5e1;border-radius:7px;padding:5px 8px}
+#d2m-rv .qform textarea{width:100%;box-sizing:border-box;resize:vertical}#d2m-rv .qform input[type=radio],#d2m-rv .qform input[type=checkbox]{width:16px;height:16px;flex:none;margin:7px 0 0;accent-color:#4f46e5}#d2m-rv .qform select{width:auto}#d2m-rv .q-row input{margin:0!important}
+#d2m-rv .q-field{display:flex;gap:8px;align-items:flex-start}#d2m-rv .q-field .q-txt{flex:1;border:1px dashed #cbd5e1;border-radius:7px;padding:5px 8px;line-height:1.55}#d2m-rv .q-field .q-txt p{margin:0 0 .3em}#d2m-rv .q-field .q-txt p:last-child{margin:0}
+#d2m-rv .q-seg{white-space:pre-wrap;outline:0;border-radius:3px}#d2m-rv .q-seg[contenteditable]:hover{background:#eef2ff}#d2m-rv .q-seg[contenteditable]:focus{background:#e0e7ff}#d2m-rv .q-seg:empty{display:inline-block;min-width:2em;background:#eef2ff}
+#d2m-rv .bl{display:inline-block;min-width:3.2em;border-bottom:1.5px solid #111;height:1em;vertical-align:baseline}#d2m-rv .q-field img{max-width:180px;max-height:120px;vertical-align:middle}#d2m-rv .q-row{display:flex;gap:8px;align-items:center}
+#d2m-rv .q-see{flex:1 1 360px;min-width:300px}#d2m-rv .q-see iframe{width:100%;height:460px;border:1px solid var(--line);border-radius:8px;background:#fff}#d2m-rv #q-problems:empty{display:none}`;
+  const ROLE = r => ({ example: 'Example', interactive_example: 'Interactive Example', practice: 'Practice', checkpoint: 'Checkpoint' })[String(r || '').toLowerCase()] || 'Question';
+  const FIX_LABEL = f => !f ? '' : f.inTool && f.state !== 'done' ? 'Edited in the Session tool' : ({ saved: 'Edited, not sent', sent: 'Not published yet', live: 'Not in the session yet', done: 'In the session' })[f.state] || '';
+  const typeName = t => (window.D2M_QUESTION && window.D2M_QUESTION.NAMES[t]) || t || '';
+  const JOB_URL = j => `https://qms.nagwa.com/questions/update/questions/${j}`;
+  // the bar above the slides: send, publish, bring into the session, and what to correct in the deck
+  function fixBar(sid, bar, changed) {
+    let note = '', bad = false, mode = '', others = [];
+    const mono = l => l.map(q => `<span class="mono">${esc(q)}</span>`).join(', '), many = (n, w) => `${n} ${w}${n === 1 ? '' : /x$/.test(w) ? 'es' : 's'}`;
+    const say = (t, b = false) => { note = t; bad = b; };
+    const why = l => l.map(x => `Question ${x.qid}: ${x.why || x.error}`).join('\n');
+    const run = async (text, fn) => { mode = 'busy'; REVIEW.busy = true; say(text); draw(); try { await fn(); } catch (e) { say(e.message, true); } mode = ''; REVIEW.busy = false; draw(); changed(); };
+    const finish = async () => { say('Checking QMS, then bringing the fix into the session. After Publish this can take a few minutes…'); draw(); const r = await finishFixes(sid); if (r.left.length) say(why(r.left), true); else say(`${many(r.done.length, 'fix')} published and in the session.`); };
+    function draw() {
+      const all = Object.entries(fixes(sid)), saved = all.filter(([, f]) => f.state === 'saved' && !f.inTool), wait = all.filter(([, f]) => f.state !== 'done' && (f.inTool || f.state !== 'saved'));
+      const jobs = [...new Set(wait.map(([, f]) => f.state === 'sent' && f.jobId).filter(Boolean))], shown = all.filter(([, f]) => f.state !== 'saved' && f.before && f.content), older = [...new Set(all.flatMap(([, f]) => f.state === 'done' ? [] : f.oldJobs || []))];
+      bar.hidden = !all.length && !note;
+      bar.innerHTML = (note ? `<div class="${bad ? 'bad' : ''}" id="qf-msg" style="white-space:pre-wrap">${esc(note)}</div>` : '') + (mode === 'busy' ? '' : mode === 'ask'
+        ? `<div>Send ${many(saved.length, 'question update')} to QMS (${mono(saved.map(([q]) => q))})? Once published, ${saved.length === 1 ? 'it replaces the question' : 'they replace the questions'} in every session that uses ${saved.length === 1 ? 'it' : 'them'}.${others.length ? ` Also waiting in the Session tool, edited elsewhere and not sent now: ${mono(others)}.` : ''}</div><div class="row"><button class="go" id="qf-yes">Send to QMS</button><button id="qf-no">Not now</button></div>`
+        : (saved.length ? `<div class="row"><button class="go" id="qf-send">Send ${many(saved.length, 'fix')} to QMS</button><span>${mono(saved.map(([q]) => q))}: edited, not sent. Export waits for ${saved.length === 1 ? 'it' : 'them'}.</span></div>` : '')
+        + (wait.length ? `<div class="row"><span>${mono(wait.map(([q]) => q))}: ${wait.every(([, f]) => f.inTool) ? 'edited in the Session tool. Send and publish it there' : wait.every(([, f]) => f.state === 'live') ? 'published, not in the session yet' : 'sent to QMS, not published yet'}. Export waits for ${wait.length === 1 ? 'it' : 'them'}.</span>${canPublish() && jobs.length ? '<button class="go" id="qf-auto">Publish for me</button>' : ''}${jobs.length ? `<button id="qf-open">Open the update job${jobs.length > 1 ? 's' : ''} in QMS</button>` : ''}<button id="qf-did"${canPublish() && jobs.length ? '' : ' class="go"'}>${wait.every(([, f]) => f.state === 'live') ? 'Bring into the session' : 'I published it'}</button></div>` : '')
+        + (all.some(([, f]) => f.damage) ? `<div class="row"><button id="qf-looked">I checked the session, it is right</button></div>` : '')
+        + (all.some(([, f]) => f.state !== 'done') ? `<div class="row">${all.filter(([, f]) => f.state !== 'done').map(([q]) => `<button data-drop="${esc(q)}" title="Export no longer waits for this fix">Drop ${esc(q)}</button>`).join('')}</div>` : '')
+        + (older.length ? `<div class="bad">Don’t publish update job ${older.map(esc).join(', ')}: a later fix replaces it.</div>` : '')
+        + (shown.length ? `<details id="qf-deck"><summary>Correct the deck too (${shown.length})</summary><div>If the deck is not corrected, building it again can bring the old text back.</div><pre style="white-space:pre-wrap;margin:6px 0;font:inherit"></pre><button id="qf-copy">Copy for the deck</button></details>` : ''));
+      const on = (id, f) => { const b = bar.querySelector(id); if (b) b.onclick = f; };
+      if (shown.length && bar.querySelector('#qf-deck')) {
+        const t = shown.map(([q, f]) => `Question ${q}\n` + window.D2M_QUESTION.changes(f.before, f.content).map(c => `  ${c.where}\n    was: ${c.from}\n    now: ${c.to}`).join('\n')).join('\n\n');
+        bar.querySelector('#qf-deck pre').textContent = t;
+        on('#qf-copy', e => navigator.clipboard.writeText(t).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed: select the text'; }));
+      }
+      on('#qf-send', async () => { say(''); others = await othersPending(sid).catch(() => []); mode = 'ask'; draw(); });
+      on('#qf-looked', () => run('Checking QMS…', async () => { for (const [q, f] of all) if (f.damage) looked(sid, q); await finish(); }));
+      bar.querySelectorAll('[data-drop]').forEach(b => { b.onclick = () => {
+        const id = b.dataset.drop, f = fixes(sid)[id]; if (!f) return draw();
+        const t = f.inTool ? 'If you edited it in the Session tool, that edit stays there.' : f.state === 'saved' ? 'Your edit is removed, and the question stays as QMS has it.' : f.state === 'live' ? 'It is already published in QMS, but this session may not have it.' : `Don’t publish update job ${f.jobId || ''} in QMS: it would still change the question.`;
+        if (confirm(`Drop the fix of question ${id}? Export no longer waits for it. ${t}`)) run('Dropping the fix…', async () => { await dropFix(sid, id); say(''); });
+      }; });
+      on('#qf-no', () => { mode = ''; draw(); });
+      on('#qf-yes', () => run('Sending to QMS…', async () => {
+        const r = await sendFixes(sid, saved.map(([q]) => q));
+        if (r.failed.length) say(`QMS did not take ${many(r.failed.length, 'fix')}; the edit is kept.\n${why(r.failed)}`, true); else say(`${many(r.sent.length, 'fix')} sent to QMS. Publish now.`);
+      }));
+      on('#qf-open', () => jobs.forEach(j => window.open(JOB_URL(j), '_blank')));
+      on('#qf-auto', () => run('Publishing in QMS…', async () => {
+        for (const j of jobs) {
+          const r = await critical(() => qmsPublish(j, wait.filter(([, f]) => f.jobId === j).map(([q]) => q)));
+          if (!r.ok) throw new Error(`Publishing update job ${j} did not work: ${r.error} Publish it yourself in QMS, then press “I published it”.`);
+        }
+        await finish();
+      }));
+      on('#qf-did', () => run('Checking QMS…', finish));
+    }
+    draw();
+    return { draw: () => { if (!mode) draw(); }, clear: () => { if (!mode) { say(''); draw(); } } };
+  }
+  // One question: its texts typed in place, or, for another type, that type's boxes. Saved in the Session tool; sent from the bar.
+  async function questionEditor(ctx) {
+    const { sid, qid, sess, changed } = ctx, Q = window.D2M_QUESTION, el = REVIEW.el, ed = el.querySelector('#rv-ed'), turn = REVIEW.turn;
+    REVIEW.unsaved = null;
+    ed.innerHTML = '<div class="stage"><div class="hint">Loading the question…</div></div>';
+    let g = null, why = '';
+    try { g = await loadQuestion(sid, qid); why = Q.cannotEdit(g.content); } catch (e) { why = e.message; }
+    if (REVIEW.el !== el || REVIEW.turn !== turn) return;  // another one was opened meanwhile
+    const rec = fixes(sid)[qid], see = `<div class="q-see"><div class="lbl">As QMS has it now</div><iframe title="Question ${qid}" src="${SAT}/questions/${qid}/preview?t=${Date.now()}"></iframe></div>`;
+    if (why) {
+      ed.innerHTML = `<div class="stage"><div class="qform"><div class="err">This question can’t be edited here: ${esc(why)}.</div>${rec && rec.inTool && rec.state !== 'done' ? '<div class="note">Edit it in the Session tool, send it and publish it there. Export waits until the change is in the session.</div><div><button id="q-drop">I didn’t edit it</button></div>' : '<div class="note">Edit it in the Session tool instead (Edit question). Press this first, so Export waits until the change is in the session.</div><div><button class="go" id="q-tool">Edit this one in the Session tool</button></div>'}</div>${see}</div>`;
+      const t = ed.querySelector('#q-tool'), d = ed.querySelector('#q-drop');
+      if (t) t.onclick = () => { setFix(sid, qid, { state: 'saved', inTool: true, before: g && g.originalContent }); changed(); questionEditor(ctx); };
+      if (d) d.onclick = () => { setFix(sid, qid, null); changed(); questionEditor(ctx); };
+      return;
+    }
+    let base, forced, pass, st, sha = g.baseSha;
+    const src = n => `${SAT}${updUrl(sid, qid)}/assets/${encodeURIComponent(n)}`;
+    // the boxes start from what was typed in place so far
+    const from = s => s.src || s.p, toBoxes = s => { const now = Q.write(s.p, s.map, s.correct || undefined); if (JSON.stringify(now) !== JSON.stringify(from(s))) s.cache = {}; s.src = now; s.boxes = true; };
+    const box = s => s.cache[s.type] || (s.cache[s.type] = (() => {
+      const a = Q.answersOf(from(s), s.type), pad = (l, n, v) => { const x = l.slice(); while (x.length < n) x.push(v()); return x; };
+      const min = { mcq: 2, mrq: 3, string: 1, frq: 1 }[s.type] || 0;
+      return { stem: Q.stemText(from(s).stem), texts: pad(a.texts || [], min, () => ''), correct: a.correct || [], extra: a.extra || [], pairs: pad(a.pairs || [], 2, () => ['', '']) };
+    })());
+    const answers = s => {
+      const b = box(s), k = b.texts.map((t, i) => i).filter(i => b.texts[i].trim());
+      return { texts: k.map(i => b.texts[i].trim()), correct: b.correct.map(i => k.indexOf(i)).filter(i => i >= 0), extra: b.extra.filter(t => t.trim()), pairs: b.pairs.filter(p => p.some(t => t.trim())).map(p => p.map(t => t.trim())) };
+    };
+    const build = () => ({ ...base, ...(pass === null ? {} : { statement: pass }), parts: st.map(s => !s.boxes ? Q.write(s.p, s.map, s.correct || undefined) : Q.changeType(from(s), s.type, answers(s), box(s).stem.trim() === Q.stemText(from(s).stem) ? undefined : Q.stemHtml(box(s).stem, from(s).stem, s.type))) });
+    const dirty = () => forced || JSON.stringify(build()) !== JSON.stringify(base);
+    const text = (key, html, plain) => `<div class="q-txt" dir="auto" data-key="${key}">${plain ? `<span class="q-seg" data-seg="0" contenteditable="true">${esc(html)}</span>` : Q.draw(html, { edit: true, src })}</div>`;
+    const rows = (s, n) => {
+      const b = box(s), tick = s.type === 'mcq' ? 'radio' : s.type === 'mrq' ? 'checkbox' : '', two = s.type === 'matching', list = two ? b.pairs : b.texts;
+      return list.map((t, i) => `<div class="q-row" data-row="${i}">${tick ? `<input type="${tick}" name="qr${n}" title="Correct"${b.correct.includes(i) ? ' checked' : ''}>` : ''}${(two ? t : [t]).map((v, k) => `<textarea rows="${s.type === 'frq' ? 2 : 1}" dir="auto" data-col="${k}">${esc(v)}</textarea>`).join('')}<button class="q-del" title="Remove">✕</button></div>`).join('') + `<div><button class="q-add">+ ${two ? 'Pair' : tick ? 'Choice' : 'Answer'}</button></div>`;
+    };
+    const boxes = (s, n) => {
+      const b = box(s), lines = (k, l, h) => `<div><div class="lbl">${l}</div><textarea class="q-lines" data-list="${k}" rows="${Math.max(3, h.length + 1)}" dir="auto">${esc(h.join('\n'))}</textarea></div>`;
+      return `<div><div class="lbl">Question (___ is a ${s.type === 'gap' ? 'gap' : 'blank'}${/\[/.test(b.stem) ? '; a name in [ ] is its picture or audio' : ''})</div><textarea class="q-stem" rows="${Math.max(2, b.stem.split('\n').length + 1)}" dir="auto">${esc(b.stem)}</textarea></div>`
+        + (s.type === 'gap' ? lines('texts', 'The missing words, in order, one per line', b.texts) + lines('extra', 'Extra words that fit no gap, one per line', b.extra)
+          : s.type === 'ordering' ? lines('texts', 'The items in the right order, one per line (students see them shuffled)', b.texts)
+          : `<div class="lbl">${{ mcq: 'Choices: mark the correct one', mrq: 'Choices: mark the correct ones', string: 'Accepted answers', frq: 'Model answers', matching: 'Pairs (students see the right side shuffled)' }[s.type]}</div>${rows(s, n)}`);
+    };
+    const partHtml = (s, n) => {
+      const c = s.p.type === 'mcq' ? 'radio' : s.p.type === 'mrq' ? 'checkbox' : '';
+      return `<div class="q-head">${st.length > 1 ? `<b>Part ${n + 1}</b>` : ''}<select class="q-type" aria-label="Question type">${Q.TYPES.map(t => `<option value="${t}"${t === s.type ? ' selected' : ''}>${esc(Q.NAMES[t])}</option>`).join('')}</select>${s.boxes ? '' : `<button class="q-rewrite" title="Type the whole question again, with its answers">Add or remove ${c ? 'choices' : 'answers'}…</button>`}</div>`
+        + (s.type !== s.p.type ? `<div class="warnline">Check that the instruction still fits the new type.${mix(s)}</div>` : '')
+        + (s.boxes ? boxes(s, n) : Q.fields(s.p).map(f => { const i = /^choice:(\d+)$/.exec(f.key); return `<div><div class="lbl">${esc(f.label)}</div><div class="q-field">${c && i ? `<input type="${c}" name="qc${n}" data-correct="${i[1]}" title="Correct"${(s.correct || [...s.p.choices.keys()].filter(k => s.p.choices[k].is_correct)).includes(+i[1]) ? ' checked' : ''}>` : ''}${text(f.key, s.map.has(f.key) ? s.map.get(f.key) : f.html, f.plain)}</div></div>`; }).join(''));
+    };
+    // how much of the section's practice is multiple choice after the change
+    function mix(s) {
+      const mine = refsOf(sess, qid), sec = (mine[0] || {}).sourceSectionId, all = Object.values(sess.questionRefs || {}).filter(r => r.sourceSectionId === sec && r.role === 'practice');
+      if (!all.length || !mine.some(r => r.role === 'practice')) return '';
+      const type = r => String(r.questionId).slice(0, 12) === qid && (r.partNumber || 1) - 1 === st.indexOf(s) ? s.type : r.questionType;
+      return ` Section ${esc(sec)} then has ${all.filter(r => type(r) === 'mcq').length} multiple choice of ${all.length} practice questions.`;
+    }
+    const q = s => ed.querySelector(s), again = () => { q('#q-save').disabled = !dirty(); };
+    function start(content, isForced) { base = content; forced = isForced; pass = null; st = base.parts.map(p => ({ p, type: p.type, map: new Map(), correct: null, boxes: false, cache: {} })); }
+    function drawPart(n) { const d = ed.querySelectorAll('.q-part')[n]; d.innerHTML = partHtml(st[n], n); }
+    function choose(textIs) {
+      q('#q-choose').innerHTML = `<div class="warnline">${esc(textIs)} <button id="q-current">Start from the current text</button> <button id="q-keep">Keep my edit</button></div>`;
+      q('#q-current').onclick = async () => { try { g = await loadQuestion(sid, qid); sha = g.baseSha; start(g.originalContent, g.hasPending); form(); } catch (e) { q('#q-problems').textContent = e.message; } };
+      q('#q-keep').onclick = async () => { try { sha = (await loadQuestion(sid, qid)).baseSha; q('#q-choose').innerHTML = ''; forced = true; again(); await save(); } catch (e) { q('#q-problems').textContent = e.message; } };
+    }
+    async function save() {
+      const c = build(), bad = Q.check(c), b = q('#q-save');
+      if (REVIEW.busy) { q('#q-problems').textContent = 'Please wait until QMS is checked (see above), then press Save again.'; return; }
+      q('#q-problems').textContent = bad.join('\n'); if (bad.length) return;
+      b.classList.add('busy'); b.disabled = true; b.textContent = 'Saving…';
+      try { await saveFix(sid, qid, c, sha); }
+      catch (e) {
+        b.classList.remove('busy'); b.textContent = 'Save'; again();
+        if (e.payload && e.payload.code === 'QUESTION_CHANGED_IN_QMS') choose('This question changed in QMS after you opened it.'); else q('#q-problems').textContent = `Not saved: ${e.message}`;
+        return;
+      }
+      changed();
+      if (REVIEW.el === el && REVIEW.turn === turn) await questionEditor(ctx);
+    }
+    function form() {
+      const f = fixes(sid)[qid], notes = [];
+      if (g.hasPending && !f) notes.push('An edit made elsewhere is waiting in the Session tool for this question. It is included here, and saving takes it over.');
+      if (f && f.state === 'sent') notes.push(`This fix is in update job ${f.jobId}, not published yet. If you edit it again, don’t publish that job.`);
+      if (Q.hasSound(base, g.assets || [])) notes.push('The audio is not changed and may no longer match.');
+      ed.innerHTML = `<div class="bar2"><b class="mono">${qid}</b><span class="msg">This changes the question in every session that uses it.</span>${f && f.state === 'saved' ? '<button id="q-drop">Drop my edit</button>' : ''}<button class="go" id="q-save">Save</button></div>
+        <div class="stage"><div class="qform"><div id="q-choose"></div><div class="err" id="q-problems"></div>${notes.map(t => `<div class="warnline">${esc(t)}</div>`).join('')}
+        ${base.statement ? `<div class="q-passage"><div class="lbl">Passage, for all parts</div><div class="q-field">${text('statement', base.statement)}</div></div>` : ''}${st.map((s, n) => `<div class="q-part">${partHtml(s, n)}</div>`).join('')}</div>${see}</div>`;
+      again(); q('#q-save').onclick = save;
+      if (q('#q-drop')) q('#q-drop').onclick = async () => { if (!confirm('Drop your edit of this question? It goes back to what QMS has.')) return; try { await discardFix(sid, qid); changed(); await questionEditor(ctx); } catch (e) { q('#q-problems').textContent = e.message; } };
+      const at = e => { const d = e.target.closest('.q-part'); return d ? [...ed.querySelectorAll('.q-part')].indexOf(d) : -1; }, body = q('.qform');
+      body.addEventListener('input', e => {
+        const t = e.target, n = at(e), s = st[n], seg = t.closest('.q-txt');
+        if (seg) {
+          const key = seg.dataset.key, m = new Map([...seg.querySelectorAll('.q-seg')].map(x => [+x.dataset.seg, x.textContent]));
+          if (key === 'statement') pass = Q.setSegments(base.statement, m);
+          else { const fl = Q.fields(s.p).find(x => x.key === key); s.map.set(key, fl.plain ? m.get(0) : Q.setSegments(fl.html, m)); }
+        } else if (t.matches('.q-stem')) box(s).stem = t.value;
+        else if (t.matches('.q-lines')) box(s)[t.dataset.list] = t.value.split('\n');
+        else if (t.matches('.q-row textarea')) { const i = +t.closest('.q-row').dataset.row, b = box(s); if (s.type === 'matching') b.pairs[i][+t.dataset.col] = t.value; else b.texts[i] = t.value; }
+        q('#q-problems').textContent = ''; again();
+      });
+      body.addEventListener('change', e => {
+        const t = e.target, n = at(e), s = st[n]; if (!s) return;
+        if (t.matches('.q-type')) { if (!s.boxes) toBoxes(s); s.type = t.value; s.boxes = s.type !== s.p.type; drawPart(n); }
+        else if (t.dataset.correct !== undefined) s.correct = [...t.closest('.q-part').querySelectorAll('[data-correct]')].filter(x => x.checked).map(x => +x.dataset.correct);
+        else if (t.matches('.q-row input')) box(s).correct = [...t.closest('.q-part').querySelectorAll('.q-row input')].map((x, i) => x.checked ? i : -1).filter(i => i >= 0);
+        else return;
+        again();
+      });
+      body.addEventListener('click', e => {
+        const t = e.target.closest('button'), n = at(e), s = st[n]; if (!t || !s) return;
+        const b = () => box(s), two = s.type === 'matching';
+        if (t.matches('.q-rewrite')) toBoxes(s);
+        else if (t.matches('.q-add')) { if (two) b().pairs.push(['', '']); else b().texts.push(''); }
+        else if (t.matches('.q-del')) { const i = +t.closest('.q-row').dataset.row; (two ? b().pairs : b().texts).splice(i, 1); b().correct = b().correct.filter(k => k !== i).map(k => k > i ? k - 1 : k); }
+        else return;
+        drawPart(n); again();
+      });
+      body.addEventListener('paste', e => { if (!e.target.closest('.q-seg')) return; e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s*[\r\n]+\s*/g, ' ')); });
+      body.addEventListener('drop', e => { if (e.target.closest('.q-seg')) e.preventDefault(); });
+      body.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.q-seg')) e.preventDefault(); });
+    }
+    start(g.content, false); form();
+    REVIEW.unsaved = () => ed.contains(q('#q-save')) && dirty();
+    if (g.stale) choose('This question changed in QMS after this edit was saved.');
+  }
+
+  async function openReview(want, onClose, { question } = {}) {
     const sid = want || reviewSessionId();
     if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
-    if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS; ROOT.appendChild(st); }
-    if (REVIEW.el) REVIEW.el.remove();
+    if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS + QUESTION_CSS; ROOT.appendChild(st); }
+    const leave = () => !(REVIEW.unsaved && REVIEW.unsaved()) || confirm('Your changes to this question are not saved yet. Leave them?');
+    if (REVIEW.el) { if (!leave()) return; REVIEW.el.remove(); }
+    REVIEW.unsaved = null;
     const el = document.createElement('div'); el.id = 'd2m-rv'; REVIEW.el = el;
     el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><input class="mono" id="rv-sidin" aria-label="Session ID" maxlength="12" style="width:130px;padding:4px 8px"><button class="ibtn" id="rv-go" title="Open this session" style="width:auto;padding:0 10px;font-size:12px">Open</button><button class="ibtn" id="rv-close" title="Close">×</button></div>
       <div class="main"><div class="list" id="rv-list">Loading the session…</div><div class="ed" id="rv-ed"><div class="stage"><div class="hint">Pick a slide on the left.</div></div></div></div></div>`;
@@ -3054,21 +3459,41 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
     const rm = releaseMismatch();
     if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
-    q('#rv-close').onclick = () => { if (el.inert) return; el.remove(); REVIEW.el = null; onClose?.(); };
+    const bar = document.createElement('div'); bar.id = 'rv-fixbar'; bar.hidden = true; q('.win').insertBefore(bar, q('.main'));
+    q('#rv-close').onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; el.remove(); REVIEW.el = null; onClose?.(); };
     let sess;
     try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    if (REVIEW.el !== el) return;  // closed meanwhile
     const refs = sess.slideRefs || {};
     const slides = (sess.items || []).filter(x => x.kind === 'slide');
     q('#rv-list').innerHTML = '';
-    slides.forEach((x, k) => {
+    const pick = (it, open) => { if (!leave()) return; REVIEW.unsaved = null; REVIEW.turn = {}; el.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); open(); };
+    // v1.41.0 the questions, where they are in the session; the parts of one question are one entry
+    const badges = () => { const f = fixes(sid); el.querySelectorAll('.item.q').forEach(i => { const x = f[i.dataset.id], b = i.querySelector('.badge'); b.textContent = FIX_LABEL(x); b.classList.toggle('done', !!x && x.state === 'done'); }); };
+    const fb = window.D2M_QUESTION ? fixBar(sid, bar, badges) : null;
+    const changed = () => { badges(); fb.clear(); };
+    const addQuestion = (x, prev) => {
+      const qid = String(x.questionId).slice(0, 12); if (!fb || (prev && prev.kind === 'question' && String(prev.questionId).slice(0, 12) === qid && prev.role === x.role)) return;
+      const types = [...new Set(refsOf(sess, qid).map(r => typeName(r.questionType)))];
+      const it = document.createElement('div'); it.className = 'item q'; it.dataset.id = qid;
+      it.innerHTML = `<div class="qbox">${esc(types.join(', ') || 'Question')}</div><div class="cap"><span>Question · ${esc(ROLE(x.role))}</span><span class="mono">${qid}</span></div><span class="badge"></span>`;
+      it.onclick = () => pick(it, () => questionEditor({ sid, qid, sess, changed }));
+      q('#rv-list').appendChild(it);
+    };
+    const inOrder = sess.items || [];
+    inOrder.forEach((x, i) => {
+      if (x.kind !== 'slide') { if (/^\d{12}/.test(String(x.questionId || ''))) addQuestion(x, inOrder[i - 1]); return; }
+      const k = slides.indexOf(x);
       const r = refs[x.slideId] || {};
       const it = document.createElement('div'); it.className = 'item'; it.dataset.id = x.slideId;
       it.innerHTML = `<img alt="" loading="lazy"><div class="cap"><span>${k + 1}. ${esc(r.slideTitle || r.title || 'Slide')}</span><span class="mono">${esc(x.slideId)}</span></div>`;
       if (r.previewPngPath) it.querySelector('img').src = assetUrl(r.previewPngPath, r.sourceHash || '');
-      it.onclick = () => { el.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); editSlide(sid, x.slideId, it, sess.meta || {}); };
+      it.onclick = () => pick(it, () => editSlide(sid, x.slideId, it, sess.meta || {}));
       q('#rv-list').appendChild(it);
     });
-    if (!slides.length) q('#rv-list').textContent = 'This session has no slides yet.';
+    if (!q('.item')) q('#rv-list').textContent = 'This session has no slides yet.';
+    badges();
+    if (question) { const it = q(`.item.q[data-id="${String(question).slice(0, 12)}"]`); if (it) { it.click(); it.scrollIntoView?.({ block: 'nearest' }); } else q('#rv-ed').innerHTML = `<div class="stage"><div class="err">Question ${esc(question)} is not in this session any more.</div></div>`; }
   }
   // The Session tool's own editing rules (read from its widget editor, 2026-12-04), followed here:
   // move/resize stay inside the slide; smallest size 5 %; locked items do not move; arrow keys 1 % (Shift 5 %);
@@ -4682,6 +5107,24 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (!r || b.disabled) return;
       if (canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
     });
+    const editRow = (r, question) => {
+      r.b.editing = true;
+      barrier();
+      openReview(r.sid, () => { r.b.editing = false; barrier(); }, { question }).catch(e => {
+        r.b.editing = false; barrier(); log(esc(e.message), 'err');
+      });
+    };
+    // v1.41.0 Edit on a question in a deck's preview (its frame asks): only while that deck waits at Export
+    if (BATCH.onAsk) window.removeEventListener('message', BATCH.onAsk);
+    if (BATCH.onFixes) window.removeEventListener('d2m-fixes', BATCH.onFixes);
+    window.addEventListener('d2m-fixes', BATCH.onFixes = () => { if (BATCH.build) barrier(); });  // a fix finished after its window was closed
+    window.addEventListener('message', BATCH.onAsk = e => {
+      const d = e.data; if (!d || d.__d2m !== 'edit-question' || e.origin !== location.origin) return;
+      const r = BATCH.rows.find(x => x.frame && x.frame.contentWindow === e.source);
+      if (!r || String(r.sid) !== String(d.sid) || !/^\d{12}$/.test(d.qid)) return;
+      if (REVIEW.el) { if (r.b?.editing) REVIEW.el.querySelector(`.item.q[data-id="${d.qid}"]`)?.click(); return; }
+      if (r.b?.state === 'parked' && r.b.type === 'export') editRow(r, d.qid);
+    });
     q('#bt-table').addEventListener('click', e => {
       const b = e.target.closest('button'), tr = e.target.closest('[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
       if (!b || !r || b.disabled) return;
@@ -4689,13 +5132,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (b.classList.contains('bt-recheck')) recheck(r);
       if (b.classList.contains('bt-join')) joinBatch(r);
       if (r.b?.state === 'parked' && r.b.type === 'export') {
-        if (b.classList.contains('bt-edit') && !REVIEW.el) {
-          r.b.editing = true;
-          barrier();
-          openReview(r.sid, () => { r.b.editing = false; barrier(); }).catch(e => {
-            r.b.editing = false; barrier(); log(esc(e.message), 'err');
-          });
-        }
+        if (b.classList.contains('bt-edit') && !REVIEW.el) editRow(r);
         if (b.classList.contains('bt-preview')) {
           if (BATCH.shown !== r) showFrame(r);
           r.b.R.querySelector('[data-session-preview]')?.click();
@@ -5448,6 +5885,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     if (c.cls === 'ok') {
       b.step = name;
+      if (c.x === 'export') { if (b.askedExport) BATCH.build.grants.get(r.k)?.delete('export'); b.askedExport = true; }  // asked again: a question fix is not finished; wait for a new OK
       if (c.x === 'send') {
         const live = sendPrompt(b, c.label);
         if (!live || !live.n) return stopDeck(r, name, 'Cannot verify the Send count. Re-check the deck.');
@@ -5705,7 +6143,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const open = {};
       for (const t of OK_TYPES) {
         advanceQueue(B, t);
-        const ks = live.filter(r => r.b.state === 'parked' && r.b.type === t && !r.b.editing && !hasGrant(r, t)).map(r => r.k);
+        const ks = live.filter(r => r.b.state === 'parked' && r.b.type === t && !r.b.editing && !hasGrant(r, t) && !(t === 'export' && openFixes(r.sid).length)).map(r => r.k);
         if (ks.length && !B.releasing[t] && (t === 'export' || !live.some(r => blocksOK(r, t)))) open[t] = ks;
       }
       B.open = open;
@@ -5713,7 +6151,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       for (const r of live) if (r.b.state === 'parked') {
         const t = r.b.type;
         Object.assign(r.b, { status: `Waiting at ${OK_NAME[t]}`, cls: 'wait',
-          detail: r.b.editing ? 'Reviewing slides' : hasGrant(r, t) ? 'Next in line' : open[t] ? 'Waiting for your OK' : 'Waiting for the other decks' });
+          detail: r.b.editing ? 'Reviewing slides' : t === 'export' && openFixes(r.sid).length ? `Question fix not finished (${openFixes(r.sid).join(', ')}): press Edit slides` : hasGrant(r, t) ? 'Next in line' : open[t] ? 'Waiting for your OK' : 'Waiting for the other decks' });
       }
     }
     render();
@@ -6420,7 +6858,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const addOnce = (id, type) => attempt(`Add section ${id}`, async () => { if (await sectionIn(id)) return; await addSection(id, type); });
     for (const s of pl.sections) {
       if (!have.has(s.sectionId)) { await addOnce(s.sectionId, s.type && s.type !== 'regular' ? s.type : null); have.add(s.sectionId); secAdded++; }
-      else await attempt(`Refresh section ${s.sectionId}`, async () => { sess = await getSession(sid); await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId: s.sectionId, expectedRevision: sess.revision, apply: true }); });
+      else await attempt(`Refresh section ${s.sectionId}`, async () => { sess = await refreshSection(sid, s.sectionId); });
     }
     for (const t of temp.keys()) if (!have.has(t)) { await addOnce(t, 'temp'); have.add(t); secAdded++; }
     log(`Sections ready (${have.size}).`, 'ok');
@@ -6526,7 +6964,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           // say which questions QMS doesn't have in that section, and where they are
           if (/not part of the source QMS Section/i.test(e.message || '')) {
             const srcs = [...new Set(entries(todo).map(x => String(x.source || r.sec)))], inSessSecs = new Set(((await getSession(sid)).sections || []).map(x => String(x.sectionId)));
-            for (const sc of srcs.filter(x => inSessSecs.has(x))) { sess = await getSession(sid); await api('/new-session/sections/refresh-from-qms', { sessionId: sid, sectionId: sc, expectedRevision: sess.revision, apply: true }).catch(() => null); }
+            for (const sc of srcs.filter(x => inSessSecs.has(x))) await refreshSection(sid, sc).catch(() => null);
             sess = await getSession(sid);
             try { res = await api('/new-session/questions/add-batch', body(todo)); log(`The session's copy of section${srcs.length > 1 ? 's' : ''} ${srcs.join(', ')} was older than QMS; refreshed it, and the questions went in.`, 'ok'); }
             catch (e2) {
@@ -6839,6 +7277,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         .sheet img{width:100%;height:100%;object-fit:contain;display:block}
         .sheet iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
         .cap{color:#c9ccd0;font-size:12px;text-align:center;margin-top:6px}
+        .cap button{margin-left:10px;border:0;border-radius:6px;padding:3px 12px;background:#4f46e5;color:#fff;font:600 12px system-ui;cursor:pointer}
+        .cap .fx{margin-left:10px;color:#fcd34d;font-weight:600}
         .drawn{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:6%;text-align:center}
         .drawn h1{font-size:calc(var(--w) * .045);margin:0;color:#1d3557}
         .drawn h2{font-size:calc(var(--w) * .032);margin:0 0 3%;color:#1d3557}
@@ -6906,8 +7346,21 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       }
       pages.push({ html: `<div class="drawn"><h1>Thank You!</h1></div>`, cap: 'Thank You slide (drawn by the tool at Export)' });
       W('tot').textContent = pages.length;
-      W('pages').innerHTML = pages.map((p, i) => `<section class="page" data-n="${i + 1}"><div class="sheet" id="sheet-${i}">${p.html}</div><div class="cap">${i + 1} · ${esc(p.cap)}</div></section>`).join('');
-      pages.forEach((p, i) => { p.el = W(`sheet-${i}`); });
+      W('pages').innerHTML = pages.map((p, i) => `<section class="page" data-n="${i + 1}"><div class="sheet" id="sheet-${i}">${p.html}</div><div class="cap">${i + 1} · ${esc(p.cap)}${p.q && /^\d{12}$/.test(p.q.base) ? `<button data-edit-q="${p.q.base}" title="Change its words or its type">Edit</button><span class="fx" id="fix-${i}"></span>` : ''}</div></section>`).join('');
+      pages.forEach((p, i) => { p.el = W(`sheet-${i}`); if (p.q) p.fx = W(`fix-${i}`); });
+      // v1.41.0 Edit: the question opens in Check & edit slides, in the Deck → MT tab (in a batch, the batch page opens it)
+      doc.addEventListener('click', e => {
+        const b = e.target.closest('[data-edit-q]'); if (!b) return;
+        const qid = b.dataset.editQ;
+        if (BATCH_FRAME) window.parent.postMessage({ __d2m: 'edit-question', sid, qid }, location.origin); else openReview(sid, null, { question: qid });
+        W('status').textContent = `Question ${qid} opens in the Deck → MT tab, while the session waits before Export.`;
+        try { (BATCH_FRAME ? window.parent : window).focus(); } catch (e2) { /* the person switches tabs */ }
+      });
+      const drawn = pg => `<iframe src="${SAT}/questions/${pg.q.id}/preview?t=${Date.now()}" title="${esc(pg.q.id)}"></iframe>`;
+      const marks = () => { const f = fixes(sid); for (const pg of qPages) { const x = f[pg.q.base], now = x ? x.state : ''; if (pg.was !== undefined && pg.was !== now && pg.tool) pg.el.innerHTML = drawn(pg); pg.was = now; pg.fx.textContent = FIX_LABEL(x); } };
+      marks();
+      const onFix = e => { if (w.closed) return; if (!e || !e.key || e.key === `d2m-fixes:${sid}`) marks(); };
+      window.addEventListener('d2m-fixes', onFix); window.addEventListener('storage', onFix);
       // page counter + zoom
       const io = new w.IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) W('cur').textContent = e.target.dataset.n; }), { threshold: 0.55 });
       doc.querySelectorAll('.page').forEach(el => io.observe(el));
@@ -6922,7 +7375,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const queue = qPages.slice();
       const worker = async () => {
         for (let pg; (pg = queue.shift());) {
-          const urlPdf = /^\d{12}$/.test(pg.q.base) ? await questionPdfUrl(pg.q.base) : null;
+          // v1.41.0 the Session tool's own rendering first: the packages of our questions hold no PDF
+          const has = /^\d{12}$/.test(pg.q.base), tool = has && await fetch(`${SAT}/questions/${pg.q.id}/preview`, { credentials: 'include' }).then(r => r.ok, () => false);
+          if (tool) { pg.tool = true; pg.el.innerHTML = drawn(pg); rendered++; done++; status(); continue; }
+          const urlPdf = has ? await questionPdfUrl(pg.q.base) : null;
           if (urlPdf) { pg.el.innerHTML = `<iframe src="${urlPdf}#toolbar=0&navpanes=0&scrollbar=0&view=Fit" title="${esc(pg.q.id)}"></iframe>`; rendered++; }
           done++; status();
         }
@@ -6998,7 +7454,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       for (const q of list) {
         const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
         const j = pq && (isObj(pq.data) ? pq.data : pq);
-        if (!j || (q.updStems && stemsOf(j) !== q.updStems) || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
+        // v1.41.0 the type and the answers count too, not only the text; a question fixed since in the preview is checked as that fix (openFixes)
+        const shows = !!j && isObj(j.content) && Array.isArray(j.content.parts), fixed = shows && fixedSince(fixes(sid)[q.id], j.content);
+        const old = !fixed && ((q.updStems && stemsOf(j) !== q.updStems) || (q.updContent && shows && !window.D2M_QUESTION.looksSame(j.content, q.updContent)));
+        if (!j || old || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
       }
       return out;
     }
@@ -7006,7 +7465,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (!list.length) return [];
       ui.stage('qms');
       const memo = updMemo();
-      list.forEach(q => { const m = memo[q.id]; if (m && m.fp === fingerprint(q)) { q.updJob = m.jobId; q.updStems = m.stems; q.updSent = m.to; } });
+      list.forEach(q => { const m = memo[q.id]; if (m && m.fp === fingerprint(q)) { q.updJob = m.jobId; q.updStems = m.stems; q.updContent = m.content; q.updSent = m.to; } });
       const earlier = list.filter(q => q.updJob);
       // v1.31.3 (Mohamed): updates sent by an earlier run that QMS already shows are not published (or asked about) again
       const earlierLeft = earlier.length ? new Set(await notPublished(earlier)) : new Set();
@@ -7042,7 +7501,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
                 const refs = [...new Set((JSON.stringify(j).match(new RegExp(`${q.id}_\\d+\\.[a-z0-9]+`, 'gi')) || []))].filter(n => !f[n]);
                 if (refs.length) throw new Error(`question ${q.id}: picture file(s) ${refs.join(', ')} are not in the Questions tool's ZIP.`);
                 if (q.audios && (!/data-node-type=\\?"audio\\?"/.test(JSON.stringify(j)) || !Object.keys(f).some(n => /\.(mp3|wav|ogg|m4a)$/i.test(n)))) throw new Error(`question ${q.id}: its audio is not in the Questions tool's JSON / ZIP, so the update was not sent.`);
-                files[q.id] = f; q.updStems = stemsOf(j);
+                files[q.id] = f; q.updStems = stemsOf(j); q.updContent = j.content;
               }
             }, 'If it is a sign-in or loading problem, sign in to the Questions tool in another tab, then Retry. If the question text is wrong, fix the deck and read it again.');
           }
@@ -7058,8 +7517,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           catch (e) { if (e.notPosted) throw e; throw new Stopped(`Update stopped: ${e.message.replace(/the move/g, 'the update')}`); }
         }, 'The update tool refused it, so nothing was sent; Retry is safe.');
         const m2 = updMemo();
-        toSend.forEach(q => { q.updJob = jobId; q.updSent = q.updTo; m2[q.id] = { jobId, fp: fingerprint(q), stems: q.updStems, to: q.updTo, at: new Date().toISOString() }; });
+        toSend.forEach(q => { q.updJob = jobId; q.updSent = q.updTo; m2[q.id] = { jobId, fp: fingerprint(q), stems: q.updStems, content: q.updContent, to: q.updTo, at: new Date().toISOString() }; });
         updMemo(m2);
+        // the deck's new text replaces a fix made earlier in the preview
+        const over = toSend.filter(q => (fixes(sid)[q.id] || {}).state && fixes(sid)[q.id].state !== 'saved').map(q => q.id);
+        if (over.length) { over.forEach(id => setFix(sid, id, null)); log(`The deck's text replaces the fix made in the preview for: ${over.join(', ')}. Look at ${over.length > 1 ? 'them' : 'it'} in the preview before Export.`, 'warn'); }
         log(`Update job ${esc(jobId)} sent to QMS (${toSend.length} question(s)).`, 'ok');
       }
       const jobs = [...new Set(list.map(q => q.updJob))];
@@ -7109,7 +7571,19 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (fixed.length) { await api('/new-session/save', { sessionId: sid, session: s }); log(`Question types corrected before Export (the Session tool had stored part 1's type on later parts): ${esc(fixed.join(', '))}.`, 'warn'); }
       return fixed.length;
     }
+    // v1.41.0 questions fixed in the preview: published and in the session? → what Export still waits for ('' = nothing)
+    async function fixesWait() {
+      if (!Object.values(fixes(sid)).some(f => f.state !== 'done' || (f.oldJobs || []).length)) return '';
+      try { const r = await finishFixes(sid, 10); return r.left.map(x => `question ${x.qid}: ${x.why}`).join(' '); }
+      catch (e) { return `the question fixes could not be checked (${e.message}).`; }
+    }
     async function exportAndValidate(notes, idMap) {
+    const early = Object.keys(fixes(sid)).length ? await fixesWait() : '';  // the published ones into the session before the readiness check
+    if (early) log(`Question fixes not finished: ${esc(early)}`, 'warn');
+    if (keptWorksheets(sid)) await attempt('Put the worksheet IDs back', () => putWorksheetsBack(sid));
+    const state = () => JSON.stringify(Object.entries(fixes(sid)).map(([q, f]) => [q, f.state, f.at]));
+    for (let approved = false; ;) {
+    const checked = state();
     // export readiness (title fixed automatically; any blocker can be fixed in the tool, then Retry)
     const rd = await attempt('Check export readiness', async () => {
       let r0 = await readiness();
@@ -7128,10 +7602,18 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }, 'Fix it in the Session tool (another tab), then press Retry.');
     const pv = btn('Preview all slides', () => previewSession());
     pv.dataset.sessionPreview = '1';
-    if (!await checkpoint('the session is built and ready to export (no blockers).',
-      'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session.' +
+    if (!approved && !await checkpoint('the session is built and ready to export (no blockers).',
+      'Export and publish the final MT package, then download it and check it with the quality team\'s rules. Use “Preview all slides” first to look through the whole session; Edit on a question there changes its words or type.' +
         (tooLong.length ? ` <b>Look first at slide(s) ${tooLong.map(x => x[0]).join(', ')} of the deck: their text may not fit on one slide.</b>` : ''),
       'export MT package', 'The session is built but not exported. You can export it from the tool.', [pv])) return;
+    const waits = await fixesWait();
+    if (!waits && state() === checked) break;
+    if (!waits) { approved = true; log('A question fix came into the session after the readiness check: checked again.'); continue; }
+    approved = false;
+    log(`Export waits: ${esc(waits)} Finish it in Check &amp; edit slides, then press Export again.`, 'warn');
+    }
+    const others = Object.keys(fixes(sid)).length ? await othersPending(sid).catch(() => []) : [];
+    if (others.length) log(`Not made here and not in this package: question edits waiting in the Session tool for ${others.map(esc).join(', ')}.`, 'warn');
     const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
     ui.stage('export');
     const ex = await attempt('Start Export', () => critical(async () => {

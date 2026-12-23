@@ -13,7 +13,7 @@ chrome.action.onClicked.addListener(async tab => {
   if (!onSat && !onQms) { chrome.tabs.create({ url: SAT_URL }); return; }
   const target = { tabId: tab.id };
   if (onSat) await chrome.scripting.executeScript({ target, files: ['bridge.js'] });  // isolated world: talks to this worker
-  await chrome.scripting.executeScript({ target, files: onSat ? ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js'] : ['engine.js'], world: 'MAIN' });
+  await chrome.scripting.executeScript({ target, files: onSat ? ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js'] : ['engine.js'], world: 'MAIN' });
 });
 
 // Deck downloads are kept here briefly and handed to the page in chunks (messages have a size limit).
@@ -172,7 +172,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         // the document the probe answered in (Chrome 106+), so a frame that navigated since gets nothing; else the frame
         const target = hits[0].documentId ? { tabId, documentIds: [hits[0].documentId] } : { tabId, frameIds };
         await chrome.scripting.executeScript({ target, files: ['bridge.js'] });  // isolated world: the frame's own bridge
-        await chrome.scripting.executeScript({ target, files: ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js'], world: 'MAIN' });
+        await chrome.scripting.executeScript({ target, files: ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js'], world: 'MAIN' });
         return { ok: true, frameIds };
       } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
     }

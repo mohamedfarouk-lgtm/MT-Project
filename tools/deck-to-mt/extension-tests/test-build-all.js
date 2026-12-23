@@ -26,7 +26,7 @@ const T0 = Date.now();
 
 const FRAME_SRC = '/session-authoring-tool/api/auth/session';
 const ENGINE_SRC = fs.readFileSync(path.join(extDir, 'engine.js'), 'utf8');
-const ENGINE = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js'].filter(f => fs.existsSync(path.join(extDir, f))).map(f => fs.readFileSync(path.join(extDir, f), 'utf8'));
+const ENGINE = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js'].filter(f => fs.existsSync(path.join(extDir, f))).map(f => fs.readFileSync(path.join(extDir, f), 'utf8'));
 const mtZip = fs.readFileSync(path.join(__dirname, '../../mt-validation/data/input/issue/132175607851_mt.zip'));
 const link = id => `https://docs.google.com/presentation/d/${id}/edit`;
 const SID_NATIVE = '111122223333';  // the session ID on the fixtures' title slides
@@ -759,9 +759,29 @@ function engineLabels(src) {
     ok(b.okLines('export').length === 2 && root.querySelector('#rv-sidin')?.value === b.ids[0], 'editor holds only its own deck');
     b.q('#bt-table [data-k="1"] .bt-edit').getRootNode().querySelector('#rv-close').click();
     ok(b.q('#bt-table [data-k="1"] .bt-preview') && b.okLines('export').length === 3, 'return restores the batch and its previews');
+    // v1.41.0 Edit on a question in a deck's preview: that deck's frame asks the batch page, which opens it as Edit slides does
+    const ask = (k, sid) => b.w.dispatchEvent(new b.w.MessageEvent('message', { source: b.frame(k).contentWindow, origin: b.w.location.origin, data: { __d2m: 'edit-question', sid, qid: '777788880000' } }));
+    ask(1, b.ids[1]);
+    ok(!root.querySelector('#d2m-rv') && b.okLines('export').length === 3, 'v1.41.0: a frame can open its own session only');
+    ask(2, b.ids[1]);
+    ok(b.okLines('export').length === 2 && root.querySelector('#rv-sidin')?.value === b.ids[1] && !b.okLines('export').some(l => l.includes(b.ids[1])), 'v1.41.0: Edit in a preview opens that deck and holds its Export', b.okLines('export'));
+    root.querySelector('#rv-close').click(); ok(b.okLines('export').length === 3, 'v1.41.0: closed: it can be exported again');
+    b.store.setItem('d2m-fixes:' + b.ids[0], JSON.stringify({ 777788880000: { state: 'saved', content: { parts: [] }, before: { parts: [] } } }));
+    b.q('#bt-table [data-k="1"] .bt-edit').click(); root.querySelector('#rv-close').click();
+    ok(b.okLines('export').length === 2 && /question fix/i.test(b.detail(1)) && b.q('#bt-table [data-k="1"] .bt-edit'), 'v1.41.0: a question fix not finished: that deck is not exported with the others, and says why', [b.okLines('export'), b.detail(1)]);
+    b.store.removeItem('d2m-fixes:' + b.ids[0]); b.q('#bt-table [data-k="1"] .bt-edit').click(); root.querySelector('#rv-close').click(); ok(b.okLines('export').length === 3, 'v1.41.0: finished: it can be');
+    // it finishes after that window is closed: the page notices by itself
+    b.store.setItem('d2m-fixes:' + b.ids[0], JSON.stringify({ 777788880000: { state: 'saved', content: { parts: [] }, before: { parts: [] } } })); b.w.dispatchEvent(new b.w.Event('d2m-fixes')); const n2 = b.okLines('export').length;
+    b.store.removeItem('d2m-fixes:' + b.ids[0]); b.w.dispatchEvent(new b.w.Event('d2m-fixes')); ok(n2 === 2 && b.okLines('export').length === 3, 'v1.41.0: finished after the window is closed: offered again', [n2, b.okLines('export').length]);
     b.q('#bt-table [data-k="1"] .bt-preview').click();
     ok(b.frame(1).style.left === '0px' && b.frame(1).contentDocument.getElementById('d2m-frame-back'), 'preview brings its deck frame on screen');
     b.frame(1).contentDocument.getElementById('d2m-frame-back').click();
+    // a fix saved just as Export is pressed: that deck is not exported with this OK, and is asked about again
+    b.store.setItem('d2m-fixes:' + b.ids[0], JSON.stringify({ 777788880000: { state: 'saved', content: { parts: [] }, before: { parts: [] } } }));
+    b.okBlock('export').querySelector('button').click();
+    await b.until(() => [2,4].every(k => b.cell(k).startsWith('Exported')) && /question fix/i.test(b.detail(1)));
+    ok(!b.cell(1).startsWith('Exported') && !b.okLines('export').length, 'v1.41.0: a fix saved as Export is pressed: that deck waits for a new OK', [b.cell(1), b.detail(1)]);
+    b.store.removeItem('d2m-fixes:' + b.ids[0]); b.w.dispatchEvent(new b.w.Event('d2m-fixes')); ok(b.okLines('export').length === 1, 'v1.41.0: and is offered when the fix is finished', b.okLines('export'));
     b.okBlock('export').querySelector('button').click();
     await b.until(b.ended);
     ok([1,2,4].every(k => b.cell(k).startsWith('Exported')) && b.cell(3).includes('Waiting for Graphic'), 'exports the three ready decks');

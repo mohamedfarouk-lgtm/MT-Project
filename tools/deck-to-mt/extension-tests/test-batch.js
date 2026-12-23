@@ -107,7 +107,7 @@ L.D = 'hello';
   w.open = () => null;
   w.console.debug = () => {};
   w.document.execCommand = () => true;
-  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
+  for (const f of ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js']) if (fs.existsSync(path.join(extDir, f))) w.eval(fs.readFileSync(path.join(extDir, f), 'utf8'));
   const R = w.document.getElementById('d2m-host').shadowRoot;
   const q = s => R.querySelector(s), qa = s => [...R.querySelectorAll(s)];
   const waitFor = async (cond, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (cond()) return true; await pause(10); } return !!cond(); };
@@ -430,7 +430,7 @@ const QS2 = { '777788889999': P2.SEC, '777788880000': P2.SEC, '999900001111': P2
 // the writer's report run-all.sh expects for deck-report.pptx (its EXPECT_REPORT), one regex per row
 const EXPECT_R = ['^9: Unknown tag @GUILDELINES → Did you mean @GUIDELINES', '^9: Tag GRAPHIC_NOTE written without its @', '^10: .*Bobby',
   '^10: question new05: the audio_script is not inside @STEM', '^10: question new05: write audio_script: \\(not audi_script:\\)', '^11: A picture has no ID or link'].map(x => new RegExp(x));
-const ENGINE = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'engine.js'].filter(f => fs.existsSync(path.join(extDir, f))).map(f => fs.readFileSync(path.join(extDir, f), 'utf8'));
+const ENGINE = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'engine.js'].filter(f => fs.existsSync(path.join(extDir, f))).map(f => fs.readFileSync(path.join(extDir, f), 'utf8'));
 const norm2 = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\d+/g, 'd2m-KEY');
 const section2 = id => ({ section_title: id === P2.SEC ? 'Shapes' : 'Other shapes', question_ids: Object.keys(QS2).filter(q => QS2[q] === id), subject_id: 7, subject: 'English', term_code: 't1', grade_id: '4', section_type: 'regular' });
 // the read-only part of test-run.js's simulated tools (a Dry run needs nothing else); both sessions have an empty draft

@@ -8,14 +8,14 @@ const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', 
 function makeWindow() {
   const els = {};
   const el = id => (els[id] = els[id] || { id, textContent: '', innerHTML: '', style: { setProperty() {} }, dataset: {} });
-  const doc = { html: '', open() {}, write(h) { this.html += h; }, close() {}, getElementById: el, querySelectorAll: () => [] };
+  const on = {}, doc = { on, addEventListener: (t, f) => { on[t] = f; }, html: '', open() {}, write(h) { this.html += h; }, close() {}, getElementById: el, querySelectorAll: () => [] };
   return { document: doc, IntersectionObserver: class { observe() {} }, els };
 }
-async function run(session, label) {
-  const w = makeWindow();
+async function run(session, label, o = {}) {
+  const w = makeWindow(), heard = {}, sent = [], opened = []; let fx = o.fixes || {};
   const env = {
-    window: { open: () => w, MTValidate: null }, location: { origin: 'https://content-tools.nagwa.com' },
-    fetch: async () => ({ ok: false }), AbortController, setTimeout, clearTimeout, URL, Blob, TextDecoder, atob, console,
+    window: { open: () => w, MTValidate: null, addEventListener: (t, f) => { heard[t] = f; }, focus() {}, parent: { postMessage: (m, to) => sent.push([m, to]) } }, location: { origin: 'https://content-tools.nagwa.com' },
+    fetch: async u => ({ ok: !!o.rendered && /\/questions\/[\d.]+\/preview/.test(u) }), fixes: () => fx, FIX_LABEL: f => f ? f.state : '', openReview: async (...a) => { opened.push(a); }, BATCH_FRAME: !!o.frame, AbortController, setTimeout, clearTimeout, URL, Blob, TextDecoder, atob, console,
     assetUrl: (path, version) => '/asset?path=' + encodeURIComponent(path) + '&v=' + version,
     getSession: async () => session, sid: '708102731948', SAT: '/session-authoring-tool/api', T: 'The School Garden Project',
     log: m => console.log('LOG', m), esc,
@@ -34,7 +34,7 @@ async function run(session, label) {
   const html = w.els.pages.innerHTML;
   const status = w.els.status.textContent;
   console.log(`\n[${label}] pages=${w.els.tot.textContent} status="${status}"`);
-  return { html, status, total: +w.els.tot.textContent };
+  return { html, status, total: +w.els.tot.textContent, w, sent, opened, heard, setFixes: f => { fx = f; }, sheet: i => w.els['sheet-' + i].innerHTML, click: q => w.document.on.click({ target: { closest: s => s === '[data-edit-q]' ? { dataset: { editQ: q } } : null } }) };
 }
 (async () => {
   let fail = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fail++; };
@@ -53,5 +53,15 @@ async function run(session, label) {
   // 3) session list has no recognisable questions -> deck order
   const c = await run({ items: [{ kind: 'slide', slideId: 'S4' }, { kind: 'slide', slideId: 'S5' }] }, 'no questions in session list');
   ok('falls back to deck order with both questions', c.html.includes('Why did Zeina decide') && c.html.includes('How did Zeina show honesty') && /deck order/.test(c.status));
+  // 4) v1.41.0 the real question from the Session tool, an Edit button, and what is not published yet
+  const two = { items: [{ kind: 'slide', slideId: 'S4' }, { kind: 'question', questionId: '650105253638.02', role: 'example' }, { kind: 'question', questionId: '865195492180', role: 'practice' }], sections: [{ title: 'x' }] };
+  let d = await run(two, 'rendered', { rendered: true, fixes: { 650105253638: { state: 'sent' } } });
+  ok('the Session tool\'s own rendering, of that part', /<iframe[^>]+src="\/session-authoring-tool\/api\/questions\/650105253638\.02\/preview/.test(d.sheet(3)) && /865195492180\/preview/.test(d.sheet(4)));
+  ok('an Edit button on question pages only', (d.html.match(/data-edit-q="650105253638"/g) || []).length === 1 && (d.html.match(/data-edit-q=/g) || []).length === 2);
+  ok('a fix not in the session yet is marked', d.w.els['fix-3'].textContent === 'sent' && !d.w.els['fix-4'].textContent);
+  d.click('650105253638'); ok('Edit opens that question', JSON.stringify(d.opened) === JSON.stringify([['708102731948', null, { question: '650105253638' }]]));
+  const old = d.sheet(3); await new Promise(r => setTimeout(r, 5)); d.setFixes({ 650105253638: { state: 'done' } }); d.heard['d2m-fixes'](); ok('after a fix the page shows the new version', d.w.els['fix-3'].textContent === 'done' && d.sheet(3) !== old && /650105253638\.02\/preview/.test(d.sheet(3)));
+  d = await run(two, 'not rendered'); ok('no rendering: the deck\'s text as before, still with Edit', d.html.includes('Why did Zeina decide') && d.html.includes('data-edit-q="650105253638"') && !d.sheet(3).includes('iframe'));
+  d = await run(two, 'in a batch', { frame: true }); d.click('865195492180'); ok('in a batch, the batch page opens it', !d.opened.length && JSON.stringify(d.sent) === JSON.stringify([[{ __d2m: 'edit-question', sid: '708102731948', qid: '865195492180' }, 'https://content-tools.nagwa.com']]));
   console.log(fail ? `${fail} FAILED` : 'all passed'); process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
