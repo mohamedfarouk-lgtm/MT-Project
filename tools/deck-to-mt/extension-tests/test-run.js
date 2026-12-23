@@ -119,7 +119,7 @@ const GFX_NOTIFY = 'https://script.google.com/macros/s/AKfyGFXNOTIFY/exec', gfxW
 if (process.env.FIX_OPEN) w.localStorage.setItem('d2m-fixes:' + SID, JSON.stringify({ 777788889999: { state: 'saved', content: { parts: [] }, before: { parts: [] } } }));
 if (process.env.GFX) w.localStorage.setItem('d2m-gfx-notify-url', GFX_NOTIFY);  // v1.34: Graphics notify set up in this browser
 // TOOL_RELEASE=<release>: the Session tool page loads that frontend release (v1.26 warns when it isn't the editing window's)
-if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/index-Test1234.js`; w.document.head.appendChild(sc); }
+if (process.env.TOOL_RELEASE) { const sc = w.document.createElement('script'); sc.src = `https://session-authoring-tool-assets.nagwa.com/cdn/public/frontend/releases/${process.env.TOOL_RELEASE}/assets/${process.env.TOOL_FILE || 'index'}-Test1234.js`; w.document.head.appendChild(sc); }
 let graphicRound = 0; const previews = [], graphicStatus = [], copies = [];
 const calls = [], checkpoints = [], uploads = [], pictureFetches = [], compiles = [], saves = [], refusedWidth = [];
 // an old Illustrator pictogram (DOCTYPE with entities, Illustrator data in <foreignObject>), as on images.nagwa.com
@@ -213,6 +213,7 @@ if (userscript) {
   w.GM_setValue = (k, v) => { const o = store[k]; store[k] = v; for (const [, l] of listeners) if (l.k === k) realSetTimeout(() => l.f(k, o, v, true), 0); };
   w.GM_addValueChangeListener = (k, f) => { listeners.set(++lid, { k, f }); return lid; };
   w.GM_removeValueChangeListener = id => listeners.delete(id);
+  w.GM_registerMenuCommand = () => {};
   w.GM_openInTab = url => { qmsTabs.push(url); realSetTimeout(() => {
     const req = store['d2m-publish'], job = (url.match(/questions\/update\/questions\/([0-9a-f-]{36})$/) || [])[1];
     if (!req || req.jobId !== job) return;

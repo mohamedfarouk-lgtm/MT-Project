@@ -7,10 +7,10 @@ const [bundle, release, out] = process.argv.slice(2);
 // column), IC (a section kind's column count), LC (a section kind with numbered columns); its table grid: $R (the table in
 // a widget's HTML), Kw (grid: physicalCells by Pw(row, column), with merged cells); vb (the writer's language argument)
 // skipped (given below instead): Uo = Pinia's defineStore, sk = marks the tool's preview stale
-// The minified names change with every release. Names below are in release 779.9cbee6cf; the comments above use 684's names.
+// The minified names change with every release. Names below are in release 826.090e6e4a; the comments above use 684's names.
 // New release: node rename.mjs <old bundle> <new bundle> <old names…> finds them (check any it marks "exact ×2" by hand).
-const N = { kN: 'fN', iB: 'nR', VR: 'zI', Qb: 'xx', eC: 'JS', nC: 'XS', tC: 'YS', OC: 'SC', EC: 'bC', PC: 'OC', FC: 'kC', RC: 'MC', IC: 'AC', LC: 'jC',
-  $R: 'ZI', Kw: 'Bw', Pw: 'Ow', vb: 'Vb', Uo: 'is', sk: 'WO' };
+const N = { kN: 'RN', iB: 'xz', VR: 'iR', Qb: 'Jb', eC: 'XT', nC: 'QT', tC: 'ZT', OC: 'gE', EC: 'hE', PC: 'bE', FC: 'xE', RC: 'wE', IC: 'SE', LC: 'CE',
+  $R: 'gR', Kw: 'oD', Pw: '$E', vb: 'mb', Uo: 'ds', sk: 'IA' };
 const roots = ['kN', 'iB', 'VR', 'Qb', 'eC', 'nC', 'tC', 'OC', 'EC', 'PC', 'FC', 'RC', 'IC', 'LC', '$R', 'Kw', 'Pw', 'vb'].map(k => N[k]);
 const code = execFileSync('node', ['extract.mjs', bundle, ...roots, '-' + N.Uo, '-' + N.sk], { maxBuffer: 64 << 20, env: { ...process.env, OUT: '' } }).toString();
 const prelude = `/* Deck → MT: the Session Authoring Tool's own slide-code writer and widget-canvas store, from its frontend release ${release}

@@ -162,6 +162,8 @@
  * v1.41.0: a question's words, answers and type (all seven types) are changed from the preview or Check & edit slides, sent to QMS and
  *   published as an update; Export waits until the published question and the session have the change (question-parts.js reads and writes
  *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
+ * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
+ *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
  */
 (async () => {
   'use strict';
@@ -274,7 +276,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.41.0';
+  const VERSION = 'v1.41.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -3593,7 +3595,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   const SATX = () => window.D2M_SAT || null;
   // v1.26: the Session tool's frontend release (from its own script tag) against the one sat-editor.js was built from
   function toolRelease() {
-    for (const sc of document.querySelectorAll('script[src]')) { const m = /\/frontend\/releases\/([^/]+)\/assets\/index-[\w-]+\.js/.exec(sc.src); if (m) return m[1]; }
+    for (const sc of document.querySelectorAll('script[src]')) { const m = /\/frontend\/releases\/([^/]+)\/assets\/(?:index|main)-[\w-]+\.js/.exec(sc.src); if (m) return m[1]; }
     return '';
   }
   function releaseMismatch() {
