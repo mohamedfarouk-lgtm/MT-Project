@@ -81,6 +81,20 @@ async function open(b, { grade = '3', dir, tex } = {}) {
   x.posts.length = 0; x.q('#rv-restore').click(); await wait(() => x.posts.length >= 2); await pause(30);
   ok(x.saved().tex === x.TEX && x.saved().widgetCanvas.manualTexOverride === x.OV && x.regions()[0].textContent === 'Egg (noun)' && x.q('#rv-size').textContent === '100%', 'Undo save puts the code back, and the blocks show it');
 
+  // v1.40.0 Same height: a wide and a tall picture; then larger / smaller keeps them equal, Undo takes it back
+  ok(!!x.q('#rv-even'), 'several pictures: a Same height button');
+  if (x.q('#rv-even')) {
+    x.q('#rv-even').click(); ok(/still loading/.test(x.msg()), 'pictures not loaded yet: it says so', x.msg());
+    x.pics().forEach((d, i) => { const im = d.querySelector('img'); for (const [k, v] of [['complete', true], ['naturalWidth', [2710, 1360][i]], ['naturalHeight', 1000]]) Object.defineProperty(im, k, { value: v, configurable: true }); });
+    x.q('#rv-even').click(); s = await x.save();
+    ok(boxes(s.tex) === '0.994/132 0.994/132', 'Same height: one box both pictures fill in height', boxes(s.tex));
+    ok(boxes(s.widgetCanvas.manualTexOverride) === boxes(s.tex) && x.q('#rv-size').textContent === '100%', 'in both codes; the size counts from here');
+    x.q('#rv-even').click(); ok(/already/.test(x.msg()), 'pressed again: nothing to do', x.msg());
+    x.q('#rv-size-minus').click(); s = await x.save(); const [a, b] = boxes(s.tex).split(' ');
+    ok(a === b && /\/125$/.test(a), 'smaller: still equal', boxes(s.tex));
+    x.q('#rv-undo').click(); x.q('#rv-undo').click(); s = await x.save(); ok(boxes(s.tex) === '0.85/240 0.85/240', 'Undo twice: as it was', boxes(s.tex));
+  }
+
   // failed compile, undo / redo
   x.compileFails = true; x.type(1, h => h.replace('Bread', 'Loaf')); await x.save();
   ok(x.posts.length === 1 && /did not compile/.test(x.msg()) && x.regions()[1].textContent === 'Loaf (noun)', 'a failed compile saves nothing and keeps what was typed', x.posts.map(p => p.P));

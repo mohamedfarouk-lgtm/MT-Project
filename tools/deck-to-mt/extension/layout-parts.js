@@ -1,4 +1,4 @@
-// Deck → MT v1.39.0: a layout slide's code (engine.js templateBody) read into its texts and pictures, and written back with only the
+// Deck → MT v1.40.0: a layout slide's code (engine.js templateBody) read into its texts and pictures, and written back with only the
 // edited parts changed. No network and no window here; engine.js's layoutEditor draws the parts.
 //   parse(body) → { ok, body, tree, regions, pics } | { ok: false, why }
 //   write(parsed, { text: Map(region id → html), box: Map(pic id → { k, height }), file: Map(pic id → file name) }) → body
@@ -265,6 +265,32 @@
     return file ? s.replace(/\{[^{}]+\}$/, () => `{${file}}`) : s;
   }
 
+  // v1.40.0 pictures side by side come out equally tall. The build gives each the same box, but a wide picture stops at the box's width
+  // and a tall one at its height, so nuts came out half as tall as the rice beside them. One box for all of them, as high as the widest
+  // picture can be in its block. shapeOf(pic) → width / height (0: not known). null: nothing to change, or a shape isn't known.
+  const TEXT_PT = 750;  // \textwidth of the slide, measured in compiled slides (751pt)
+  function evenBox(parsed, shapeOf) {
+    const { pics, tree } = parsed, room = {}; if (pics.length < 2) return null;
+    const walk = (list, w) => { for (const n of list) { if (n.type === 'pic') room[n.id] = w; else if (n.type === 'row') n.cols.forEach(c => walk(c.children, w * c.frac)); else if (n.children) walk(n.children, n.type === 'box' ? w - 10 : w); } };
+    walk(tree, TEXT_PT);
+    const shape = pics.map(p => shapeOf(p) || 0); if (shape.some(s => !(s > 0))) return null;
+    const cap = Math.max(...pics.map(p => p.height)), k0 = Math.max(...pics.map(p => p.width.k)), top = Math.max(k0, Math.min(...pics.map(kMax)));
+    const fits = Math.min(...pics.map((p, i) => room[p.id] * top / shape[i]));
+    const height = Math.floor(Math.min(cap, Math.max(fits, cap * 0.4)));  // a banner doesn't make the others tiny
+    const box = { k: Math.min(top, Math.max(k0, Math.ceil(Math.max(...pics.map((p, i) => height * shape[i] / room[p.id])) * 1000) / 1000)), height };
+    return pics.every(p => p.width.k === box.k && p.height === height) ? null : box;
+  }
+  // a built slide's code with the pictures of its rows equally tall: only where every picture of a row has a block of its own
+  // (word cards), not pictures stacked beside a text or a word list
+  function evenRows(body, shapeOf) {
+    const p = parse(body); if (!p.ok) return body;
+    const count = list => list.reduce((a, n) => a + (n.type === 'pic' ? 1 : n.type === 'row' ? n.cols.reduce((b, c) => b + count(c.children), 0) : n.children ? count(n.children) : 0), 0);
+    const rows = p.tree.filter(n => n.type === 'row').map(n => n.cols.map(c => count(c.children)));
+    if (rows.some(r => r.some(c => c > 1)) || !rows.some(r => r.filter(Boolean).length > 1)) return body;
+    const box = evenBox(p, shapeOf);
+    return box ? write(p, { box: new Map(p.pics.map(x => [x.id, box])) }) : body;
+  }
+
   function write(parsed, edits = {}) {
     const S = parsed.body, cuts = [];
     for (const r of parsed.regions) if (edits.text && edits.text.has(r.id) && !r.locked) cuts.push({ start: r.start, end: r.end, tex: regionTex(r, edits.text.get(r.id)) });
@@ -272,5 +298,5 @@
     return cuts.sort((a, b) => b.start - a.start || b.end - a.end).reduce((s, c) => s.slice(0, c.start) + c.tex + s.slice(c.end), S);
   }
 
-  window.D2M_LAYOUT = { use, parse, html, write, boxAt, maxPct };
+  window.D2M_LAYOUT = { use, parse, html, write, boxAt, maxPct, evenBox, evenRows };
 })();

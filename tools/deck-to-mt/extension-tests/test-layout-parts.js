@@ -144,5 +144,32 @@ const phSrc = built['words_images_row+ph1'], ph = L.parse(phSrc), phW = L.write(
 ok(/%d2m-ph:imgq_1:width=0\.5\\linewidth,height=141pt\n/.test(phW) && (phW.match(/>141pt\\dtmph=141pt/g) || []).length === 2 && !/0\.85\\linewidth/.test(phW) && L.parse(phW).pics[0].height === 141, "a Graphic placeholder's marker and frame both change", phW);
 ok(L.write(egg, { file: new Map([['p1', 'S04_fig3.png']]) }) === body('egg-bread').replace('S04_fig2.png', 'S04_fig3.png'), 'a file name changed at its own place');
 
+/* ---------- pictures side by side equally tall (v1.40.0) ---------- */
+{ const E = L.evenBox || (() => 'no evenBox'), R = L.evenRows || (() => 'no evenRows'), by = (...s) => p => s[+p.id.slice(1) - 1];
+  // the height each picture comes out with: its box's height, or less when the box's width stops it
+  const tall = (src, shape, room = 0.48 * 750) => L.parse(src).pics.map(p => Math.round(Math.min(p.height, room * p.width.k / shape(p))));
+  const eggs = by(2.71, 1.36), was = tall(body('egg-bread'), eggs), done = R(body('egg-bread'), eggs), now = tall(done, eggs);
+  ok(was[1] - was[0] > 90 && now[0] === now[1] && now[0] > was[0], 'a wide and a tall picture: equally tall, the wide one not smaller', [was, now]);
+  ok(done.replace(/width=[\d.]*\\linewidth,height=\d+pt/g, 'B') === body('egg-bread').replace(/width=[\d.]*\\linewidth,height=\d+pt/g, 'B'), 'only the picture sizes change');
+  ok(R(body('egg-bread'), by(0.8, 1.1)) === body('egg-bread'), 'pictures already equally tall: the code stays as it was');
+  ok(R(body('egg-bread'), by(2.7, 0)) === body('egg-bread'), 'a picture whose shape is not known: nothing changes');
+  ok(R(done, eggs) === done, 'made equal once: a second time changes nothing');
+  ok(E(L.parse(body('egg-bread')), by(9, 1)).height === 96, 'a banner does not make the other picture tiny', E(L.parse(body('egg-bread')), by(9, 1)));
+  ok(['ee-sound', 'talk-food'].every(n => R(body(n), () => 3) === body(n)), 'a word list between stacked pictures, and one picture beside a text, stay as built');
+  // Same height on a slide sized by hand (S05 slide 3: 0.765/203 and 0.85/225)
+  const hand = L.write(egg, { box: new Map([['p1', { k: 0.765, height: 203 }]]) }), b = E(L.parse(hand), by(1.63, 1.76));
+  ok(b.height === 204 && b.k <= 1, 'pictures sized by hand get one box', b);
+  // the build and the pictures Graphic sends later use it
+  const cut = (a, z) => eng.slice(eng.indexOf(a), eng.indexOf(z, eng.indexOf(a)));
+  const sb = { window: { D2M_LAYOUT: L }, layoutBase: n => n, LAYOUT_OWN: [], uuid: () => 'u', n3: x => x, ABS_EMU_W: 1200, slideDoc: (m, h, x) => x, templateBody: () => ({ body: body('egg-bread') }), picShape: async s => /fig2/.test(s) ? 2.71 : 1.36, Promise, Map };
+  const fn = (name, a, z) => { const src = cut(a, z); return src ? vm.runInNewContext(`${src}\n${name}`, sb) : null; };
+  const bt = fn('buildTemplate', '  function buildTemplate(', '\n  /* ---------- 3b. images'), P = { x: 0, y: 0, w: 9, h: 9 }, blocks = [0, 1].map(() => ({ type: 'image', pic: P }));
+  const files = L.parse(body('egg-bread')).pics.map(p => p.file), im = new Map(blocks.map((x, i) => [x, { kind: 'asset', src: 'a/' + files[i], filename: files[i], shape: [2.71, 1.36][i] }]));
+  ok(bt({ layoutTag: 'words_images_row', blocks, sec: { sectionId: 1 } }, 'T', {}, im).tex === done, 'the build makes them equally tall');
+  const doc = x => `\\slidestandalone{1}{\n\n${x}\n\n    }\n\\end{document}`, ef = fn('evenFilled', '  async function evenFilled(', '\n  const tplLines');
+  module.exports = (ef ? ef(doc(body('egg-bread')), files.map(f => ({ type: 'image', content: { src: 'a/' + f } }))) : Promise.resolve('')).then(t => { ok(t === doc(done), 'so do pictures that came from Graphic', t.slice(0, 200)); });
+}
+
+module.exports.then(() => {
 console.log(fails ? `${fails} failed` : 'all passed');
-process.exit(fails ? 1 : 0);
+process.exit(fails ? 1 : 0); });

@@ -156,6 +156,9 @@
  *   failed Send to Graphic the pictures are looked up there and the missing ones named; Deck → MT no longer writes rows on a sheet.
  * v1.39.0: Check & edit slides opens a layout slide as its texts and pictures, not as code (layout-parts.js reads the code and writes
  *   only what was edited); its pictures are resized together; a picture is changed for another by its library ID on any slide.
+ * v1.40.0: pictures side by side on a layout slide (word cards) are built equally tall, also when Graphic's pictures come in later;
+ *   Same height in Check & edit slides does it on a slide already built. Question types the Session tool stored wrong on later parts
+ *   are corrected before the readiness check too, which now refuses them.
  */
 (async () => {
   'use strict';
@@ -268,7 +271,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.39.0';
+  const VERSION = 'v1.40.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -1676,6 +1679,13 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     });
     return n ? { tex: out, filled: n, left: (out.match(/%d2m-ph:/g) || []).length } : null;
   }
+  // v1.40.0 … and once none is waiting, pictures side by side are made equally tall, as the build does
+  async function evenFilled(tex, widgets) {
+    const m = /(\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n)([\s\S]*)(\n\n {4}\}\n\\end\{document\})/.exec(tex); if (!m || !window.D2M_LAYOUT) return tex;
+    const shapes = new Map(await Promise.all((widgets || []).filter(w => w.type === 'image' && w.content && w.content.src).map(async w => [String(w.content.src).split('/').pop(), await picShape(w.content.src)])));
+    const body = window.D2M_LAYOUT.evenRows(m[2], p => shapes.get(p.file));
+    return tex.slice(0, m.index) + m[1] + body + m[3] + tex.slice(m.index + m[0].length);
+  }
   const tplLines = (ps, perLine) => ps.reduce((a, p) => a + (p.gap || 0) + Math.max(1, Math.ceil(p.text.length / perLine)), 0);
   const tplCol = (w, body, pos = 't') => `\\begin{minipage}[${pos}]{${w}\\textwidth}\\vspace{0pt}\\begin{center}\n${body}\n\\end{center}\\end{minipage}`;
   // the template body for one slide, or { why } when the slide doesn't fit the layout
@@ -1843,6 +1853,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (!name || LAYOUT_OWN.includes(base)) return null;
     const r = templateBody(item, name, imgs);
     if (!r.body) { item.layoutWhy = r.why; return null; }
+    // v1.40.0 pictures side by side equally tall, by the shapes of the library's pictures (the deck's boxes are often square)
+    const shapes = new Map([...imgs.values()].map(im => [im.filename || String(im.src || '').split('/').pop(), im.shape]));
+    if (window.D2M_LAYOUT) r.body = window.D2M_LAYOUT.evenRows(r.body, p => shapes.get(p.file));
     const widgets = []; let z = 1;
     for (const b of (item.blocks || []).filter(b => b.type === 'image')) {
       const im = imgs.get(b), p = b.pic;
@@ -3949,14 +3962,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const L = window.D2M_LAYOUT, base = { ov: wc.manualTexOverride, tex: g.tex }, texParsed = L.parse(ovBody(g.tex) || '');
       const pair = texParsed.ok && texParsed.regions.length === parsed.regions.length && texParsed.pics.length === parsed.pics.length ? texParsed : parsed;
       const { regions, pics } = parsed, one = pics.length === 1, html0 = Object.fromEntries(regions.map(r => [r.id, L.html(r)]));
-      const fresh = () => ({ text: {}, size: {}, pic: {} });  // pic: picture id → the library ID put in its place; size: picture id → [the picture whose opened size counts as 100%, %]
+      const fresh = () => ({ text: {}, size: {}, pic: {}, even: null });  // even (v1.40.0): the one box Same height gave every picture; sizes then count from it
+      // pic: picture id → the library ID put in its place; size: picture id → [the picture whose opened size counts as 100%, %]
       let cur = fresh(), saved = JSON.stringify(cur), past = [], future = [], typing = null, picked = pics[0], only = false;
       const widgetId = {};  // each picture's widget, found by its file
       for (const [i, p] of pics.entries()) { const x = p.file && widgets.find(z => z.type === 'image' && z.content && fileName(z.content.src) === pair.pics[i].file && !Object.values(widgetId).includes(z.id)); if (x) widgetId[p.id] = x.id; }
       const widgetOf = p => widgets.find(z => z.id === widgetId[p.id]), oldId = Object.fromEntries(pics.map(p => { const x = widgetOf(p), m = (x && x.content.metadata) || {}; return [p.id, m.sourceId || p.file || '']; }));
       const keep = () => { past.push(JSON.stringify(cur)); if (past.length > 100) past.shift(); future = []; typing = null; };
-      const boxNow = (p, st = cur) => { const s = st.size[p.id]; return s ? L.boxAt(pics.find(x => x.id === s[0]), s[1]) : { k: p.width.k, height: p.height }; };
-      const pctNow = (p, st = cur) => { const s = st.size[p.id]; return !s ? 100 : s[0] === p.id ? s[1] : Math.round(100 * boxNow(p, st).height / p.height); };
+      const from = (p, st = cur) => st.even ? { ...p, width: { ...p.width, k: st.even.k }, height: st.even.height } : p;  // the picture at 100%
+      const boxNow = (p, st = cur) => { const s = st.size[p.id], f = from(p, st); return s ? L.boxAt(from(pics.find(x => x.id === s[0]), st), s[1]) : { k: f.width.k, height: f.height }; };
+      const pctNow = (p, st = cur) => { const s = st.size[p.id]; return !s ? 100 : s[0] === p.id ? s[1] : Math.round(100 * boxNow(p, st).height / from(p, st).height); };
+      const pctOpened = (p, st) => st.even ? Math.round(100 * boxNow(p, st).height / p.height) : pctNow(p, st);  // for the edit log
       const htmlNow = (r, st = cur) => st.text[r.id] === undefined ? html0[r.id] : st.text[r.id];
       ed.querySelectorAll('.bar2 button').forEach(b => { if (!/^rv-(b|i|u|undo|redo|save|restore)$/.test(b.id) && !b.classList.contains('swb')) b.disabled = true; });
       if (q('#rv-arr')) q('#rv-arr').hidden = true;
@@ -3964,7 +3980,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (!ROOT.getElementById('d2m-lay-css')) { const st = document.createElement('style'); st.id = 'd2m-lay-css'; st.textContent = LAYOUT_CSS; ROOT.appendChild(st); }
       const free = q('#rv-pic'); if (free) free.remove();  // the free slide's button: this view has its own
       const wrap = document.createElement('div'); wrap.className = 'laywrap';
-      wrap.innerHTML = `<div class="laybar"><span class="sz">Picture size ${B('rv-size-minus', '−', 'Smaller')}<b id="rv-size">100%</b>${B('rv-size-plus', '+', 'Larger')}
+      wrap.innerHTML = `<div class="laybar"><span class="sz">Picture size ${B('rv-size-minus', '−', 'Smaller')}<b id="rv-size">100%</b>${B('rv-size-plus', '+', 'Larger')}${pics.length > 1 ? B('rv-even', 'Same height', 'Make the pictures equally tall, as large as the widest one allows') : ''}
           <label title="Off: all the slide's pictures keep one size"><input type="checkbox" id="rv-only"> Only this picture</label></span>${B('rv-pic', 'Change picture', 'Put another library picture in its place')}
           <span class="grow"></span>${B('rv-codeview', 'Edit code', 'Edit this slide as LaTeX code')}</div><div id="rv-lay"></div>`;
       area.parentNode.insertBefore(wrap, area);
@@ -4013,13 +4029,21 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       show(true);
       const setSize = pct => { keep(); for (const p of only ? [picked] : pics) cur.size[p.id] = [picked.id, pct]; show(); };
       const step = d => {
-        const now = pctNow(picked), max = L.maxPct(picked, one), to = Math.max(30, Math.min(max, now + d));
+        const now = pctNow(picked), max = L.maxPct(from(picked), one), to = Math.max(30, Math.min(max, now + d));
         if (to === now) return msg(d > 0 ? (one ? 'The picture is as large as this slide allows.' : 'The picture fills its block: it can\'t be larger here.') : 'That is the smallest size.');
         setSize(to); msg(only && !one ? 'Only this picture changes size: it will no longer match the others.' : 'Save & compile to apply it.');
         if (to === max) msg(one ? 'The largest size this slide allows.' : 'The largest size: the picture fills its block.');
       };
       q('#rv-size-minus').onclick = () => step(-5); q('#rv-size-plus').onclick = () => step(5);
       q('#rv-only').onchange = () => { only = q('#rv-only').checked; if (!only && pics.some(p => { const a = boxNow(p), b = boxNow(picked); return a.k !== b.k || a.height !== b.height; })) { setSize(pctNow(picked)); msg('All the pictures have one size again. Save & compile to apply it.'); } };
+      if (q('#rv-even')) q('#rv-even').onclick = () => {  // by the shapes of the pictures now shown, also a changed one
+        const im = p => lay.querySelector(`[data-pic="${p.id}"] img`);
+        if (pics.some(p => p.placeholder)) return msg('A picture is still waiting for Graphic: make them the same height when it is in.');
+        if (pics.some(p => !(im(p) && im(p).complete && im(p).naturalHeight > 0))) return msg('The pictures are still loading. Press it again in a moment.');
+        const shape = p => im(p).naturalWidth / im(p).naturalHeight, box = L.evenBox(parsed, shape) || { k: pics[0].width.k, height: pics[0].height };
+        if (pics.every(p => { const b = boxNow(p); return b.k === box.k && b.height === box.height; })) return msg('The pictures are already as equal as they can be.');
+        keep(); cur.even = box; cur.size = {}; show(); msg('The pictures are the same height. Save & compile to apply it.');
+      };
       q('#rv-pic').onclick = () => { const p = picked; pictureChooser(q('#rv-choose'), x => { keep(); desk.found[x.id] = x; cur.pic[p.id] = x.id; show(); msg('Save & compile puts this picture on the slide, in the same box.'); }); };
       const back = (from, to, word) => { if (!from.length) return msg(`Nothing to ${word}.`); to.push(JSON.stringify(cur)); cur = JSON.parse(from.pop()); typing = null; show(true); };
       const undo = () => back(past, future, 'undo'), redo = () => back(future, past, 'redo');
@@ -4039,7 +4063,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       });
       const changesSince = was => {
         const fake = st => regions.map(r => ({ id: r.id, type: 'text', position: { x: 0, y: 0, width: 0, height: 0 }, content: { html: htmlNow(r, st) } }));
-        const sized = pics.map((p, i) => [i, pctNow(p, was) + '%', pctNow(p) + '%', JSON.stringify(boxNow(p, was)) !== JSON.stringify(boxNow(p))]).filter(x => x[3]);
+        const sized = pics.map((p, i) => [i, pctOpened(p, was) + '%', pctOpened(p, cur) + '%', JSON.stringify(boxNow(p, was)) !== JSON.stringify(boxNow(p))]).filter(x => x[3]);
         const together = sized.length > 1 && sized.length === pics.length && new Set(sized.map(x => x[1] + x[2])).size === 1;
         const swaps = pics.map((p, i) => ['picture', `picture ${i + 1}`, was.pic[p.id] || oldId[p.id], cur.pic[p.id] || oldId[p.id]]).filter(x => x[2] !== x[3]);
         return [...editChanges(fake(was), fake(cur)), ...swaps, ...(together ? [['resized', 'pictures', sized[0][1], sized[0][2]]] : sized.map(x => ['resized', `picture ${x[0] + 1}`, x[1], x[2]]))];
@@ -6621,6 +6645,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           if (!/%d2m-ph:/.test(wc.manualTexOverride || '')) continue;
           const f2 = fillTemplatePictures(wc.manualTexOverride, wc.widgets);
           if (!f2) { stillLogo.push(slideId); const k = toCompile.indexOf(slideId); if (k >= 0) toCompile.splice(k, 1); continue; }
+          if (!f2.left) f2.tex = await evenFilled(f2.tex, wc.widgets);
           const ref = g.slideRef || {}, canvas = { ...wc, manualTexOverride: f2.tex };
           const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex: f2.tex, assets: [],
             slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
@@ -7079,10 +7104,18 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       return true;
     }
 
+    async function fixPartTypes() {
+      const s = await getSession(sid), fixed = partTypeFixes(s);
+      if (fixed.length) { await api('/new-session/save', { sessionId: sid, session: s }); log(`Question types corrected before Export (the Session tool had stored part 1's type on later parts): ${esc(fixed.join(', '))}.`, 'warn'); }
+      return fixed.length;
+    }
     async function exportAndValidate(notes, idMap) {
     // export readiness (title fixed automatically; any blocker can be fixed in the tool, then Retry)
     const rd = await attempt('Check export readiness', async () => {
-      const r = await ensureTitle(await readiness());
+      let r0 = await readiness();
+      // v1.40.0 the readiness check itself refuses part 1's type on later parts (seen live 2026-12-23): corrected here, then asked again
+      if (r0.rd && (r0.rd.blockers || []).some(b => /type mismatch/i.test(blockerText(b))) && await critical(fixPartTypes)) r0 = await readiness();
+      const r = await ensureTitle(r0);
       if (!r) throw new Stopped('Stopped before Export. The session is built.');
       if (!r.rd) throw new Error(`the Session tool refused: ${r.problem}${r.payload ? ` (details: ${JSON.stringify(r.payload).slice(0, 400)})` : ''}`);
       const ux = r.rd.uxSummary || {};
@@ -7102,8 +7135,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const exportKey = `d2m-${sid}-${Date.now()}`; // the same key on every Retry, so the tool never starts a second export
     ui.stage('export');
     const ex = await attempt('Start Export', () => critical(async () => {
-      const s = await getSession(sid), fixed = partTypeFixes(s);
-      if (fixed.length) { await api('/new-session/save', { sessionId: sid, session: s }); log(`Question types corrected before Export (the Session tool had stored part 1's type on later parts): ${esc(fixed.join(', '))}.`, 'warn'); }
+      await fixPartTypes();
       return api('/new-session/export', { sessionId: sid, idempotencyKey: exportKey, teacherNotes: notes });
     }));
     const line = log('Exporting…');
