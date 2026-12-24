@@ -13,7 +13,7 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect w
 // meta, questions(qs), slidesMoved, storage. The returned object is kept between presses, as a page is.
 function page(o = {}) {
   const w = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true }).window;
-  const s = { w, o, calls: [], jobs: [], asked: [], saved: [], opened: [], photos: [] };
+  const s = { w, o, calls: [], jobs: [], asked: [], saved: [], opened: [], photos: [], looked: {}, open: 0, most: 0 };
   Object.assign(w, { Response, Blob, FormData, ArrayBuffer, Uint8Array, DecompressionStream, TextDecoder, TextEncoder, ReadableStream, AbortController });
   if (!w.crypto || !w.crypto.randomUUID || !w.crypto.subtle) Object.defineProperty(w, 'crypto', { value: globalThis.crypto, configurable: true });
   w.setTimeout = (f, ms, ...a) => setTimeout(f, ms >= 20000 ? ms : Math.min(ms || 0, 5), ...a);  // no real waiting; the long guards stay long
@@ -34,15 +34,16 @@ function page(o = {}) {
     if (/\/auth\/session$/.test(p)) return { ok: true, user: { email: 'tester@nagwa.com' } };
     if (/\/session-tags$/.test(p)) return { tags: ['EG_G04_T1_English_S21_Regular'] };
     if (/\/session-metadata$/.test(p)) return { adminMetadata: meta };
-    if ((m = /\/fetch-parent-question\/(\d{12})$/.exec(p))) { const q = qs[m[1]]; return q ? { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: q.sec, number_of_parts: q.types.length, content: { parts: q.types.map((type, i) => ({ n: i + 1, type, stem: '<p>x</p>' })) } } : [404]; }
+    if ((m = /\/fetch-parent-question\/(\d{12})$/.exec(p))) { s.looked[m[1]] = (s.looked[m[1]] || 0) + 1; if (s.o.look) s.o.look(m[1], s.looked[m[1]], qs); const q = qs[m[1]]; return q ? { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: q.sec, number_of_parts: q.types.length, content: { parts: q.types.map((type, i) => ({ n: i + 1, type, stem: '<p>x</p>' })) } } : [404]; }
     if ((m = /\/fetch-section\/(\d{12})$/.exec(p))) return { data: { section_id: m[1], section_title: m[1] === A ? 'Shapes & Colors' : 'Sizes', question_ids: [], section_type: 'regular', subject: 'English', subject_id: '817120207197', subject_name: 'English', subject_language_iso_code: 'en', grade_id: '923158968214', grade_url_text: '4', term_code: 't1', country_iso_code: 'eg', language_name: 'English' } };
+    if (/\/content-assets\/resolve$/.test(p) && s.o.undecoded) return [422, 'The pictogram could not be decoded as an image.'];
     if (/\/content-assets\/resolve$/.test(p)) return { ok: true, asset: { contentHash: 'H1' } };
     if (/\/session\/download-mt$/.test(p) && s.o.exported) return { bytes: s.o.exported };
     return [404];
   };
   w.fetch = async (input, init = {}) => {
-    const url = String(input), method = (init.method || 'GET').toUpperCase(); s.calls.push(`${method} ${url.replace(/^https:\/\/content-tools\.nagwa\.com/, '').replace(/\?.*$/, '')}`); await wait(1);
-    const r = await route(method, url, init); return Array.isArray(r) ? new Response('{"error":"not found"}', { status: r[0] }) : r.bytes ? new Response(r.bytes) : new Response(JSON.stringify(r), { headers: { 'content-type': 'application/json' } });
+    const url = String(input), method = (init.method || 'GET').toUpperCase(); s.calls.push(`${method} ${url.replace(/^https:\/\/content-tools\.nagwa\.com/, '').replace(/\?.*$/, '')}`);
+    const one = /fetch-parent-question/.test(url); if (one) s.most = Math.max(s.most, ++s.open); await wait(1); const r = await route(method, url, init).finally(() => { if (one) s.open--; }); return Array.isArray(r) ? new Response(JSON.stringify({ error: r[1] || 'not found' }), { status: r[0] }) : r.bytes ? new Response(r.bytes) : new Response(JSON.stringify(r), { headers: { 'content-type': 'application/json' } });
   };
   // Tampermonkey's side
   w.document.documentElement.dataset.d2mBridge = '1';
@@ -66,7 +67,7 @@ function page(o = {}) {
   s.buttons = () => [...s.$('d2m-actions').querySelectorAll('button')]; s.press = re => { const b = s.buttons().find(x => re.test(s.text(x))); if (b) b.click(); return !!b; };
   // presses the button and answers every question with Continue (or with answer(text, s) → true when it pressed something itself), until the run has ended
   s.run = async (answer = () => false, button = 'd2m-local') => {
-    s.$('d2m-url').value = URL1; s.checks = []; s.calls.length = s.jobs.length = s.asked.length = 0; if (!s.$(button)) return s; s.$(button).click();
+    s.$('d2m-url').value = URL1; s.checks = []; s.calls.length = s.jobs.length = s.asked.length = 0; s.looked = {}; s.most = 0; if (!s.$(button)) return s; s.$(button).click();
     for (let t = Date.now(); Date.now() - t < 20000;) { await wait(10); if (!s.$('d2m-build').disabled) return s;
       const go = s.$('d2m-actions').querySelector('.primary'); if (!go) continue;
       if (answer(s.text(go), s)) continue; if (/^Retry/.test(s.text(go))) { s.checks.push(s.text(go)); s.press(/^Stop$/); continue; }
@@ -101,17 +102,26 @@ const SCENARIOS = {
     const pics = Object.keys(z.z.files).filter(n => /_fig/.test(n)), shown = [...all[3].matchAll(/\\includegraphics(?:\[[^\]]*\])?\{([^{}]+)\}/g)].map(m => m[1]);
     ok('three pictures, numbered as they stand on the slide; the same pictogram twice is two files', pics.length === 3 && shown.join() === [1, 2, 3].map(n => `${ids[3]}_fig${n}.${n === 3 ? 'jpg' : 'png'}`).join() && shown.every(n => pics.includes(`${ids[3]}/${n}`)), pics, shown);
     ok('a picture used twice is downloaded once', s.photos.filter(p => /563108023125/.test(p)).length === 1 && s.photos.filter(p => p === '212178282703').length === 1, s.photos);
+    const times = () => [Math.min(...Object.values(s.looked)), Math.max(...Object.values(s.looked)), Object.keys(s.looked).length].join();
+    ok('each question is asked for once in the whole build, several at a time', times() === '1,1,38' && s.most >= 4 && s.most <= 6, times(), s.most);
     ok('passed the check, said so', s.said(/VALID/) && !s.said(/INVALID/), tail(s));
     s.press(/Preview slides/); ok('the slides can be looked at', s.opened.some(u => /^blob:/.test(u)), s.opened);
     ok('the end says that the teacher notes and the tutors\' PDF are not in it', s.log().slice(-3).some(l => /teacher notes/i.test(l) && /tutors' PDF/.test(l) && /Build/.test(l)), tail(s));
     // the same deck again: same IDs, nothing asked, nothing made again
     await s.run(); const z2 = await s.zip();
+    ok('again: the questions are asked for again (QMS may have changed)', times() === '1,1,38', times());
     ok('again: no new IDs, no slide made again, the same XML', !s.asked.length && !s.jobs.length && z2 && await xmlOf(z2) === xml, s.asked, s.jobs.length, tail(s));
     s.o.pages = a => { [a[3], a[4]] = [a[4], a[3]]; }; await s.run(); const z3 = await s.zip(), ids3 = z3 && presentation(await xmlOf(z3));
     ok('two slides changed places: each keeps its ID', ids3 && ids3[2] === ids[3] && ids3[3] === ids[2] && !s.asked.length, ids3);
     s.o.pages = a => { a[4] = 'gNEW'; }; await s.run(); const z4 = await s.zip(), ids4 = z4 && presentation(await xmlOf(z4));
     ok('a slide replaced: one new ID, the others stay', s.asked.join() === '1' && ids4 && ids4.filter((x, i) => x !== ids[i]).length === 1 && !ids.includes(ids4[3]), ids4, s.asked);
     s.$('d2m-url').value = URL1; s.$('d2m-local').click(); await wait(5); ok('reading the deck again: the old package can\'t be saved any more', !s.press(/^Save/)); s.$('d2m-stop').click();
+  },
+  async 'words'() {
+    const s = await page({ undecoded: true }).run(), told = s.log().join('\n');
+    ok('a pictogram the Session tool can\'t decode: said as it is here, not what Build would do', /could not decode pictogram \d{12}\. It is read directly here/.test(told) && !/Build will try|placeholder to Graphic/.test(told), s.log().filter(l => /decode/.test(l)));
+    ok('the fixed slides are made here, not by Export', /Slide 1 \(.*\): made at the end/.test(told) && !/made by Export/.test(told), s.log().filter(l => /made (by|at)/.test(l)));
+    ok('… and the package is still made', !!await s.zip(), tail(s));
   },
   async 'new question'() {
     // new01 on the deck's slide 6 became question 710000000001 in an earlier run of this browser; the deck still says new01
@@ -123,6 +133,11 @@ const SCENARIOS = {
       ok('a new question has its real ID in the XML while the deck still says new01', r && (await xmlOf(r)).includes('question_id="710000000001.01"') && !/new01/.test(await xmlOf(r)), tail(s));
       s = await page({ deck: name, storage, questions: q => { delete q['710000000001']; } }).run();
       ok('… not published in QMS yet → waits with Retry, no IDs asked', s.said(/Make the package's XML failed.*710000000001/) && !s.asked.length && !s.jobs.length && !s.stuck, s.asked, tail(s));
+      let looks = 0; s = page({ deck: name, storage, look: (id, n, all) => { if (id === '710000000001') { looks = n; all[id].types = [n === 1 ? 'string' : 'mcq']; } } }); await s.run(); r = await s.zip();
+      ok('… the package has the question as QMS has it after the question steps, not as it was before them', looks === 2 && r && /question_id="710000000001\.01"[^>]*question_type="mcq"/.test(await xmlOf(r)), looks, r && (await xmlOf(r)).match(/<[^>]*710000000001[^>]*>/g), tail(s));
+      s = page({ deck: name, storage, questions: q => { delete q['710000000001']; } }); const real = { sec: A, types: ['mcq'] };
+      await s.run((go, p) => { if (!/^Retry/.test(go) || p.o.look) return false; p.o.look = (id, n, all) => { all['710000000001'] = real; }; p.press(/^Retry/); return true; }); r = await s.zip();
+      ok('… published meanwhile → Retry finds it', r && (await xmlOf(r)).includes('question_id="710000000001.01"'), tail(s));
       s = await page({ deck: name }).run();
       ok('… not sent yet → the trial XML is made first, then the question steps start', s.said(/XML can be made/) && /start/.test(s.checks[0]) && !s.asked.length && !s.jobs.length, s.checks, tail(s));
     });

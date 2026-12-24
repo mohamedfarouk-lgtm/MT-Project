@@ -164,6 +164,7 @@
  *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
+ * v1.42.1: Build on this PC asks QMS for each question once per build (was 7 to 12 times); its messages say what happens here, not in Export.
  * v1.42.0: Build on this PC: the MT package made on this computer with the helper (../helper), without the Session tool's build, compile
  *   or Export; its slide IDs come from the 12-digit service and are kept for the deck. Shown in the Tampermonkey version only.
  */
@@ -278,7 +279,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.42.0';
+  const VERSION = 'v1.42.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2204,7 +2205,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // v1.33.2: a question's entries in the session: one per part (BASE.01 …, its own role and notes), or the question itself
   const normQ = id => { const m = /^(\d{12})\.(\d{1,2})$/.exec(String(id || '').trim()); return m ? `${m[1]}.${String(+m[2]).padStart(2, '0')}` : String(id || '').trim(); };
   // v1.33.6 the section QMS has a question in, from the question's own record (as the move check reads it); '' if QMS doesn't know it
-  const qmsSectionOf = async id => { const pq = await api(`/fetch-parent-question/${id}`, undefined, QAT).catch(() => null); const q = pq && (pq.data && typeof pq.data === 'object' ? pq.data : pq); return q && q.section_id ? String(q.section_id) : ''; };
+  const qmsSectionOf = async (id, ask = i => api(`/fetch-parent-question/${i}`, undefined, QAT)) => { const pq = await ask(id).catch(() => null); const q = pq && (pq.data && typeof pq.data === 'object' ? pq.data : pq); return q && q.section_id ? String(q.section_id) : ''; };
   const qEntries = q => q.partList ? q.partList.map(p => ({ questionId: normQ(`${q.id}.${p.part}`), role: p.role, notes: p.notes })) : [{ questionId: q.id, role: q.role, notes: q.notes }];
   const stemsOf = j => ((j && j.content && j.content.parts) || []).map(p => String(p.stem || '')).join('\n§\n');
   async function qatFrame() {
@@ -2688,6 +2689,21 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // The MMT tool (github.com/farouknagwa/mmt) holds the team's full validations: the deck before anything is built,
   // and the exported MT package. Its code calls Nagwa's APIs with keys; here every call it makes goes through mmtFetch,
   // which answers from the person's own signed-in tools. No keys. A call with no signed-in route is "not checked".
+  // v1.42.1 Build on this PC: QMS's answer about a question is kept for the build, so the deck check, the trial XML and the package's check
+  // don't each ask again (41 questions were 310 calls, one after another). null: always ask. Emptied after the question steps.
+  let keptQuestions = null;
+  function parentQuestion(id) {
+    const ask = () => api(`/fetch-parent-question/${id}`, undefined, QAT);
+    if (!keptQuestions) return ask();
+    const kept = keptQuestions;
+    if (!kept.has(id)) { const p = ask(); kept.set(id, p); p.catch(() => kept.delete(id)); }
+    return kept.get(id);
+  }
+  // all of them a few at a time, before the check asks for them one by one; what fails here is asked for again by the check itself
+  async function keepQuestions(items) {
+    const queue = [...new Set(items.filter(i => i.kind === 'q').map(q => String(q.id || q.tmp || '')).filter(id => /^\d{12}$/.test(id)))];
+    await Promise.all(Array.from({ length: 6 }, async () => { for (let id; !RUN.stop && (id = queue.shift());) await parentQuestion(id).catch(() => {}); }));
+  }
   const mmtApi = { samples: {}, missing: {}, failed: {}, bad: {}, emptyLists: new Set() };
   const mmtJson = (status, body) => new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -2700,10 +2716,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       while (type.length && type.length < parts) type.push(type[type.length - 1]);  // a part without its own type: line has the one before it
       return { q: { question_id: id, type, number_of_parts: parts, section_id: own.sec && own.sec.sectionId } };
     }
-    const j = await api(`/fetch-parent-question/${id}`, undefined, QAT).catch(e => { if (e.status === 404) return null; throw e; });
+    const j = await parentQuestion(id).catch(e => { if (e.status === 404) return null; throw e; });
     const q = j && (isObj(j.data) ? j.data : j);
     if (!q || (!q.section_id && !q.type && !q.question_id)) return { notFound: true };
-    const m = mmtQuestionFromQat(q);
+    const m = { ...mmtQuestionFromQat(q) };  // a copy: the answer may be kept
     if (!Array.isArray(m.type) || !m.type.length) return { bad: true, sample: j };
     const upd = deckUpdates.get(id), types = upd ? questionTypes(upd) : [];
     if (types.length === m.type.length) m.type = types;  // the types it will have once its update is published
@@ -4588,7 +4604,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // before anything is sent: questions QMS doesn't have yet are answered from the deck, moves and updates as they will be
   async function localTrial(r) {
     const line = log('Making the package\'s XML with the quality team\'s builder (a trial, no IDs used)…'), later = [];
-    for (const q of r.qs.filter(q => q.tmp)) if (!q.id || !await qmsSectionOf(q.id).catch(() => '')) later.push(q);
+    for (const q of r.qs.filter(q => q.tmp)) if (!q.id || !await qmsSectionOf(q.id, parentQuestion).catch(() => '')) later.push(q);
     const names = new Map(r.qs.filter(q => q.tmp && q.id && !later.includes(q)).map(q => [q.tmp, q.id]));
     deckStandIns = new Map(later.map((q, k) => [q.id || String(k + 1).padStart(12, '0'), q]));
     deckUpdates = new Map(r.qs.filter(q => q.update && q.text && q.id).map(q => [q.id, q]));
@@ -4600,6 +4616,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   // after the questions' steps: from what QMS has now
   const localFinal = r => attempt('Make the package\'s XML', async () => {
+    keptQuestions = new Map(); await keepQuestions(r.qs);
     const x = await localXml(r, new Map(r.qs.filter(q => q.tmp && q.id).map(q => [q.tmp, q.id])));
     if (!x.xml) throw new Error(x.errors.join(' · '));
     return x.xml;
@@ -4802,7 +4819,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (e instanceof Stopped) { log(esc(e.message), 'warn'); RUN.outcome = 'stopped'; }
       else { log(esc(e.message), 'err'); console.error(e); RUN.outcome = 'error'; }
     } finally {
-      RUN.active = false; ui.busy(false); ui.progress(0, 0);
+      RUN.active = false; keptQuestions = null; ui.busy(false); ui.progress(0, 0);
       const o = RUN.outcome || (RUN.stop ? 'stopped' : 'done');
       if (o === 'done') ui.stage('done');
       ui.status(o === 'done' ? 'done' : o === 'waiting for Graphic' ? 'stopped' : o, { done: dry ? 'Dry run done' : 'Done', stopped: 'Stopped', error: 'Error', 'waiting for Graphic': 'Waiting for Graphic' }[o] || o);
@@ -6664,6 +6681,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     deckNewSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.tmp).flatMap(i => i.slides));
     { const asSlide = new Set(pl.items.filter(i => i.kind === 's').map(i => i.n));
       deckLayoutSlides = new Set(slides.filter(x => asSlide.has(x.n) && x.shapes.flat().some(p => /^\s*layout\s*:/im.test(p.text))).map(x => x.n)); }
+    if (local) { keptQuestions = new Map(); await keepQuestions(pl.items); }
     const deckCheck = await validateDeckMmt(slides, sid).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
     deckStandIns = new Map(); deckUpdates = new Map();  // for the deck check only: the package after Export is checked against QMS itself
     if (deckCheck) for (const k of ['pptxErrors', 'csvErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors']) for (const e of (deckCheck[k] || [])) if (!/could not (fetch|read|load)|not checked|\bAPI\b|HTTP \d/i.test(e)) wr(slideOf(e), `MMT check: ${e}`);
@@ -6684,7 +6702,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     // 2) a multi-part question whose 12-digit base already exists in QMS (e.g. after its ID was written back into the deck) is used as is.
     for (const q of qs) {
       if (q.id || !q.tmp || !/^\d{12}$/.test(q.tmp)) continue;
-      const pq = await api(`/fetch-parent-question/${q.tmp}`, undefined, QAT).catch(() => null);
+      const pq = await parentQuestion(q.tmp).catch(() => null);
       if (pq && pq.section_id) { q.id = q.tmp; q.tmp = null; log(`Slide ${q.n}: question ${q.id} has its full text in the deck but already exists in QMS, so it is used as is (not created again).`, 'warn'); }
     }
     const newQs = qs.filter(q => !q.id), oldQs = qs.filter(q => q.id);
@@ -6724,7 +6742,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const tooLong = sl.map(s => [s.n, satFitWarning(s, meta.grade)]).filter(x => x[1]);
     for (const [n, w] of tooLong) { const fix = /almost fills/.test(w) ? 'Check it in preview; shorten the text if the last line is cut.' : 'Split it into two slides or shorten the text, then check it in preview.'; log(`${esc(w)}. ${fix}`, 'warn'); wr(n, w, fix); }
     for (const [section, count] of worksheetCounts(qs)) log('Section ' + section + ': ' + count + ' worksheet questions, counting each practice or checkpoint part.');
-    pl.skipped.forEach(s => log(esc(s)));
+    pl.skipped.forEach(s => log(esc(local ? s.replace('made by Export', 'made at the end') : s)));
     pl.warnings.forEach(w => { log(esc(w), 'warn'); wr(slideOf(w), w); });
     for (const q of qs) if (q.text) for (const t of tagIssues(q.text)) { log(`Slide ${q.n}: ${esc(t.what)}. ${esc(t.fix)}`, 'warn'); wr(q.n, t.what, t.fix); }
     if (!pl.sections.length) throw new Error('No section slide (section_id:) found.');
@@ -6740,7 +6758,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (const s of pl.sections) { try { secInfo[s.sectionId] = (await api(`/fetch-section/${s.sectionId}`, undefined, QAT)).data; } catch (e) { throw new Error(`Section ${s.sectionId} could not be read from QMS (${e.message}).`); } }
     for (const q of oldQs) {
       if ((secInfo[q.sec.sectionId].question_ids || []).includes(q.id)) { q.source = q.sec.sectionId; if (q.update) q.updTo = q.updFrom = q.sec.sectionId; continue; }
-      const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
+      const pq = await parentQuestion(q.id).catch(() => null);
       if ((!pq || !pq.section_id) && q.fromMemory) { q.source = q.sec.sectionId; log(`${q.id} (slide ${q.n}) was sent to QMS earlier (job ${esc(q.fromMemory.jobId || '?')}) but is not visible yet. If it isn't published, publish it in QMS; adding it to the session will wait for that (with Retry).`, 'warn'); continue; }
       if (!pq || !pq.section_id) { blocked.push(`${q.id} (slide ${q.n}): not found in QMS.`); q.blocked = true; continue; }
       if (pq.subject_id && secInfo[q.sec.sectionId].subject_id && pq.subject_id !== secInfo[q.sec.sectionId].subject_id) { blocked.push(`${q.id} (slide ${q.n}): it is a ${pq.subject} Grade ${pq.grade} question, so the session will refuse it.`); q.blocked = true; continue; }
@@ -6814,7 +6832,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         b.resolved = await resolveAsset(b.source);
         if (b.resolved) continue;
         if (b.source.kind !== 'image' && /pictogram: .*could not be decoded as an image/i.test(b.source.why)) {
-          log(`Slide ${s.n}: the Session tool could not decode pictogram ${esc(b.source.id)}. Build will try direct placement, then PNG conversion. If both fail, it will send a placeholder to Graphic.`, 'warn');
+          log(`Slide ${s.n}: the Session tool could not decode pictogram ${esc(b.source.id)}. ${local ? 'It is read directly here instead; if that fails, the run stops before anything is changed.' : 'Build will try direct placement, then PNG conversion. If both fail, it will send a placeholder to Graphic.'}`, 'warn');
         } else {
           missing.push(`slide ${s.n} (${b.source.id}${b.source.why ? `: ${esc(b.source.why)}` : ''})`);
         }
