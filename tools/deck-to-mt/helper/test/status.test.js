@@ -3,7 +3,7 @@ import { createStatus, chromeVersion } from '../status.js'; import { findTex } f
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'd2m st '));
 test('nothing installed → null for each part, not an error', async () => {
   const s = await createStatus({ texBin: '/none', clsDir: '/none', chromePath: '/none' }, { slots: 3, busy: () => 2 })();
-  assert.deepEqual(s, { ok: true, helper: '0.1.0', tex: null, classFiles: null, chrome: null, slots: 3, busy: 2 });
+  assert.deepEqual(s, { ok: true, helper: '0.2.0', tex: null, classFiles: null, chrome: null, slots: 3, busy: 2 });
 });
 test('class files: the fingerprint changes with a name or a byte, not with the copy', async () => {
   const f = async files => { const d = tmp(); for (const [n, t] of files) { fs.mkdirSync(path.dirname(path.join(d, n)), { recursive: true }); fs.writeFileSync(path.join(d, n), t); } const s = await createStatus({ clsDir: d }, { slots: 1, busy: () => 0 })(); fs.rmSync(d, { recursive: true }); return s.classFiles; };

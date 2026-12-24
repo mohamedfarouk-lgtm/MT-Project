@@ -1,6 +1,6 @@
 // One slide's LaTeX → its PDF, as the Session tool's server makes it. Each slide has its own new folder, deleted afterwards.
 import fs from 'node:fs'; import fsp from 'node:fs/promises'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process';
-import { readBoxes } from './boxes.js';
+import { readBoxes, pagePng } from './boxes.js';
 
 export const slotsHere = () => Math.min(6, Math.max(1, Math.floor(os.availableParallelism() / 2)));
 const FILE = /^[\w-]+\.(png|jpe?g|pdf)$/i;
@@ -45,7 +45,7 @@ export function createCompiler({ texBin, clsDir, slots = slotsHere(), timeLimitM
     });
   }
 
-  async function work({ id, tex, files }, signal, limit) {
+  async function work({ id, tex, files, png }, signal, limit) {
     const t0 = Date.now(); await fsp.mkdir(workDir, { recursive: true, mode: 0o700 });
     const dir = await fsp.mkdtemp(path.join(workDir, 's-'));
     try {
@@ -57,12 +57,12 @@ export function createCompiler({ texBin, clsDir, slots = slotsHere(), timeLimitM
       if (why === 'late') return { ok: false, error: `The slide took too long (over ${Math.round(limit / 1000)} seconds).`, log: tail };
       const pdf = await fsp.readFile(path.join(dir, `${id}.pdf`)).catch(() => null);
       if (code !== 0 || !pdf || !pdf.length || /^! /m.test(log)) return { ok: false, error: firstError(log), log: tail };
-      return { ok: true, pdf: pdf.toString('base64'), boxes: await readBoxes(pdf), warnings: missingLetters(log), ms: Date.now() - t0 };
+      return { ok: true, pdf: pdf.toString('base64'), boxes: await readBoxes(pdf), ...(png ? await pagePng(pdf).then(b => ({ png: b.toString('base64') }), () => ({})) : {}), warnings: missingLetters(log), ms: Date.now() - t0 };
     } finally { await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
   }
 
   async function compile(job, signal, limit = timeLimitMs) {
-    const { id, tex, files = [] } = job || {};
+    const { id, tex, files = [], png = false } = job || {};
     if (!/^\d{12}$/.test(id || '')) return { ok: false, error: 'wrong slide ID' };
     if (typeof tex !== 'string' || !tex) return { ok: false, error: 'no LaTeX' };
     const names = new Set([`${id}.pdf`]);  // LaTeX's own; and a Mac or Windows takes a.png and A.PNG for one file
@@ -73,7 +73,7 @@ export function createCompiler({ texBin, clsDir, slots = slotsHere(), timeLimitM
     if (!exe || !fs.existsSync(exe)) return { ok: false, error: 'TeX was not found on this computer.' };
     const stop = signal ? AbortSignal.any([signal, closing.signal]) : closing.signal;
     try { await enter(stop); } catch { return { ok: false, error: 'stopped' }; }
-    const p = work({ id, tex, files }, stop, limit); now.add(p);
+    const p = work({ id, tex, files, png: png === true }, stop, limit); now.add(p);
     try { return await p; } finally { now.delete(p); leave(); }
   }
   /** One small slide without a time limit: the very first run on a computer makes the list of fonts. */

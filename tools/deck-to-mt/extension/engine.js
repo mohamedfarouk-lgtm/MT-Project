@@ -165,6 +165,8 @@
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
  * v1.43.2: the warning about another Session tool release comes only when code the editing window uses has changed, or it can't be checked
+ * v1.45.0: the slides of a build on this PC are looked at and edited in Check & edit slides, from the panel and from a batch row, and the
+ *       files are made again (pcSlides, pcDesk). Edits are kept in this browser; the deck and the Session tool are not changed.
  * v1.44.0: Build all on this PC: 2 to 5 decks at once on the Batch page, without the Session tool's build or Export: one OK for all
  *       the new slide IDs, no draft touched, each deck's package and tutors' PDF saved from its row or with Save all
  * v1.43.1: the editing window's copy of the Session tool's code is from its release 833 (it no longer turns math arrows into chemistry arrows)
@@ -285,7 +287,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.44.0';
+  const VERSION = 'v1.45.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -505,11 +507,12 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // done so far kept (e.g. publish the questions in QMS, then press Retry). `fn` must be safe to repeat.
   class Stopped extends Error {}
   async function attempt(label, fn, hint = '', stay = () => []) {  // stay: buttons that are there too while it waits
-    for (;;) {
+    for (let again = 0; ;) {
       try { return await fn(); }
       catch (e) {
         if (e instanceof Stopped) throw e;
         console.error(e);
+        if (RUN.quiet) { if (again++) throw new Error(`${label} failed: ${e.message}`); await sleep(2000); continue; }
         log(`<b>${esc(label)} failed:</b> ${esc(e.message)}${hint ? `<br><span style="opacity:.85">${hint}</span>` : ''}<br>Fix the problem, then press <b>Retry</b>: the work done so far is kept.`, 'err');
         // a link the person must open (opened from their click, so the browser doesn't block it)
         const extra = [...stay(), ...(e.openUrl ? [btn(e.openLabel || 'Open', () => window.open(e.openUrl, '_blank'))] : [])];
@@ -3468,13 +3471,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (g.stale) choose('This question changed in QMS after this edit was saved.');
   }
 
-  async function openReview(want, onClose, { question } = {}) {
+  // a slide made on this PC is being saved: its window can't be replaced and no other build starts until it is done
+  const SAVING = 'A slide is being saved: wait until it is done, then press the button again.', pcSaving = () => !!(REVIEW.pc && REVIEW.el && REVIEW.el.inert);
+  async function openReview(want, onClose, { question, pc, slide } = {}) {
+    if (pcSaving()) return log(SAVING, 'warn');
+    if (pc && !RUN.active) RUN.stop = false;  // a Stop pressed earlier would refuse the picture look-ups
     const sid = want || reviewSessionId();
     if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
     if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS + QUESTION_CSS; ROOT.appendChild(st); }
-    const leave = () => !(REVIEW.unsaved && REVIEW.unsaved()) || confirm('Your changes to this question are not saved yet. Leave them?');
+    const leave = () => !(REVIEW.unsaved && REVIEW.unsaved()) || confirm(`Your changes to this ${REVIEW.pc ? 'slide' : 'question'} are not saved yet. Leave them?`);
     if (REVIEW.el) { if (!leave()) return; REVIEW.el.remove(); }
-    REVIEW.unsaved = null;
+    REVIEW.unsaved = null; REVIEW.pc = pc || null;
     const el = document.createElement('div'); el.id = 'd2m-rv'; REVIEW.el = el;
     el.innerHTML = `<div class="win"><div class="top"><b>Check &amp; edit slides</b><input class="mono" id="rv-sidin" aria-label="Session ID" maxlength="12" style="width:130px;padding:4px 8px"><button class="ibtn" id="rv-go" title="Open this session" style="width:auto;padding:0 10px;font-size:12px">Open</button><button class="ibtn" id="rv-close" title="Close">×</button></div>
       <div class="main"><div class="list" id="rv-list">Loading the session…</div><div class="ed" id="rv-ed"><div class="stage"><div class="hint">Pick a slide on the left.</div></div></div></div></div>`;
@@ -3484,14 +3491,15 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (onClose) {
       q('#rv-sidin').readOnly = true;
       q('#rv-go').hidden = true;
-      q('#rv-close').textContent = 'Back to batch';
+      q('#rv-close').textContent = pc && !BATCH.el?.isConnected ? 'Done' : 'Back to batch';
       q('#rv-close').style.width = 'auto';
     }
     q('#rv-go').onclick = () => { const v = q('#rv-sidin').value.replace(/\D/g, ''); if (!onClose && /^\d{12}$/.test(v)) openReview(v).catch(e => log(esc(e.message), 'err')); };
     q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
     releaseCheck().then(rm => { if (!rm || rm.same || !el.isConnected) return; const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); });
     const bar = document.createElement('div'); bar.id = 'rv-fixbar'; bar.hidden = true; q('.win').insertBefore(bar, q('.main'));
-    q('#rv-close').onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; el.remove(); REVIEW.el = null; onClose?.(); };
+    q('#rv-close').onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; el.remove(); REVIEW.el = null; REVIEW.pc = null; onClose?.(); };
+    if (pc) return pcList(el, pc, slide, leave);
     let sess;
     try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     if (REVIEW.el !== el) return;  // closed meanwhile
@@ -3525,6 +3533,44 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (!q('.item')) q('#rv-list').textContent = 'This session has no slides yet.';
     badges();
     if (question) { const it = q(`.item.q[data-id="${String(question).slice(0, 12)}"]`); if (it) { it.click(); it.scrollIntoView?.({ block: 'nearest' }); } else q('#rv-ed').innerHTML = `<div class="stage"><div class="err">Question ${esc(question)} is not in this session any more.</div></div>`; }
+  }
+  // the slides of a build on this PC (questions are not edited here yet), and what to correct in the deck
+  function pcList(el, pc, slide, leave) {
+    const q = s => el.querySelector(s), list = q('#rv-list'), bar = q('#rv-fixbar'); list.innerHTML = ''; q('#rv-sidin').hidden = true;
+    pc.list0 = () => {
+      const l = pc.list(), t = l.map(x => `Slide ${x.n}${x.title ? ` (${x.title})` : ''}\n${(x.unused ? `  NOT IN THE FILES: ${x.unused}\n` : '') + (x.changes.map(c => `  ${c[0]} · ${c[1]}\n    was: ${c[2]}\n    now: ${c[3]}`).join('\n') || '  changed')}`).join('\n\n'); bar.hidden = !l.length;
+      bar.innerHTML = `<details id="pc-deck"><summary>Correct the deck too (${l.length} slide${l.length === 1 ? '' : 's'})</summary><div>The deck doesn't have these edits. Only this browser uses them in the next build, until the slide changes in the deck.</div><pre style="white-space:pre-wrap;margin:6px 0;font:inherit"></pre><button id="pc-copy">Copy</button></details>`;
+      bar.querySelector('pre').textContent = t; bar.querySelector('#pc-copy').onclick = e => navigator.clipboard.writeText(t).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed: select the text'; });
+      const all = pc.slides(); list.querySelectorAll('.item').forEach(i => { const x = all.find(y => y.id === i.dataset.id); i.querySelector('.badge').textContent = x.unused ? 'Edit not used' : x.edited ? 'Edited here' : ''; });
+    };
+    if (!pc.slides().some(x => x.png)) list.insertAdjacentHTML('beforeend', `<div style="padding:10px">${OLD_HELPER}</div>`);
+    for (const x of pc.slides()) {
+      const it = document.createElement('div'); it.className = 'item'; it.dataset.id = x.id;
+      it.innerHTML = `<img alt="" loading="lazy"><div class="cap"><span>${x.n}. ${esc(x.title || 'Slide')}</span><span class="mono">${esc(x.id)}</span></div><span class="badge"></span>`; if (x.png) it.querySelector('img').src = x.png;
+      it.onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; REVIEW.turn = {}; list.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); editSlide(pc.sid, x.id, it, pc.meta); };
+      list.appendChild(it);
+    }
+    pc.list0(); const it = slide && list.querySelector(`.item[data-id="${slide}"]`); if (it) { it.click(); it.scrollIntoView?.({ block: 'nearest' }); }
+  }
+  // what the two windows below do differently for a slide of this PC
+  const savedNote = () => REVIEW.pc ? (REVIEW.pc.said || '') + ' The package and the tutors\' PDF are made again when you close this window.' : ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.';
+  const here = t => !REVIEW.pc ? t : String(t).replace(/The slide did not compile, so nothing was saved\./, 'The slide is not saved: the reason is under it.')
+    .replace(/it stays in the Session tool's layout/, 'it stays in its layout').replace(/(edit (?:it|this one|this slide)|Do that) in the Session tool(?!['’])/gi, '$1 in the deck').replace(/ \((\w+) layout\): click/, ' ($1 layout): click').replace(/Blocks as in the Session tool/, 'The slide\'s blocks')
+    .replace(/Compile with the Session tool’s own code, and save only if it compiles/, 'Make this slide on this PC, and save it only if that works').replace(/ Saved with a TeX override, so the Session tool’s editor then compiles it as you placed it\./, '')
+    .replace(/where the Session tool puts the/g, 'where the layout puts the').replace(/puts the Session tool’s layout back/, 'puts the layout back').replace(/ in the Session tool, so/, ', so').replace(/the Session tool numbers picture files/, 'picture files are numbered');
+  const compiling = () => REVIEW.pc ? 'Making the slide on this PC (it waits for its turn while other decks are built)…' : 'Compiling…';
+  async function pcSave(pc, slideId, listItem, img, canvas, tex, label, files) {
+    const editor = REVIEW.el, dup = [...new Map((files || pc.files(slideId)).map(f => [f.name, f])).values()]; editor.inert = true; let said;
+    try { said = await pc.save(slideId, { canvas, tex, files: dup }); } finally { editor.inert = false; }
+    pc.said = said;
+    if (pc.page(slideId)) { img.src = pc.page(slideId); if (listItem) listItem.querySelector('img').src = img.src; }
+    pc.list0(); log(`Slide ${esc(slideId)}: ${label}.${esc(said)}`, 'ok');
+  }
+  // “Use the deck's slide”: beside Undo save, which only goes back to the slide as it was opened
+  function deckButton(pc, q, slideId, listItem, meta, saveCanvas, msg) {
+    const d = pc && pc.deckSlide(slideId); if (!d) return;
+    const b = document.createElement('button'); b.id = 'rv-deck'; b.textContent = 'Use the deck’s slide'; b.title = 'Take out every edit made here on this slide'; q('#rv-restore').before(b);
+    b.onclick = async () => { b.disabled = true; try { await saveCanvas(d.widgetCanvas, d.tex, 'the deck\'s slide again', [], d.files); REVIEW.unsaved = null; editSlide(pc.sid, slideId, listItem, meta); } catch (e) { b.disabled = false; msg(e.message, true); } };
   }
   // The Session tool's own editing rules (read from its widget editor, 2026-12-04), followed here:
   // move/resize stay inside the slide; smallest size 5 %; locked items do not move; arrow keys 1 % (Shift 5 %);
@@ -3762,14 +3808,15 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     });
   }
   async function editBlocks(ctx) {
+    const pc = REVIEW.pc;  // this window's slides, if they were made on this PC
     const { sid, slideId, listItem, meta, g, ed } = ctx, S = SATX();
     const low = gradeStyle(meta && meta.grade) === 'low', ref = g.slideRef || {};
     if (!ROOT.getElementById('d2m-blk-css')) { const st = document.createElement('style'); st.id = 'd2m-blk-css'; st.textContent = BLOCK_CSS; ROOT.appendChild(st); }
     const st = S.newCanvas(); st.hydrateFromJson(JSON.stringify(g.widgetCanvas || {}));
-    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex }, desk = pictureDesk(sid, slideId, g);
+    const backup = { widgetCanvas: g.widgetCanvas, tex: g.tex }, desk = pc ? pcDesk(pc, slideId, g) : pictureDesk(sid, slideId, g);
     let logBase = JSON.parse(JSON.stringify(st.widgets));
     const B = (id, label, title, cls) => `<button id="${id}" title="${title}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
-    ed.innerHTML = `<div class="bar2">
+    ed.innerHTML = here(`<div class="bar2">
         ${low ? B('rv-b', '<b style="color:#55A4E0">B</b>', 'Grades 1–3 have no bold: makes the text the Session tool’s Blue (Ctrl+B)') : B('rv-b', '<b>B</b>', 'Bold (Ctrl+B)')}
         ${B('rv-i', '<i>I</i>', 'Italic (Ctrl+I)')}${B('rv-u', '<u>U</u>', 'Underline (Ctrl+U)')}
         <span class="sw" title="Text colour (the Session tool’s colours)">${[['Black', '000000'], ...SAT_PALETTE].map(([n, h]) => `<button class="swb" data-col="#${h}" title="${n}" style="background:#${h}"></button>`).join('')}</span>
@@ -3781,10 +3828,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         ${B('rv-save', 'Save &amp; compile', 'Compile with the Session tool’s own code, and save only if it compiles', 'go')}</div>
       <div class="tbar" id="rv-tbar">${B('tb-ra', '+ Row above', 'Insert a row above')}${B('tb-rb', '+ Row below', 'Insert a row below')}${B('tb-cl', '+ Column left', 'Insert a column on the left')}${B('tb-cr', '+ Column right', 'Insert a column on the right')}${B('tb-dr', '− Row', 'Delete the row')}${B('tb-dc', '− Column', 'Delete the column')}${B('tb-m', 'Merge', 'Merge the selected cells (Shift+click to select)')}${B('tb-u', 'Unmerge', 'Split a merged cell')}</div>
       <div class="lowbar" id="rv-low" hidden></div><div id="rv-choose"></div>
-      <div class="stage"><div id="rv-area" class="blocks"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
-    const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
+      <div class="stage"><div id="rv-area" class="blocks"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`);
+    const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = here(t); q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
     q('#rv-restore').disabled = true;
-    if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
+    if (pc) { if (pc.page(slideId)) q('#rv-pv').src = pc.page(slideId); } else if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
     // v1.33 Edit freely: the same blocks on the free canvas, where the Session tool's layout puts them, to arrange by hand
     q('#rv-free').onclick = async () => {
       if (tablePictures(st.widgets)) return msg('This slide has pictures inside a table: the free layout can\'t draw a table\'s pictures, so it stays in the Session tool\'s layout.', true);
@@ -3796,7 +3843,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       try { widgets = await freeFromLayout(now); for (const w of widgets) delete w.content.url; }
       catch (e) { q('#rv-free').disabled = false; return msg(`Could not place the blocks: ${e.message}`, true); }
       const canvas = { version: 1, canvasAspect: '16:9', exportMode: 'absolute', layoutKind: 'free', widgets, manualTexOverride: FREE_MARK };
-      editSlide(sid, slideId, listItem, meta, { g: { ...g, widgetCanvas: canvas }, backup, desk, converted: true });
+      editSlide(sid, slideId, listItem, meta, { g: { ...g, widgetCanvas: canvas }, backup, desk, converted: true, base: logBase });
     };
     const area = q('#rv-area');
     const sized = new Map(); // Change picture: widget id → { wd, shape: before it, set: the width it gave }
@@ -3869,7 +3916,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
             // the starting width and shape: the picture on the slide's, not those of one tried since (unless the width was set by hand)
             const at0 = st.widgets.find(z => z.id === w.id) || w, wd0 = (at0.content.metadata || {}).widthValue || 60, s0 = sized.get(w.id), tried = (at0.content.pick || '') !== desk.livePick(w.id), keep0 = tried && s0 && s0.set === wd0;
             const shapeOf = f => f.asset && f.asset.height > 0 ? f.asset.width / f.asset.height : f.previewUrl ? picShape(f.previewUrl) : 0;
-            const [was, now] = await Promise.all([keep0 ? s0.shape : tried && at0.content.pick ? shapeOf(desk.found[at0.content.pick]) : picShape(desk.opened(w.id).src), shapeOf(x)]), cur = st.widgets.find(z => z.id === w.id); if (!cur || !d.isConnected && !area.isConnected) return;
+            const [was, now] = await Promise.all([keep0 ? s0.shape : tried && at0.content.pick ? shapeOf(desk.found[at0.content.pick]) : picShape(desk.src ? desk.src(w.id) : desk.opened(w.id).src), shapeOf(x)]), cur = st.widgets.find(z => z.id === w.id); if (!cur || !d.isConnected && !area.isConnected) return;
             // the same width, unless the new picture would then stand taller than the old one
             const now0 = (cur.content.metadata || {}).widthValue || 60, wd = keep0 ? s0.wd : now0, v = was > 0 && now > 0 && now < was ? Math.max(5, Math.floor(wd * now / was)) : wd;
             desk.found[x.id] = x; sized.set(w.id, { wd, set: v, shape: was }); typing = null; st.pushHistorySnapshot();
@@ -3877,7 +3924,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
             render(); msg('Save & compile puts this picture on the slide.' + (v === wd ? '' : ` Its width is ${v} % now, so it is no taller than the old one.`));
           });
         }
-      } else { const o = document.createElement('div'); o.className = 'other'; o.textContent = `[${w.type}: edit it in the Session tool; it can be moved here]`; d.appendChild(o); }
+      } else { const o = document.createElement('div'); o.className = 'other'; o.textContent = here(`[${w.type}: edit it in the Session tool; it can be moved here]`); d.appendChild(o); }
       d.addEventListener('mousedown', e => { if (e.target.closest('.tools') || sel === w.id) return; sel = w.id; q('#rv-choose').innerHTML = ''; area.querySelectorAll('.blk').forEach(x => x.classList.toggle('sel', x.dataset.id === sel)); q('#rv-tbar').classList.toggle('on', w.type === 'table'); }, true);
       return d;
     }
@@ -3932,11 +3979,13 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       String((meta && meta.subject) || ''), st.layoutKind, ...c].map(x => String(x).slice(0, 2000)));
     async function recordEdits(changes) {
       if (!changes.length) return '';
+      if (pc) { const full = pc.changes(slideId, changes); pc.list0(); return full; }  // what to correct in the deck; the Edit log is for the Session tool's slides
       queueEdits(logRows(changes));
       const r = await sendEdits(), n = `${changes.length} change${changes.length > 1 ? 's' : ''}`;
       return r.waiting ? ` ${n} noted; ${r.waiting} waiting in this browser (${r.why}).` : ` ${n} recorded in the Edit log.`;
     }
-    async function saveCanvas(canvas, tex, label, assets = []) {
+    async function saveCanvas(canvas, tex, label, assets = [], files) {
+      if (pc) return pcSave(pc, slideId, listItem, q('#rv-pv'), canvas, tex, label, files);
       const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets,
         slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
       const editor = REVIEW.el;
@@ -3952,7 +4001,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     q('#rv-save').onclick = async () => {
       ed.querySelectorAll('[contenteditable=true]').forEach(t => t.blur());
-      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…'); let stop = false;
+      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg(compiling()); let stop = false;
       const write = c => { try { return satSlideTex(c, ref, meta, sid, g.tex); } catch (e) { e.say = `The Session tool's code writer refused this slide: ${e.message}`; throw e; } };
       try {
         const r = await desk.save({ ...JSON.parse(st.serializeCanvas()), widgets: JSON.parse(JSON.stringify(st.widgets)) }, write, saveCanvas, 'saved from the editing window (blocks)');
@@ -3962,7 +4011,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         } render(); return msg(r.msg, true); }
         const note = await recordEdits(editChanges(logBase, st.widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets));
         if (r.again) return msg(r.again, true);
-        msg('Saved and compiled.' + note + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+        msg('Saved and compiled.' + note + r.note + savedNote());
       } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg(e.say || 'The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
       finally { q('#rv-save').disabled = stop; }
     };
@@ -3974,16 +4023,18 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(st.widgets)); msg('The slide is back as it was when you opened it.' + note);
       } catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
     };
+    if (pc) { REVIEW.unsaved = () => ed.contains(q('#rv-save')) && JSON.stringify(st.widgets) !== JSON.stringify(logBase); deckButton(pc, q, slideId, listItem, meta, saveCanvas, msg); }
     return { st, render, save: () => q('#rv-save').onclick() };
   }
   // preset (v1.33): a slide already in hand, e.g. one just turned free with “Edit freely” (not saved yet): { g, backup, converted }
   async function editSlide(sid, slideId, listItem, meta, preset) {
+    const pc = REVIEW.pc;  // this window's slides, if they were made on this PC
     const ed = REVIEW.el.querySelector('#rv-ed');
     ed.innerHTML = '<div class="stage"><div class="hint">Loading the slide…</div></div>';
     let g;
     if (preset) g = preset.g;
     else {
-      try { g = await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
+      try { g = pc ? pc.load(slideId) : await api(`/new-session/slide-widget?session_id=${sid}&slide_id=${slideId}`); }
       catch (e) { ed.innerHTML = `<div class="stage"><div class="err">${esc(e.message)}</div></div>`; return; }
     }
     // the compiled slide shows tex's pictures: an override naming others (a picture change whose last step failed) takes tex's names
@@ -3995,19 +4046,22 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     const absolute = wc.exportMode === 'absolute', low = gradeStyle(meta && meta.grade) === 'low';
     const backup = preset && preset.backup ? preset.backup : { widgetCanvas: g.widgetCanvas, tex: g.tex }; // the slide as it was when opened
-    const desk = (preset && preset.desk) || pictureDesk(sid, slideId, g), canPick = absolute && !tablePictures(widgets);
+    const desk = (preset && preset.desk) || (pc ? pcDesk(pc, slideId, g) : pictureDesk(sid, slideId, g)), canPick = absolute && !tablePictures(widgets);
     let logBase = JSON.parse(JSON.stringify(widgets)); // what the edit log compares the next save with
     if (preset && preset.desk) for (const w of logBase) if (w.type === 'image') w.content.pick = desk.livePick(w.id);  // a picture changed and not saved before “Edit freely” is still to be logged
+    // typed in the blocks before “Edit freely” and not saved: still to be asked about and listed
+    if (pc && preset && preset.base) for (const w of logBase) { const o = preset.base.find(x => x.id === w.id); if (o && o.content && w.content && 'html' in o.content) w.content.html = o.content.html; }
     const logRows = changes => changes.map(c => [VERSION, String(sid), String(slideId), String((g.slideRef || {}).slideTitle || ''), String((meta && meta.grade) || ''),
       String((meta && meta.subject) || ''), absolute ? 'cards' : 'one-column', ...c].map(x => String(x).slice(0, 2000)));
     async function recordEdits(changes) {
       if (!changes.length) return '';
+      if (pc) { const full = pc.changes(slideId, changes); pc.list0(); return full; }  // what to correct in the deck; the Edit log is for the Session tool's slides
       queueEdits(logRows(changes));
       const r = await sendEdits(), n = `${changes.length} change${changes.length > 1 ? 's' : ''}`;
       return r.waiting ? ` ${n} noted; ${r.waiting} waiting in this browser (${r.why}).` : ` ${n} recorded in the Edit log.`;
     }
     const B = (id, label, title, cls) => `<button id="${id}" title="${title}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
-    ed.innerHTML = `<div class="bar2">
+    ed.innerHTML = here(`<div class="bar2">
         ${low ? B('rv-b', '<b style="color:#55A4E0">B</b>', 'Grades 1–3 have no bold: makes the text the Session tool’s Blue (Ctrl+B)') : B('rv-b', '<b>B</b>', 'Bold (Ctrl+B)')}
         ${B('rv-i', '<i>I</i>', 'Italic (Ctrl+I)')}${B('rv-u', '<u>U</u>', 'Underline (Ctrl+U)')}
         <span class="sw" title="Text colour (the Session tool’s colours)">${[['Black','000000'],...SAT_PALETTE].map(([n,h])=>`<button class="swb" data-col="#${h}" title="${n}" style="background:#${h}"></button>`).join('')}</span>
@@ -4024,10 +4078,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         ${B('ar-da', 'Spread across', 'Equal gaps between them, left to right (3 or more)')}${B('ar-dd', 'Spread down', 'Equal gaps between them, top to bottom (3 or more)')}<span class="sep"></span>
         ${B('ar-tidy', 'Tidy', 'Pictures of about the same size made one size; rows levelled, columns lined up, gaps evened (the picked items, or the whole slide)', 'go')}</div>` : ''}
       <div class="lowbar" id="rv-low" hidden></div>
-      <div id="rv-choose"></div><div class="stage"><div id="rv-area"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`;
-    const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = t; q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
+      <div id="rv-choose"></div><div class="stage"><div id="rv-area"></div><div class="pv"><div class="lbl">Compiled slide</div><img id="rv-pv" alt=""><div class="err" id="rv-err"></div></div></div>`);
+    const q = s => ed.querySelector(s), msg = (t, bad) => { q('#rv-msg').textContent = here(t); q('#rv-msg').style.color = bad ? '#b91c1c' : ''; };
     q('#rv-restore').disabled = true;
-    if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
+    if (pc) { if (pc.page(slideId)) q('#rv-pv').src = pc.page(slideId); } else if (g.previewPngPath) q('#rv-pv').src = assetUrl(g.previewPngPath);
     // the window writes one-column and card slides only: a two-column, multi-column or sectioned slide saved here
     // would come out as one column (flowTex ignores widget columns), so those are not saved from the window
     // left for this view: free (absolute) slides, and flow slides with a TeX override or no block layout — those last
@@ -4100,7 +4154,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (!absolute) {
         area.className = 'flow';
         for (const w of [...widgets].sort((a, b) => a.position.y - b.position.y)) {
-          if (w.type !== 'text') { const d = document.createElement('div'); d.className = 'hint'; d.textContent = w.type === 'image' ? '[picture]' : '[table: edit it in the Session tool]'; area.appendChild(d); continue; }
+          if (w.type !== 'text') { const d = document.createElement('div'); d.className = 'hint'; d.textContent = w.type === 'image' ? '[picture]' : here('[table: edit it in the Session tool]'); area.appendChild(d); continue; }
           const t = document.createElement('div'); t.className = 'tx'; t.contentEditable = 'true'; t.innerHTML = w.content.html;
           t.addEventListener('focus', () => snap()); t.addEventListener('input', () => { w.content.html = t.innerHTML; });
           area.appendChild(t);
@@ -4331,7 +4385,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const st = e.shiftKey ? 5 : 1, dir = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
       if (dir) { e.preventDefault(); actions.nudge(dir[0], dir[1]); }
     });
-    async function saveCanvas(canvas, tex, label, assets = []) {
+    async function saveCanvas(canvas, tex, label, assets = [], files) {
+      if (pc) return pcSave(pc, slideId, listItem, q('#rv-pv'), canvas, tex, label, files);
       const ref = g.slideRef || {};
       const body = { sessionId: sid, slideId, sourceSlideId: ref.sourceSlideId || null, sourceSessionId: ref.sourceSessionId || null, widgetCanvas: canvas, tex, assets,
         slideTitle: ref.slideTitle || ref.title || 'Slide', slideType: ref.slideType || 'instructional', editorKind: 'widget' };
@@ -4359,14 +4414,14 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         if (absolute && cards && !c.widgets.some(w => w.type === 'image' && !w.content.src)) c.manualTexOverride = tex; else delete c.manualTexOverride;
         return { tex };
       };
-      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…'); let stop = false;
+      q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg(compiling()); let stop = false;
       try {
         const r = await desk.save({ ...wc, widgets }, write, saveCanvas, 'saved from the editing window');
         q('#rv-restore').disabled = false;
         if (!r.ok) { stop = !!r.stop; for (const w of widgets) if (desk.can(w)) w.content.pick = desk.livePick(w.id); render(); return msg(r.msg, true); }
         const note = await recordEdits(editChanges(logBase, widgets)).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets));
         if (r.again) return msg(r.again, true);
-        msg('Saved and compiled.' + note + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+        msg('Saved and compiled.' + note + r.note + savedNote());
       } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg(e.say || 'The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
       finally { q('#rv-save').disabled = stop; }
     };
@@ -4378,13 +4433,14 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const note = await recordEdits([['put back', 'slide', '', 'as it was when opened']]).catch(() => ''); logBase = JSON.parse(JSON.stringify(widgets)); msg('The slide is back as it was when you opened it.' + note);
       } catch (e) { q('#rv-restore').disabled = false; q('#rv-err').textContent = e.message; msg('Could not put it back.', true); }
     };
+    if (pc) { REVIEW.unsaved = () => ed.contains(q('#rv-save')) && JSON.stringify(widgets) !== JSON.stringify(logBase); deckButton(pc, q, slideId, listItem, meta, saveCanvas, msg); }
     // v1.39.0 a layout slide opens as its texts and pictures (layout-parts.js reads its code); code it doesn't know, as code
     if (codeEdit) { const p = window.D2M_LAYOUT ? window.D2M_LAYOUT.parse(ovBody(wc.manualTexOverride)) : { ok: false, why: '' }; if (p.ok) layoutEditor(p); else codeEditor(p.why); }
     // v1.37.2 the slide's text edited in its code (see codeEdit): the body of its TeX override in a text box; Save & compile writes
     // it back as the override (the header is kept), and saves only if it compiles; Undo save puts the code back as it was
     function codeEditor(why) {
       const tpl = !widgets.some(w => w.type === 'text' || w.type === 'table');
-      ed.querySelectorAll('.bar2 button').forEach(b => { if (b.id !== 'rv-save' && b.id !== 'rv-restore') b.disabled = true; });
+      ed.querySelectorAll('.bar2 button').forEach(b => { if (b.id !== 'rv-save' && b.id !== 'rv-restore' && b.id !== 'rv-deck') b.disabled = true; });
       ed.querySelectorAll('.swb').forEach(b => { b.disabled = true; });
       if (q('#rv-arr')) q('#rv-arr').hidden = true;
       const area = q('#rv-area'); area.hidden = true;
@@ -4393,7 +4449,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       area.parentNode.insertBefore(box, area);
       const ta = box.querySelector('#rv-code');
       ta.value = ovBody(wc.manualTexOverride);
-      let saved = ta.value;
+      let saved = ta.value; if (pc) REVIEW.unsaved = () => ed.contains(ta) && ta.value.trimEnd() !== saved.trimEnd();
       msg('Edit the words in the code below, then Save & compile. Undo save puts the slide back as it was when you opened it.');
       const braces = t => { const x = t.replace(/\\[{}]/g, ''); return [(x.match(/\{/g) || []).length, (x.match(/\}/g) || []).length]; };
       q('#rv-save').onclick = async () => {
@@ -4402,13 +4458,13 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const tex = withBody(wc.manualTexOverride, body);
         if (!tex) return msg('The slide\'s code has an unexpected shape; edit this one in the Session tool.', true);
         const canvas = { ...wc, widgets, manualTexOverride: tex };
-        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…');
+        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg(compiling());
         try {
           await saveCanvas(canvas, tex, 'text changed in its code');
           wc.manualTexOverride = tex; q('#rv-restore').disabled = false;
           const a = saved.split('\n'), b = body.split('\n'), was = a.filter(l => !b.includes(l)).join('\n'), now = b.filter(l => !a.includes(l)).join('\n');
           const note = await recordEdits(was || now ? [['text', 'slide code', was, now]] : []).catch(() => ''); saved = body;
-          msg('Saved and compiled.' + note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+          msg('Saved and compiled.' + note + savedNote());
         } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg('The slide did not compile, so nothing was saved. Fix it and save again, or press Undo save.', true); }
         finally { q('#rv-save').disabled = false; }
       };
@@ -4438,7 +4494,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const pctNow = (p, st = cur) => { const s = st.size[p.id]; return !s ? 100 : s[0] === p.id ? s[1] : Math.round(100 * boxNow(p, st).height / from(p, st).height); };
       const pctOpened = (p, st) => st.even ? Math.round(100 * boxNow(p, st).height / p.height) : pctNow(p, st);  // for the edit log
       const htmlNow = (r, st = cur) => st.text[r.id] === undefined ? html0[r.id] : st.text[r.id];
-      ed.querySelectorAll('.bar2 button').forEach(b => { if (!/^rv-(b|i|u|undo|redo|save|restore)$/.test(b.id) && !b.classList.contains('swb')) b.disabled = true; });
+      ed.querySelectorAll('.bar2 button').forEach(b => { if (!/^rv-(b|i|u|undo|redo|save|restore|deck)$/.test(b.id) && !b.classList.contains('swb')) b.disabled = true; });
       if (q('#rv-arr')) q('#rv-arr').hidden = true;
       const area = q('#rv-area'); area.hidden = true;
       if (!ROOT.getElementById('d2m-lay-css')) { const st = document.createElement('style'); st.id = 'd2m-lay-css'; st.textContent = LAYOUT_CSS; ROOT.appendChild(st); }
@@ -4533,7 +4589,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         return [...editChanges(fake(was), fake(cur)), ...swaps, ...(together ? [['resized', 'pictures', sized[0][1], sized[0][2]]] : sized.map(x => ['resized', `picture ${x[0] + 1}`, x[1], x[2]]))];
       };
       q('#rv-save').onclick = async () => {
-        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg('Compiling…'); let stop = false;
+        q('#rv-save').disabled = true; q('#rv-err').textContent = ''; msg(compiling()); let stop = false;
         const was = JSON.parse(saved), byId = new Map(pics.filter(p => widgetId[p.id]).map(p => [widgetId[p.id], p]));
         const write = c => {  // the edited texts and sizes, and each picture's file as its widget now has it
           const edits = editsOf(cur), name = i => { const x = c.widgets.find(z => z.id === widgetId[pics[i].id]); return x && fileName(x.content.src); };
@@ -4550,7 +4606,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           if (!r.ok) { stop = !!r.stop; for (const [id, p] of byId) { const k = desk.livePick(id); if (k) cur.pic[p.id] = k; else delete cur.pic[p.id]; } show(); return msg(r.msg, true); }
           const note = await recordEdits(changesSince(was)).catch(() => ''); saved = JSON.stringify(cur); show();
           if (r.again) return msg(r.again, true);
-          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off.' + r.note + ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.');
+          msg('Saved and compiled.' + note + ' Look at the compiled slide: check that nothing is cut off.' + r.note + savedNote());
         } catch (e) { q('#rv-err').textContent = `Not saved: ${e.message}${e.payload && e.payload.compileError ? `\n${e.payload.compileError}` : ''}`; msg(e.say || 'The slide did not compile, so nothing was saved. Fix it and save again, or press Undo.', true); }
         finally { q('#rv-save').disabled = stop; }
       };
@@ -4564,6 +4620,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         if (JSON.stringify(cur) !== saved && !confirm('Your unsaved changes on this slide will be lost. Open its code?')) return;
         q('#rv-undo').onclick = q('#rv-redo').onclick = null; wrap.remove(); codeEditor();
       };
+      if (pc) REVIEW.unsaved = () => ed.contains(wrap) && JSON.stringify(cur) !== saved;
       msg('Click a text to edit it. Click a picture, then change its size: all the pictures change together.');
     }
   }
@@ -4768,7 +4825,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (const b of slideOrder(item, build)) {
       if (!b.source || b.source.kind === 'link') throw new Error('a picture has no library ID');
       const p = await localPicture(b.source.id, picKind(b)), name = `${slideId}_fig${files.length + 1}.${p.ext}`;
-      files.push({ name, bytes: p.bytes }); imgs.set(b, { kind: 'asset', src: name, filename: name, metadata: {}, shape: p.shape });
+      files.push({ name, bytes: p.bytes, pic: b.source.id, kind: picKind(b) }); imgs.set(b, { kind: 'asset', src: name, filename: name, metadata: {}, shape: p.shape });
     }
     return { imgs, files };
   }
@@ -4776,13 +4833,16 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const key = JSON.stringify([slideId, tex, LOCAL.cls, ...await Promise.all(files.map(async f => [f.name, await blobHash(new Blob([f.bytes]))]))]);
     if (LOCAL.made.has(key)) return LOCAL.made.get(key);
     if (RUN.stop) throw stoppedHere();
-    const c = await window.D2MLocal.compileSlide({ id: slideId, tex, files });
-    RUN.last = Date.now();
-    if (RUN.stop) throw stoppedHere();
+    const done = await compileChecked(slideId, tex, files, () => { RUN.last = Date.now(); if (RUN.stop) throw stoppedHere(); });
+    LOCAL.made.set(key, done); return done;
+  }
+  // one slide made by the helper, and refused when something runs off its page
+  async function compileChecked(slideId, tex, files, after = () => {}) {
+    const c = await window.D2MLocal.compileSlide({ id: slideId, tex, files, png: true }); after();
     if (!c.ok) throw Object.assign(new Error(c.error || 'no answer from the helper'), { latex: !!c.log });  // with LaTeX's log: the slide's own fault
     const off = window.D2MLocal.offPage(c.boxes);
     if (off.letters || off.sides.length) throw new Error(`${off.letters ? `text runs off the slide: “${off.text}”` : `something runs off the slide (${off.sides.join(', ')})`}. Shorten the slide or split it in two`);
-    const done = { tex, files, pdf: c.pdf, warnings: c.warnings || [] }; LOCAL.made.set(key, done); return done;
+    return { tex, files, pdf: c.pdf, png: c.png || null, warnings: c.warnings || [] };
   }
   // one explanation slide, with the fallbacks of the usual Build: its template, the tool's own layouts, like the deck, one column
   async function localSlide(s, slideId, build) {
@@ -4790,7 +4850,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (;;) {
       const p = build(s, imgs);
       if (s.layoutTag && !p.template && s.layoutWhy && !s.layoutLogged) { s.layoutLogged = true; log(`Slide ${s.n}: layout ${esc(s.layoutTag)} not used (${esc(s.layoutWhy)}); built the usual way.`, 'warn'); }
-      try { return await localCompile(s.n, slideId, p.tex, files); }
+      try { return { ...await localCompile(s.n, slideId, p.tex, files), canvas: p.widgetCanvas, title: p.slideTitle, type: p.slideType }; }
       catch (e) {
         const next = p.template ? ['noTemplate', `the ${esc(s.layoutTag)} template`, 'building it the usual way instead'] : p.structured ? ['noStruct', `the ${p.structured === 'cells' ? 'table' : 'column'} layout`, 'drawing it like the deck instead']
           : p.widgetCanvas.exportMode === 'absolute' ? ['flowOnly', 'the card layout', 'building it as one column instead'] : null;
@@ -4828,13 +4888,21 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (LOCAL.sid !== sid) { LOCAL.sid = sid; LOCAL.made.clear(); LOCAL.drawn.clear(); }
     LOCAL.cls = (r.helper.classFiles || {}).sha256 || '';
     ui.stage('slides'); RUN.what = 'make the slides';
-    const build = (s, imgs) => buildSlide(s, s.sec ? titles[s.sec.sectionId] : '', meta, imgs);
-    const jobs = [...pl.fixed.map(f => ({ n: f.n, make: () => localCompile(f.n, ids.slides[f.n], P.fixedTex(f.kind, slideDoc(meta, '', ''), info, texEsc), []) })), ...sl.map(s => ({ n: s.n, make: () => localSlide(s, ids.slides[s.n], build) }))]
+    const build = (s, imgs) => buildSlide(s, s.sec ? titles[s.sec.sectionId] : '', meta, imgs), bases = new Map(await Promise.all(sl.map(async s => [s.n, await deckHash(s)])));
+    bringEdits(r, ids, bases);
+    const jobs = [...pl.fixed.map(f => ({ n: f.n, make: () => localCompile(f.n, ids.slides[f.n], P.fixedTex(f.kind, slideDoc(meta, '', ''), info, texEsc), []) })), ...sl.map(s => ({ n: s.n, make: () => withEdit(r, s, ids.slides[s.n], bases.get(s.n), build) }))]
       .map(j => ({ ...j, slideId: ids.slides[j.n] })).sort((a, b) => a.n - b.n);
     log(`Making ${jobs.length} slide(s) on this PC…`, 'h');
     const t0 = Date.now(), made = await attempt('Make the slides', () => localSlides(jobs, Math.max(1, r.helper.slots || 4)), 'The slides that worked are kept: Retry makes only the ones listed. If a slide itself is wrong, stop, fix the deck and build again (the IDs stay the same).');
     ui.progress(0, 0); log(`Slides: ${made.size} of ${jobs.length} made ✓ (${Math.round((Date.now() - t0) / 1000)} s)`, 'ok');
     for (const j of jobs) for (const w of made.get(j.slideId).warnings) log(`Slide ${j.n}: ${esc(w)}`, 'warn');  // also for a slide kept from the last build
+    LOCAL.run = { r, sid, xml, ids, meta, made, root, bases, edited: new Set(sl.filter(s => made.get(ids.slides[s.n]).edit).map(s => ids.slides[s.n])), dirty: false, pages: null };
+    window.__d2mPc = pcSlides(LOCAL.run);
+    await finishHere(LOCAL.run);
+  }
+  // from the slides to the files: at the end of a build, and again after slides were edited
+  async function finishHere(run) {
+    const { r, sid, xml, ids, made, root } = run, P = window.D2MPackage; run.dirty = false;
     const pack = await P.assemble({ sid, xml, slides: made });
     if (!pack.zip) throw new Error(`The package doesn't fit together: ${pack.problems.join(' ')}`);
     ui.stage('validate'); RUN.what = 'check the package';
@@ -4844,9 +4912,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const url = (data, type) => URL.createObjectURL(new Blob([data], { type })), show = data => window.open(url(data, 'application/pdf'), '_blank'), valid = v && v.status === 'valid';
     const save = (data, type, name) => { const l = document.createElement('a'), u = url(data, type); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
     // the package can be saved from here on, whatever happens with the tutors' PDF
-    const zipButtons = () => [btn('Preview slides', () => show(pack.sessionPdf)), ...(valid ? [btn(v.notChecked ? 'Save anyway' : 'Save MT package', () => save(pack.zip, 'application/zip', `${sid}_mt.zip`))] : [])];
-    const offer = (more = []) => { const all = [...zipButtons(), ...more], a = $('d2m-actions'); a.innerHTML = ''; if (valid && !v.notChecked) all[1].classList.add('primary'); a.append(...all); };
-    offer(); window.__d2m = { pl, meta, validation: v };
+    const zipButtons = () => [btn('Preview all slides', () => previewLocal(run)), btn('Edit slides', () => editLocal()), ...(valid ? [btn(v.notChecked ? 'Save anyway' : 'Save MT package', () => save(pack.zip, 'application/zip', `${sid}_mt.zip`))] : [])];
+    const offer = (more = []) => { const all = [...zipButtons(), ...more], a = $('d2m-actions'); a.innerHTML = ''; if (valid && !v.notChecked) all[2].classList.add('primary'); a.append(...all); };
+    offer(); window.__d2m = { pl: r.pl, meta: run.meta, validation: v };
     if (valid) tellBatch({ zip: { name: `${sid}_mt.zip`, bytes: pack.zip }, checked: v.notChecked ? 'VALID, API checks not run' : 'VALID' });
     if (!valid) { log('The package has errors (above), so it can\'t be saved. Fix them, then build again: the slides keep their IDs.', 'err'); RUN.outcome = 'error'; return; }
     if (v.notChecked) log('The package was <b>not fully checked</b> (see above): the checks that need QMS could not run. Build again later, or save it anyway and check it with “Validate MT zip…” before you send it.', 'warn');
@@ -4859,10 +4927,172 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       RUN.outcome = e instanceof Stopped ? 'stopped' : 'error'; offer(); return;
     }
     tellBatch({ tutors: { name: `${sid}_slides_and_questions.pdf`, bytes: tutors } });
+    if (run.edited.size) log(`${run.edited.size} slide(s) were edited here, not in the deck: <b>correct the deck too</b> (Edit slides shows the list). Whoever builds this session from the deck on another computer gets it without these edits.`, 'warn');
     offer([btn('Preview tutors\' PDF', () => show(tutors)), btn('Save tutors\' PDF', () => save(tutors, 'application/pdf', `${sid}_slides_and_questions.pdf`))]);
     log('The teacher notes are in the tutors\' PDF, not in the package.');
   }
 
+  /* ---------- slides of a build on this PC: edited in Check & edit slides (v1.45.0) ----------
+     The window is the same. What the Session tool does for its own slides (load, compile, save, the picture files) is done here for
+     the slides this page built: pcSlides is the place they are kept, pcDesk the pictures of the slide that is open. */
+  // a slide as the deck has it: its texts, their format and place, its layout and pictures. Not its number, its notes or what a build adds to it
+  // (a picture: which one, its place and size; not what a look-up said about it)
+  const deckHash = s => blobHash(new Blob([JSON.stringify([s.shapes, s.blocks, s.frames, s.tables, s.layoutTag], (k, v) => ['resolved', 'n', 'notes'].includes(k) ? undefined
+    : k === 'source' ? v && v.id : k === 'pic' ? v && [v.x, v.y, v.w, v.h, !!v.off] : v)]));
+  // one list for each deck of a session, as for its slide IDs. key: { sid, deckId }
+  const EDITS = k => `d2m-pc-edits:${k.sid}:${k.deckId}`, editsOf = k => { try { return JSON.parse(localStorage.getItem(EDITS(k)) || '{}') || {}; } catch (e) { return {}; } };
+  // edit: { n, base, body, canvas, pics: [{ name, id, kind }], changes }, or null. False: this browser is full, and the slide has no kept edit any more
+  function keepEdit(key, slideId, edit) {
+    const all = editsOf(key), put = () => { if (Object.keys(all).length) localStorage.setItem(EDITS(key), JSON.stringify(all)); else localStorage.removeItem(EDITS(key)); };
+    if (edit) all[slideId] = edit; else delete all[slideId];
+    try { put(); return true; } catch (e) { delete all[slideId]; try { put(); } catch (e2) { localStorage.removeItem(EDITS(key)); } return false; }
+  }
+  // the slides got other IDs since (from a package): an edit goes with its slide when only one slide is like the one that was edited
+  function bringEdits(r, ids, bases) {
+    const all = editsOf(r), now = new Set(r.sl.map(s => ids.slides[s.n]));
+    for (const [old, e] of Object.entries(all)) {
+      if (now.has(old)) continue;
+      const like = r.sl.filter(s => bases.get(s.n) === e.base), id = like.length === 1 && ids.slides[like[0].n]; keepEdit(r, old, null);
+      if (id && !all[id]) { keepEdit(r, id, JSON.parse(JSON.stringify(e).split(old).join(id))); log(`Slide ${like[0].n} has another ID now: the edit made here on it is used.`, 'warn'); continue; }
+      const why = `An edit made here on slide ${e.n} is not used: that slide was changed or taken out of the deck, or got another ID. The edit is gone.`; noteBatch(why); log(why, 'warn');
+    }
+  }
+  const slideBody = t => (/\\slidestandalone\{(?:[^{}]|\{[^{}]*\})*\}\{\n\n([\s\S]*)\n\n {4}\}\n\\end\{document\}/.exec(t || '') || [])[1];
+  // the deck's slide, or the one edited here when the deck's slide is still the one that was edited
+  async function withEdit(key, s, slideId, base, build) {
+    const deck = await localSlide(s, slideId, build), e = editsOf(key)[slideId]; if (!e) return deck;
+    if (e.base !== base) {
+      keepEdit(key, slideId, null); noteBatch(`Slide ${s.n} was changed in the deck after it was edited here: the deck's slide is used, the edit is gone.`);
+      log(`Slide ${s.n} was changed in the deck after it was edited here: the deck's slide is used, and the edit is gone.`, 'warn'); return deck;
+    }
+    try {
+      const files = await Promise.all(e.pics.map(async p => ({ name: p.name, bytes: (await localPicture(p.id, p.kind)).bytes, pic: p.id, kind: p.kind }))), tex = withBody(deck.tex, e.body);
+      if (!tex) throw new Error('its code has an unexpected shape');
+      const canvas = { ...e.canvas, ...(e.canvas.manualTexOverride ? { manualTexOverride: tex } : {}) };
+      return { ...deck, ...await localCompile(s.n, slideId, tex, files), canvas, edit: true, deck };
+    } catch (x) {
+      if (x instanceof Stopped) throw x;
+      const why = `Slide ${s.n}: the edit made here can't be used (${x.message}). The deck's slide is in the package. The edit is kept for the next build; if you edit this slide again, that takes its place.`;
+      noteBatch(why); log(esc(why), 'warn'); return { ...deck, deck, unused: x.message };
+    }
+  }
+  const OLD_HELPER = 'The pages can\'t be shown: the helper on this computer is an older one. Install the new one; the files are not affected.';
+  const pngUrl = m => m.png ? m.pngUrl ||= URL.createObjectURL(new Blob([m.png], { type: 'image/png' })) : '';
+  // a batch row follows its deck: what it does when slides are changed and when the files are made again (kept on the page: it outlives a build)
+  const tellRow = what => { const on = window.__d2mPcOn; if (on && on[what]) on[what](); };
+  function pcSlides(run) {
+    const { sid, made, ids, r } = run, items = r.sl.map(s => ({ n: s.n, id: ids.slides[s.n] })), opened = new Map(), changesOf = id => made.get(id).unused ? [] : (editsOf(r)[id] || {}).changes || [];
+    const order = [...run.root.getElementsByTagName('slide')].map(x => x.getAttribute('slide_id')), urls = new Map();
+    items.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    const pc = {
+      sid, meta: run.meta, said: '',
+      saving: () => !!run.saving,
+      slides: () => items.map(x => ({ ...x, title: made.get(x.id).title, png: pngUrl(made.get(x.id)), edited: run.edited.has(x.id), unused: made.get(x.id).unused })),
+      load(id) { const m = made.get(id); opened.set(id, { changes: changesOf(id), names: new Map(m.files.map(f => [f.name, f.pic])) }); return { widgetCanvas: JSON.parse(JSON.stringify(m.canvas)), tex: m.tex, slideRef: { slideTitle: m.title, slideType: m.type } }; },
+      page: id => pngUrl(made.get(id)), files: id => made.get(id).files,
+      url(file) { if (!urls.has(file.bytes)) urls.set(file.bytes, URL.createObjectURL(new Blob([file.bytes]))); return urls.get(file.bytes); },
+      picture: (id, kind) => localPicture(id, kind),
+      // compiled first: a slide that doesn't compile, or runs off its page, leaves the last good one as it is
+      async save(id, { canvas, tex, files }) {
+        const mine = () => { if (LOCAL.run !== run) throw new Error('this deck was checked or built again since: close this window, then press Edit slides'); if (RUN.active) throw new Error('the files are being made: wait until they are ready'); }; mine();
+        const was = made.get(id), names = new Set(picNames(tex)), used = files.filter(f => names.has(f.name));
+        const lost = [...names].filter(n => !/^nagwa/i.test(n) && !used.some(f => f.name === n)); if (lost.length) throw new Error(`the picture ${lost.join(', ')} is not in this package`);
+        let done; run.saving = true; try { done = await compileChecked(id, tex, used); } finally { run.saving = false; } mine();
+        const deck = was.deck || was, n = items.find(x => x.id === id).n, changes = changesOf(id);
+        // the deck's slide again: its LaTeX and its pictures (another picture of the same kind has the same file name)
+        const back = tex === deck.tex && used.length === deck.files.length && used.every(f => deck.files.some(d => d.name === f.name && d.pic === f.pic));
+        made.set(id, { ...was, ...done, pngUrl: '', canvas: JSON.parse(JSON.stringify(canvas)), edit: !back, deck, unused: undefined }); run.dirty = true;
+        if (back) run.edited.delete(id); else run.edited.add(id);
+        const kept = keepEdit(r, id, back ? null : { n, base: run.bases.get(n), body: slideBody(tex), canvas, pics: used.map(f => ({ name: f.name, id: f.pic, kind: f.kind })), changes });
+        const L = window.__d2mLocal; if (L) { Object.assign(L, { zip: null, tutors: null, checked: null }); if (L.notes && !(L.notes = L.notes.filter(x => !x.startsWith(`Slide ${n}: the edit made here`))).length) delete L.notes; }
+        $('d2m-actions').innerHTML = ''; tellRow('changed');
+        return (done.warnings.length ? ` ${done.warnings.join(' ')}.` : '') + (kept ? '' : ' This browser is full: the edit is in these files, but the next build of this deck won\'t have it.');
+      },
+      // a picture is named by its library ID; Undo save takes back what was listed since the slide was opened
+      changes(id, list) {
+        const e = editsOf(r)[id], o = opened.get(id) || { changes: [], names: new Map() }; if (!e) return ''; const text = x => o.names.has(x) ? o.names.get(x) : String(x).slice(0, 600), words = x => { let t = String(x), was; do { was = t; t = t.replace(/\\(?:textcolor(?:\[\w+\])?\{[^{}]*\}|textbf|textit|emph|underline|uline)\{([^{}]*)\}/g, '$1'); } while (t !== was); return text(t.replace(/\\([%$&#_{}])/g, '$1')); };
+        const kept = keepEdit(r, id, { ...e, changes: list[0][0] === 'put back' ? o.changes : [...(e.changes || []), ...list.map(c => c.map(c[0] === 'text' ? words : text))].slice(-60) }); if (kept) return '';
+        keepEdit(r, id, e); return ' This browser is full: the list for the deck doesn\'t have this change.';  // the edit itself is what counts
+      },
+      deckSlide: id => { const m = made.get(id), d = m.deck; return d && { widgetCanvas: d.canvas, tex: d.tex, files: d.files }; },
+      list: () => { const all = editsOf(r); return items.filter(x => run.edited.has(x.id) || made.get(x.id).unused).map(x => ({ n: x.n, title: made.get(x.id).title, unused: made.get(x.id).unused, changes: (all[x.id] || {}).changes || [] })); },
+      dirty: () => run.dirty && LOCAL.run === run, remake: () => remake(run), preview: () => previewLocal(run),
+    };
+    return pc;
+  }
+  // The pictures of the slide that is open: the same answers as pictureDesk's. A picture keeps its number; its file ending follows the new picture
+  function pcDesk(pc, slideId, g) {
+    const copy = v => JSON.parse(JSON.stringify(v)), live = new Map(), found = {}, first = pc.files(slideId), start = new Map();
+    const real = w => w.type === 'image' && w.content && w.content.src, pickOf = w => (w.content && w.content.pick) || '', of = (files, w) => files.find(f => f.name === fileName(w.content.src));
+    let server = { canvas: copy(g.widgetCanvas || {}), tex: g.tex }, files = first;
+    for (const w of server.canvas.widgets || []) if (real(w)) { live.set(w.id, { pick: '', content: w.content }); start.set(w.id, { file: of(first, w), content: w.content }); }
+    const strip = w => { if (w.content && 'pick' in w.content) delete w.content.pick; return w; };
+    const held = async run => { const el = REVIEW.el; el.inert = true; try { return await run(); } finally { el.inert = false; } };
+    const show = f => f ? pc.url(f) : '';
+    const desk = {
+      found, saves: 0, can: w => !!(w && live.has(w.id)), livePick: id => (live.get(id) || { pick: '' }).pick, opened: id => (live.get(id) || { content: {} }).content, override: () => server.canvas.manualTexOverride,
+      src: id => show(of(files, live.get(id))),
+      url(w) { const l = live.get(w.id), c = pickOf(w); if (!l) return show(of(files, w)); return c === l.pick ? show(of(files, l)) : c ? found[c].previewUrl : show(start.get(w.id).file); },
+      save: (canvas0, write, save, label) => held(async () => {
+        const canvas = copy(canvas0); let next = [...files]; const picks = new Map();
+        canvas.widgets = await Promise.all(canvas.widgets.map(async w => {
+          if (!real(w) || !live.has(w.id)) return strip(w);
+          const l = live.get(w.id), pick = pickOf(w); let x = strip(l.content === w.content ? w : { ...withPicture(w, l.content), content: { ...withPicture(w, l.content).content, alt: l.content.alt } });
+          if (pick === l.pick) return x;
+          let file;
+          try { file = pick ? { ...await pc.picture(pick, found[pick].kind), pic: pick, kind: found[pick].kind } : start.get(w.id).file; } catch (e) { e.say = 'The picture could not be read, so nothing was saved. Choose another one, or press Undo.'; throw e; }
+          const old = fileName(l.content.src), shared = canvas0.widgets.some(o => o.id !== w.id && real(o) && fileName((live.get(o.id) || o).content.src) === old);
+          const num = shared ? 1 + Math.max(0, ...next.map(f => +(/_fig(\d+)\./.exec(f.name) || [])[1] || 0)) : +(/_fig(\d+)\./.exec(old) || [])[1] || 1, name = `${slideId}_fig${num}.${pick ? file.ext : file.name.split('.').pop()}`;
+          next = [...(shared ? next : next.filter(f => f.name !== old)), { name, bytes: file.bytes, pic: file.pic, kind: file.kind }]; picks.set(w.id, pick);
+          return withPicture(x, { src: name, metadata: pick ? {} : start.get(w.id).content.metadata });
+        }));
+        const { tex, assets = [] } = write(canvas); if (assets.length) { const e = new Error('a picture pasted into the text'); e.say = 'This slide has a picture pasted into its text, which can\'t be made on this PC. Take it out, or add it as a picture in the deck.'; throw e; }
+        await save(canvas, tex, label, [], next);
+        server = { canvas, tex }; files = next; desk.saves++;
+        for (const w of canvas.widgets) if (real(w) && live.has(w.id)) live.set(w.id, { pick: picks.has(w.id) ? picks.get(w.id) : live.get(w.id).pick, content: w.content });
+        return { ok: true, note: picks.size ? ' Change the picture in the deck too.' : '' };
+      }),
+      restore: (backup, save) => held(async () => {
+        await save(backup.widgetCanvas, backup.tex, 'put back as it was', [], backup.files || first); server = { canvas: copy(backup.widgetCanvas || {}), tex: backup.tex }; files = backup.files || first; desk.saves++;
+        for (const [id, x] of start) live.set(id, { pick: '', content: x.content }); return { ok: true };
+      }),
+    };
+    return desk;
+  }
+  // the package, its check and the tutors' PDF again, from the slides as they are now. No one is asked: a step that asks QMS
+  // or draws gets one more try, then the reason is shown
+  async function remake(run) {
+    if (!run || LOCAL.run !== run || RUN.active) return;
+    Object.assign(RUN, { active: true, stop: false, critical: 0, what: 'make the files again', lastCall: '', last: Date.now(), outcome: '', dry: false, quiet: true });
+    tellRow('started'); ui.busy(true); ui.stage('slides'); ui.status('running', 'Building'); log(`Making the files again with ${run.edited.size} edited slide(s)…`, 'h');
+    try { await finishHere(run); }
+    catch (e) { log(esc(e.message), e instanceof Stopped ? 'warn' : 'err'); RUN.outcome = e instanceof Stopped ? 'stopped' : 'error'; if (!(e instanceof Stopped)) console.error(e); run.dirty = true; $('d2m-actions').append(btn('Make the files again', () => remake(run)), btn('Edit slides', () => editLocal())); }
+    finally {
+      Object.assign(RUN, { active: false, quiet: false }); keptQuestions = null; ui.busy(false); ui.progress(0, 0);
+      const o = RUN.outcome || 'done'; if (o === 'done') ui.stage('done'); ui.status(o, { done: 'Done', stopped: 'Stopped', error: 'Error' }[o] || o); tellRow('ended');
+    }
+  }
+  const editLocal = slide => {
+    const pc = window.__d2mPc; if (!pc) return;
+    if (RUN.active) return log('Wait until the tutors\' PDF is made, or press Stop, then edit the slides.', 'warn');
+    if (REVIEW.el && REVIEW.pc === pc) { if (slide) REVIEW.el.querySelector(`.item[data-id="${slide}"]`)?.click(); return; }
+    openReview(pc.sid, () => { if (pc.dirty()) pc.remake(); }, { pc, slide }).catch(e => log(esc(e.message), 'err'));
+  };
+  // the whole session as it is in the files: slides from their pages, questions as drawn for the tutors' PDF
+  function previewLocal(run) {
+    const w = window.open('', '_blank'); if (!w) { log('The browser blocked the preview window. Allow pop-ups for this site, then press the button again.', 'warn'); return; }
+    const { made, r } = run, qs = new Map((run.pages || []).filter(p => p.kind === 'question').map(p => [p.key, p])), num = new Map(r.sl.map(s => [run.ids.slides[s.n], s.n])), pages = [];
+    const pic = b => URL.createObjectURL(new Blob([b], { type: 'image/png' }));
+    for (const p of run.pages || [...run.root.getElementsByTagName('slide')].map(x => ({ kind: 'slide', id: x.getAttribute('slide_id') }))) {
+      if (p.kind === 'question') { const d = LOCAL.drawn.get(p.key); pages.push({ img: d ? pic(d.png) : '', cap: `${(p.role || 'question').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())} · ${p.label}` }); }
+      else if (made.has(p.id)) pages.push({ img: pngUrl(made.get(p.id)), cap: num.has(p.id) ? `Deck slide ${num.get(p.id)}${run.edited.has(p.id) ? ' · edited here' : ''}` : 'Fixed slide', edit: num.has(p.id) ? p.id : '' });
+    }
+    const doc = w.document; doc.open();
+    doc.write(`<!doctype html><meta charset="utf-8"><title>Preview · ${esc(run.meta.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:#525659;font:14px/1.5 system-ui,sans-serif}.bar{position:sticky;top:0;padding:14px 18px;background:#323639;color:#f1f1f1;font-weight:600}.page{width:min(1100px,92vw);margin:22px auto}.page img{display:block;width:100%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.45)}.none{background:#fff;padding:40px;text-align:center}.cap{color:#c9ccd0;font-size:12px;text-align:center;margin-top:6px}.cap button{margin-left:10px;border:0;border-radius:6px;padding:3px 12px;background:#4f46e5;color:#fff;font:600 12px system-ui;cursor:pointer}</style>
+      <div class="bar">${esc(run.meta.title)} · ${pages.length} pages${qs.size ? '' : ' (the questions are shown once the tutors\' PDF is made)'}</div>${pages.map((p, i) => `<div class="page">${p.img ? `<img loading="lazy" alt="" src="${p.img}">` : `<div class="none">${p.edit || p.cap === 'Fixed slide' ? OLD_HELPER : 'Not drawn yet'}</div>`}<div class="cap">${i + 1} · ${esc(p.cap)}${p.edit ? `<button data-edit="${p.edit}">Edit</button>` : ''}</div></div>`).join('')}`);
+    doc.close();
+    doc.addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (!b) return; if (BATCH_FRAME) window.parent.postMessage({ __d2m: 'edit-slide', sid: run.sid, slide: b.dataset.edit }, location.origin); else editLocal(b.dataset.edit); try { (BATCH_FRAME ? window.parent : window).focus(); } catch (e2) { /* the person switches tabs */ } });
+  }
   /* the tutors' PDF: the package's own XML and slides, every question drawn by the helper, the notes and labels in one LaTeX job (tutors-pdf.js) */
   async function tutorsPdf(r, xml, ids, made, zipButtons, offer) {
     const T = window.D2MTutors, { slides, pl, sl } = r, qs = pl.items.filter(i => i.kind === 'q'), t0 = Date.now(), again = fn => async () => { offer(); return fn(); };  // offer: the wait for Retry took the buttons away
@@ -4875,7 +5105,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       for (const id of new Set(qs.map(q => String(q.id)))) { const j = await parentQuestion(id), q = isObj(j && j.data) ? j.data : j; contents.set(id, q && q.content); }
       return T.pages(xml, entries, contents);
     }), hint, stay);
-    const tex = T.notesTex(list); let notesPdf = null;
+    LOCAL.run.pages = list; const tex = T.notesTex(list); let notesPdf = null;
     if (tex) notesPdf = await attempt('Make the teacher notes', again(async () => {
       const c = await window.D2MLocal.compileSlide({ id: '000000000001', tex, files: [] }); if (RUN.stop) throw stoppedHere();
       if (!c.ok) throw new Error(c.error || 'no answer from the helper');
@@ -4911,8 +5141,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // Dry run / Build: the same run; Dry run changes nothing. The status pill and steps follow the run; ■ Stop works any time.
   async function start(dry, local = false) {
     if (RUN.active) return;
+    if (pcSaving() || LOCAL.run?.saving) return log(SAVING, 'warn');
     Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '', sid: null, dry });
     if (!BATCH_FRAME) try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}  // D-21
+    LOCAL.run = null; window.__d2mPc = null;  // the slides of the last build can't be edited any more
     if (BATCH_FRAME) window.__d2mLocal = local ? {} : null;  // the last build's files are not this one's
     ui.busy(true); ui.stage(null); ui.progress(0, 0); ui.status('running', dry ? 'Dry run' : 'Building');
     try { await run(dry, local); }
@@ -5506,6 +5738,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#bt-table').addEventListener('mousedown', e => {
       const b = e.button === 0 && e.target.closest('button.bt-stop'), tr = b && b.closest('[data-k]'), r = tr && BATCH.rows.find(x => String(x.k) === tr.dataset.k);
       if (!r || b.disabled) return;
+      if (r.b?.remaking) return r.b.R.querySelector('#d2m-stop').click();
       if (canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
     });
     const editRow = (r, question) => {
@@ -5515,13 +5748,19 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         r.b.editing = false; barrier(); log(esc(e.message), 'err');
       });
     };
+    // a finished deck built on this PC: its slides edited here, then its files made again in its frame
+    const editPc = (r, slide) => {
+      const pc = pcOf(r.b); if (!pc || r.b.remaking || REVIEW.el) return;
+      openReview(r.sid, () => { pcFree(); if (pc.dirty()) pc.remake(); }, { pc, slide }).catch(e => { log(esc(e.message), 'err'); render(); });
+    };
     // v1.41.0 Edit on a question in a deck's preview (its frame asks): only while that deck waits at Export
     if (BATCH.onAsk) window.removeEventListener('message', BATCH.onAsk);
     if (BATCH.onFixes) window.removeEventListener('d2m-fixes', BATCH.onFixes);
     window.addEventListener('d2m-fixes', BATCH.onFixes = () => { if (BATCH.build) barrier(); });  // a fix finished after its window was closed
     window.addEventListener('message', BATCH.onAsk = e => {
-      const d = e.data; if (!d || d.__d2m !== 'edit-question' || e.origin !== location.origin) return;
+      const d = e.data; if (!d || !['edit-question', 'edit-slide'].includes(d.__d2m) || e.origin !== location.origin) return;
       const r = BATCH.rows.find(x => x.frame && x.frame.contentWindow === e.source);
+      if (d.__d2m === 'edit-slide') { if (r && String(r.sid) === String(d.sid) && /^\d{12}$/.test(d.slide)) { if (r.b && REVIEW.el && REVIEW.pc === pcOf(r.b)) REVIEW.el.querySelector(`.item[data-id="${d.slide}"]`)?.click(); else editPc(r, d.slide); } return; }
       if (!r || String(r.sid) !== String(d.sid) || !/^\d{12}$/.test(d.qid)) return;
       if (REVIEW.el) { if (r.b?.editing) REVIEW.el.querySelector(`.item.q[data-id="${d.qid}"]`)?.click(); return; }
       if (r.b?.state === 'parked' && r.b.type === 'export') editRow(r, d.qid);
@@ -5532,6 +5771,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (b.classList.contains('bt-stop') && canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
       if (b.classList.contains('bt-recheck')) recheck(r);
       if (b.classList.contains('bt-join')) joinBatch(r);
+      if (b.classList.contains('bt-pcedit')) editPc(r);
+      if (b.classList.contains('bt-pcpreview')) pcOf(r.b)?.preview();
       const file = b.dataset.file && r.b?.files?.[b.dataset.file];
       if (file) { if (b.dataset.do === 'show') window.open(fileUrl(file), '_blank'); else saveFile(file); }
       if (r.b?.state === 'parked' && r.b.type === 'export') {
@@ -5564,6 +5805,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (BATCH.checking) { msg.textContent = 'Wait until the check ends, then read the decks again.'; return; }
     if (BATCH.building) { msg.textContent = 'Wait until the build ends, then read the decks again.'; return; }
     if (BATCH.reading) { BATCH.again = { force: !!(force || (BATCH.again && BATCH.again.force)) }; return; }  // read again once this read ends
+    if (pcBusy()) return;
     if (!dropFiles()) { box.value = BATCH.text; return; }
     showBatchReport();
     BATCH.contTable = false;
@@ -5924,9 +6166,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // D-09: read that deck again, flag duplicates again over every row, then Dry run only that deck
   // v1.38.0: Check all does the same for every row. It used to run the Dry run only and keep the draft as first read, so a session
   // changed since then (built in the single-deck panel) was “not started” on every Build all (EG G9 T2 S03). The choice is kept.
-  const canRecheck = r => !r.checking && !BATCH.reading && (!BATCH.building || (BATCH.build?.kind === 'build' && r.b?.state === 'ended' && !['done', 'local'].includes(r.b.end)));
+  const canRecheck = r => !r.checking && !r.b?.remaking && !BATCH.reading && (!BATCH.building || (BATCH.build?.kind === 'build' && r.b?.state === 'ended' && !['done', 'local'].includes(r.b.end)));
   const recheck = r => refreshRows([r]);
   async function refreshRows(list) {
+    if (pcBusy(list)) return;
     list = list.filter(canRecheck);
     if (!list.length || !dropFiles(list)) return;
     if (!BATCH.building) showBatchReport();
@@ -6090,7 +6333,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // every cleared session (D-18) → every remaining deck starts together. The page's only POST is the confirmed delete.
   // Build all on this PC: the helper is asked once, before any deck starts
   async function buildAllLocal() {
-    if (BATCH.asking || !buildGate(true).ok) return;
+    if (BATCH.asking || !buildGate(true).ok || pcBusy()) return;
     BATCH.asking = true;
     const why = await window.D2MLocal.status().then(helperProblem, e => String((e && e.message) || e)).finally(() => { BATCH.asking = false; });
     if (!BATCH.el) return;
@@ -6098,7 +6341,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     else buildAll(false, true);
   }
   async function buildAll(continuing = false, local = false) {
-    if (!BATCH.el || BATCH.building || (!continuing && !buildGate(local).ok)) return;
+    if (!BATCH.el || BATCH.building || (!continuing && !buildGate(local).ok) || pcBusy()) return;
     const stay = r => local && builtHere(r); if (!dropFiles(BATCH.rows.filter(r => !stay(r)))) return;
     RUN.stop = false;  // as openBatch: a Stop pressed earlier in this tab would make the page's reads fail
     const skip = r => !local && r.choice === 'skip', todo = BATCH.rows.filter(r => r.buildable && !skip(r) && !stay(r)), skipped = BATCH.rows.filter(r => r.buildable && skip(r));
@@ -6236,6 +6479,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   const hasGrant = (r, t) => { const g = BATCH.build && BATCH.build.grants.get(r.k); return !!(g && g.has(t)); };
   const primaryOf = R => [...R.querySelectorAll('#d2m-actions .d2m-btn.primary')].filter(x => !/^Save /.test(x.textContent)).pop() || null;  // ask() appends it last; a Save button is no question
+  const pcOf = b => { try { return (b?.local && b.state === 'ended' && b.f?.isConnected && b.f.contentWindow.__d2mPc) || null; } catch (e) { return null; } };  // the slides of a finished deck, to edit
   const localOf = b => { try { return b.f?.contentWindow?.__d2mLocal || null; } catch (e) { return null; } };  // what a build on this PC says of itself (tellBatch)
   const AGAIN = 'Fix the cause, then Re-check and build it again: the IDs it already has stay the same.';
   // one deck: its frame's Build, then every prompt answered, parked or stopped until the frame's run ends
@@ -6455,7 +6699,31 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     endDeck(r, { end: 'stopped', status: `Stopped at ${s ? s.step : b.step || (on ? STAGE_NAME(on.dataset.k) : 'start')}`, cls: 'stopped', detail: s ? s.detail : why ? why.text : 'the run ended before Export', reason: s ? s.reason : '' });
   }
   // a build on this PC has ended: its files if there is a package, else why not
-  function finishLocal(r) {
+  const finishLocal = r => { endDeck(r, localEnd(r)); watchPc(r); };
+  // the row follows its deck's slides, wherever they are edited (from the row, or in the deck's own panel through Show)
+  function watchPc(r) {
+    const b = r.b, say = o => { if (r.b === b) { Object.assign(b, o); render(); } }; if (!pcOf(b)) return;
+    const on = b.f.contentWindow.__d2mPcOn = {};
+    on.changed = () => say({ files: null, issues: [], status: 'Slides edited', cls: 'wait', detail: 'Its files are made again when the editing window is closed.' });
+    on.started = () => { b.previousValidation = b.f.contentWindow.__d2m?.validation; b.stopping = null; say({ files: null, issues: [], remaking: true, status: 'Making the files again', cls: 'run', detail: '' }); };
+    on.ended = () => {
+      if (r.b !== b) return;
+      const o = localEnd(r), n = pcOf(b).slides().filter(x => x.edited).length; b.remaking = false;
+      if (o.end === 'stopped') o.detail = o.detail.replace(AGAIN, 'The edits are kept: open Edit slides to correct them, or Re-check and build it again.');
+      else if (n) o.detail = `${o.detail} ${n} slide${n === 1 ? ' was' : 's were'} edited here, not in the deck: correct the deck too (the list is in Edit slides).`.trim();
+      say({ ...o, endedAt: Date.now() }); pcFree();
+      const i = BATCH.building || !BATCH.report ? -1 : BATCH.report.rows.findIndex(x => x.session_id === r.sid && x.deck_link === r.url);
+      if (i >= 0) { BATCH.report.rows[i] = reportRow(r); try { localStorage.setItem(REPORT_KEY, JSON.stringify(BATCH.report)); } catch (_) { BATCH.unsaved = true; } showBatchReport(true); }
+    };
+  }
+  // what would take a deck's frame away waits while its slides are edited or its files are made again; says so
+  const PC_BUSY = ['Close the editing window first, then press the button again.', 'Wait until the files are made again, then press the button again.'];
+  function pcBusy(rows = BATCH.rows) {
+    const why = REVIEW.pc || rows.some(r => pcOf(r.b)?.saving()) ? PC_BUSY[0] : rows.some(r => r.b?.remaking) ? PC_BUSY[1] : '', el = BATCH.el?.querySelector('#bt-msg');
+    if (why && el) el.textContent = why; return !!why;
+  }
+  function pcFree() { const el = BATCH.el?.querySelector('#bt-msg'); if (el && PC_BUSY.includes(el.textContent)) el.textContent = ''; }
+  function localEnd(r) {
     const b = r.b, s = b.stopping, L = localOf(b);
     // the last thing the run said is why; its line breaks become spaces
     const last = b.R && [...b.R.querySelectorAll('#d2m-log .d2m-line.err, #d2m-log .d2m-line.warn')].filter(x => !x.querySelector('.d2m-cp')).pop()?.cloneNode(true);
@@ -6466,12 +6734,12 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       b.files = { zip: file(L.zip, 'application/zip', !full), ...(part ? {} : { tutors: file(L.tutors, 'application/pdf', false) }) };
       const notes = [part && (/^The tutors' PDF was not made/.test(why) ? why : `The tutors' PDF was not made: ${why}`), !full && 'The package was not fully checked: build it again later, or save it anyway and check it with “Validate an MT zip…” before you send it.',
         L.from === 'tool' && `Its slide IDs are those of the package in the Session tool${un.length ? `, but slide${un.length > 1 ? 's' : ''} ${un.join(', ')} ${un.length > 1 ? 'were not found there and got new IDs' : 'was not found there and got a new one'}` : ''}.`, ...(L.notes || [])].filter(Boolean).join(' ');
-      return endDeck(r, { end: 'local', status: part ? 'Package ready, tutors\' PDF missing' : `Built on this PC – package ${full ? 'VALID' : 'not fully checked'}`, cls: part || !full || L.notes ? 'wait' : 'done', detail: notes, validation: L.checked, count: '0', reason: notes });
+      return { end: 'local', status: part ? 'Package ready, tutors\' PDF missing' : `Built on this PC – package ${full ? 'VALID' : 'not fully checked'}`, cls: part || !full || L.notes ? 'wait' : 'done', detail: notes, validation: L.checked, count: '0', reason: notes };
     }
     const on = b.R && b.R.querySelector('#d2m-steps .step.on')?.dataset.k, result = b.f?.contentWindow?.__d2m?.validation;
     const issues = !s && on === 'validate' && result && result !== b.previousValidation && result.status === 'invalid' ? packageIssues(r, result) : [];
     const next = /may (already|or may not) be in QMS/.test(why) ? 'Check that before you build this deck again.' : /can't be built on this PC yet|Re-check|single-deck panel/.test(why) ? '' : s?.detail === 'stopped by you' ? 'The IDs it already has stay the same.' : AGAIN;
-    endDeck(r, { end: 'stopped', status: `Stopped at ${s ? s.step : ['slides', 'validate'].includes(on) ? localStep(b, on) : b.step || (on ? STAGE_NAME(on) : 'start')}`, cls: 'stopped', issues, detail: [why, next].filter(Boolean).join(' '), reason: s ? s.reason : why });
+    return { end: 'stopped', status: `Stopped at ${s ? s.step : ['slides', 'validate'].includes(on) ? localStep(b, on) : b.step || (on ? STAGE_NAME(on) : 'start')}`, cls: 'stopped', issues, detail: [why, next].filter(Boolean).join(' '), reason: s ? s.reason : why };
   }
   // the batch lets go of the frame: no more watching, and its own action row shows again
   function undrive(b) {
@@ -6788,7 +7056,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     at.hidden = !blocks.length && !list.length;
   }
   // BUILD-07: the Build cell; deck-derived text goes through esc()
-  const hasRowStop = b => canStop(b) && b.state !== 'clearing';
+  const hasRowStop = b => !!b?.remaking || (canStop(b) && b.state !== 'clearing');
   function buildCell(r) {
     const b = r.b; if (!b) return '';
     const d = String(b.detail || '');
@@ -6800,8 +7068,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const dl = b.end === 'done' && /^\d{12}$/.test(r.sid || '') ?
       `<div class="bt-acts"><a class="bt-dl" href="${SAT}/session/download-mt?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}_mt.zip" title="Download this deck's exported MT package">Download MT package</a> · <a class="bt-dl bt-pdf" href="${SAT}/session/download-pdf?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}.pdf" title="Download this deck's exported session PDF">Download PDF</a></div>` : '';
     const file = (k, act, text) => `<button data-file="${k}" data-do="${act}">${text}${act === 'save' && b.files[k].saved ? ' ✓' : ''}</button>`;
+    const pc = pcOf(b) && !b.remaking ? '<div class="bt-acts"><button class="bt-pcpreview">Preview all slides</button><button class="bt-pcedit">Edit slides</button></div>' : '';
     const files = !b.files ? '' : `<div class="bt-acts">${file('zip', 'save', b.files.zip.unchecked ? 'Save anyway' : 'Save MT package')}${b.files.tutors ? file('tutors', 'show', 'Preview tutors\' PDF') + file('tutors', 'save', 'Save tutors\' PDF') : ''}</div>`;
-    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(d)}</div>` : ''}${preview}${dl}${files}${review}${stop}`;
+    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(d)}</div>` : ''}${preview}${dl}${pc}${files}${review}${stop}`;
   }
   // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
   // the row's Build cell in place, so the row's buttons (Stop, Show, Re-check) stay the same elements under the pointer; a

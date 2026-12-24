@@ -1,6 +1,6 @@
 {
   "name": "deck-to-mt-helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Deck → MT helper: turns slides into PDFs and draws questions on this computer, for the Deck → MT script only.",
@@ -9,7 +9,7 @@
     "test": "node --test test/"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.2"
   },
   "dependencies": {
     "@hyzyla/pdfium": "3.0.1"

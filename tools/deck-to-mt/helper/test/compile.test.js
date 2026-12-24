@@ -1,5 +1,5 @@
 import test, { before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { createCompiler } from '../compile.js'; import { readBoxes } from '../boxes.js'; import { drawPage } from '../accept/pixels.js'; import { config, slide, png } from './tools.js';
+import { createCompiler } from '../compile.js'; import { readBoxes } from '../boxes.js'; import { drawPage } from '../accept/pixels.js'; import { config, slide, png, pixels } from './tools.js';
 const ID = '123456789012', work = fs.mkdtempSync(path.join(os.tmpdir(), 'd2m work ')), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'd2mout'));
 const make = (over = {}) => createCompiler({ texBin: config.texBin, clsDir: config.clsDir, slots: 4, workDir: work, ...over });
 const c = make(), b64 = b => Buffer.from(b).toString('base64'), job = (body, files = [], id = ID) => ({ id, tex: slide(body), files });
@@ -48,3 +48,11 @@ T('what is drawn outside the page is measured on each side; a picture that is a 
 T('no TeX on the computer → a plain sentence', async () => { assert.match((await make({ texBin: '/none' }).compile(job('x'))).error, /TeX was not found/); });
 T('overfull slide: the letters below the page are seen', async () => { const r = await c.compile(job('Many words here. '.repeat(400))); assert.equal(r.ok, true, r.error); assert.equal(r.boxes.pages, 1); assert.ok(r.boxes.letters.filter(l => l[2] < 0).length > 1000); });
 test('a PDF that can\'t be read → throws', async () => { await assert.rejects(readBoxes(Buffer.from('not a pdf'))); await assert.rejects(readBoxes(Buffer.alloc(0))); });
+test('png: true → a picture of the first page, 1280 wide, as the page looks; not asked for → none', async () => {
+  const c = createCompiler(config), job = { id: '123456789012', tex: slide('\\textcolor{Blue}{\\rule{200pt}{60pt}}') };
+  try {
+    const [a, b] = await Promise.all([c.compile({ ...job, png: true }), c.compile(job)]); assert.equal(a.ok, true, a.error); assert.equal(b.png, undefined);
+    const p = pixels(Buffer.from(a.png, 'base64')); assert.equal(p.width, 1280); assert.equal(p.height, Math.round(1280 * a.boxes.height / a.boxes.width));
+    let blue = 0; for (let y = 0; y < p.height; y += 4) for (let x = 0; x < p.width; x += 4) { const [r, g, l] = p.at(x, y); if (Math.abs(r - 0x55) < 9 && Math.abs(g - 0xA4) < 9 && Math.abs(l - 0xE0) < 9) blue++; } assert.ok(blue > 500, `${blue} blue points`);
+  } finally { await c.close(); }
+});

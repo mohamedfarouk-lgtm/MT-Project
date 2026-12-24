@@ -1,7 +1,7 @@
 // What a PDF's first page shows and what runs off it, in points. The panel decides what is wrong.
 //   letters [[letter, left, bottom, right, top]] from the bottom left      pictures: how many
 //   outside { left, right, top, below }: how far something is drawn beyond each edge (within 300 points)
-import { PDFiumLibrary } from '@hyzyla/pdfium';
+import zlib from 'node:zlib'; import { PDFiumLibrary } from '@hyzyla/pdfium';
 let ready; export const pdfium = () => (ready ||= PDFiumLibrary.init());
 const round = x => Math.round(x * 10) / 10, AROUND = 300;
 
@@ -41,4 +41,20 @@ export async function readBoxes(bytes) {
     for (let i = 0, n = m._FPDFPage_CountObjects(page.pageIdx); i < n; i++) if ([3, 5].includes(m._FPDFPageObj_GetType(m._FPDFPage_GetObject(page.pageIdx, i)))) pictures++;  // 5: a picture that is a PDF
     return { pages, width, height, letters, pictures, outside: drawnOutside(m, page.pageIdx, width, height) };
   } finally { m.wasmExports.free(mem); doc.destroy(); }
+}
+
+/** The first page as a PNG, for the editing window and the preview. */
+export async function pagePng(bytes, wide = 1280) {
+  const doc = await (await pdfium()).loadDocument(bytes);
+  try {
+    const page = doc.getPage(0); let rgb;
+    const { width, height } = await page.render({ scale: wide / page.getOriginalSize().originalWidth, render: async ({ data, width: w, height: h }) => {
+      rgb = Buffer.alloc((w * 3 + 1) * h);  // each row: 0 (no filter), then red, green, blue
+      for (let y = 0, o = 0, i = 0; y < h; y++) { o++; for (let x = 0; x < w; x++, i += 4) { rgb[o++] = data[i]; rgb[o++] = data[i + 1]; rgb[o++] = data[i + 2]; } }
+      return rgb;
+    } });
+    const chunk = (type, d) => { const b = Buffer.alloc(d.length + 12); b.writeUInt32BE(d.length); b.write(type, 4, 'latin1'); d.copy(b, 8); b.writeUInt32BE(zlib.crc32(b.subarray(4, d.length + 8)), d.length + 8); return b; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(width); head.writeUInt32BE(height, 4); head.set([8, 2], 8);
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(rgb, { level: 6 })), chunk('IEND', Buffer.alloc(0))]);
+  } finally { doc.destroy(); }
 }

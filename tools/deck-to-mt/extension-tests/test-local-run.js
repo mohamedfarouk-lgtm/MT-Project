@@ -25,12 +25,12 @@ const SCENARIOS = {
     const times = () => [Math.min(...Object.values(s.looked)), Math.max(...Object.values(s.looked)), Object.keys(s.looked).length].join();
     ok('each question is asked for once in the whole build, several at a time', times() === '1,1,38' && s.most >= 4 && s.most <= 6, times(), s.most);
     ok('passed the check, said so', s.said(/VALID/) && !s.said(/INVALID/), tail(s));
-    s.press(/Preview slides/); ok('the slides can be looked at', s.opened.some(u => /^blob:/.test(u)), s.opened);
+    s.press(/Preview all slides/); ok('the slides can be looked at', s.views.length === 1 && s.views[0].document.querySelectorAll('.page').length > 40, s.views.length);
     const t = await s.pdf(), rows = (xml.match(/<(slide|question) /g) || []).length;
     ok('… and the tutors\' PDF: a page for every slide and question part', t && t.name === `${SID}_slides_and_questions.pdf` && t.d.getPageCount() === rows && rows > 40, t && t.d.getPageCount(), rows, tail(s));
     ok('each question part drawn once, by its ID (with its part only when it has several)', s.drawn.length === rows - 8 && new Set(s.drawn).size === s.drawn.length && s.drawn.includes('710000000004.01') && s.drawn.includes('710000000004.02') && s.drawn.includes('710000000001'), s.drawn);
     ok('the end says what is in it, and that the notes are not in the package', s.said(new RegExp(`Tutors' PDF: ${rows} pages: 8 slides, ${rows - 8} questions, \\d+ notes?`)) && s.log().slice(-3).some(l => /notes are in the tutors' PDF, not in the package/.test(l)), tail(s));
-    ok('… and both can be looked at and saved', ['Preview slides', 'Save MT package', 'Preview tutors\' PDF', 'Save tutors\' PDF'].every(b => s.buttons().some(x => s.text(x) === b)), s.buttons().map(s.text));
+    ok('… and both can be looked at and saved', ['Preview all slides', 'Edit slides', 'Save MT package', 'Preview tutors\' PDF', 'Save tutors\' PDF'].every(b => s.buttons().some(x => s.text(x) === b)), s.buttons().map(s.text));
     // the same deck again: same IDs, nothing asked, nothing made again
     await s.run(); const z2 = await s.zip();
     ok('again: the questions are asked for again (QMS may have changed)', times() === '1,1,38', times());

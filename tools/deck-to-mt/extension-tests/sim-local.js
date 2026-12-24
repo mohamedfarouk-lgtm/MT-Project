@@ -6,6 +6,8 @@ const { JSDOM, requestInterceptor } = require(path.join(__dirname, '../mmt/node_
 const FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'local-build.js', 'package-build.js', 'tutors-pdf.js', 'engine.js'].filter(f => fs.existsSync(path.join(ext, f))).map(f => fs.readFileSync(path.join(ext, f), 'utf8'));
 const SID = '111122223333', A = '444455556666', B = '555566667777', URL1 = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/edit';
 const TOOL = 'https://content-tools.nagwa.com/session-authoring-tool/', BLANK = '<!DOCTYPE html><html><head></head><body></body></html>';
+const textHash = t => require('crypto').createHash('sha1').update(t).digest('hex').slice(0, 12);
+const pageOf = async tex => { const d = await PDFDocument.create(); d.addPage([600, 400]).drawRectangle({ x: 10, y: 10, width: 20, height: 20 }); d.setTitle(textHash(tex)); return d.save(); };  // o.marked: a page that says which LaTeX it was made from
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
@@ -18,14 +20,14 @@ const page = (o = {}) => dress(new JSDOM(BLANK, { url: TOOL, runScripts: 'outsid
 function dress(w, o = {}) {
   const mine = o.sid || SID, num = o.number || '21', about = d => ({ metasession_id: d.sid, metasession_number: d.number, session_number: d.number, metasession_title: `Session ${d.number}: Shapes Around Us` });
   if (o.us) w.document.documentElement.dataset.d2mHost = 'userscript';
-  const s = { w, o, calls: [], jobs: [], asked: [], saved: [], opened: [], photos: [], looked: {}, open: 0, most: 0, drawn: [], notesTex: [] };
+  const s = { w, o, calls: [], jobs: [], asked: [], saved: [], opened: [], photos: [], looked: {}, open: 0, most: 0, drawn: [], notesTex: [], views: [] };
   Object.assign(w, { Response, Blob, FormData, ArrayBuffer, Uint8Array, DecompressionStream, TextDecoder, TextEncoder, ReadableStream, AbortController });
   if (!w.crypto || !w.crypto.randomUUID || !w.crypto.subtle) Object.defineProperty(w, 'crypto', { value: globalThis.crypto, configurable: true });
   w.setTimeout = (f, ms, ...a) => setTimeout(f, ms >= 20000 ? ms : Math.min(ms || 0, 5), ...a);  // no real waiting; the long guards stay long
   w.setImmediate = setImmediate; w.clearImmediate = clearImmediate; w.Image = undefined; w.Element.prototype.scrollIntoView = () => {}; w.console.debug = () => {}; w.console.error = () => {};
   for (const [k, v] of Object.entries(o.storage || {})) w.localStorage.setItem(k, v);
   const blobs = new Map(); let blobN = 0; w.URL.createObjectURL = b => { blobs.set('blob:' + ++blobN, b); return 'blob:' + blobN; }; w.URL.revokeObjectURL = u => blobs.delete(u);
-  w.open = u => { s.opened.push(u); return {}; };
+  w.open = u => { s.opened.push(u); if (u) return {}; const v = new JSDOM(BLANK, { runScripts: 'outside-only' }).window; s.views.push(v); return v; };
   w.HTMLAnchorElement.prototype.click = function () { s.saved.push({ name: this.download, blob: blobs.get(this.href) }); };
   w.__d2mSvgToPng = async svg => new Blob(['PNG' + svg.length], { type: 'image/png' });
   const qs = {}; for (const [k, sec] of (o.one ? [[1, A]] : [[1, A], [2, B]])) for (let i = 1; i <= (o.one ? 24 : 19); i++) qs[`7${k}${String(i).padStart(10, '0')}`] = { sec, types: k === 1 && i === 4 ? ['string', 'string'] : [i % 2 ? 'mcq' : 'string'] };
@@ -85,7 +87,7 @@ function dress(w, o = {}) {
     'helper-question': async d => { const id = /questions\/([\d.]+)\/preview/.exec(d.job.url)[1]; s.drawn.push(id); await wait(3); const a = s.o.draw && await s.o.draw(id, s); return a || { ok: true, png: PNG1, width: 1472, height: 736 }; },
     'helper-compile': async d => {
       if (d.job.id === '000000000001') { s.notesTex.push(d.job.tex); await wait(3); const a = s.o.notes && await s.o.notes(d.job.tex, s); if (a && !a.ok && a.error) return a; const x = await PDFDocument.create(); for (const m of d.job.tex.split('\\begin{document}')[1].matchAll(/\\(note|label)\{(\d+)\}/g)) { const pg = x.addPage(m[1] === 'note' ? [800, 120] : [330, 55]); pg.drawRectangle({ x: 0, y: 0, width: 5, height: 5 }); pg.node.set(PDFName.of('D2M'), PDFString.of(`${m[1]}:${m[2]}`)); } return { ok: true, pdf: Buffer.from(await x.save()).toString('base64'), boxes: FINE, warnings: [], ms: 5, ...a }; }
-      s.jobs.push(d.job); await wait(5); const a = s.o.helper && await s.o.helper(d.job, s.jobs.length, s); return a || { ok: true, pdf: Buffer.from(await onePage).toString('base64'), boxes: FINE, warnings: [], ms: 5 }; },
+      s.jobs.push(d.job); await wait(5); const a = s.o.helper && await s.o.helper(d.job, s.jobs.length, s); return a || { ok: true, pdf: Buffer.from(await (s.o.marked ? pageOf(d.job.tex) : onePage)).toString('base64'), ...(d.job.png && !s.o.oldHelper ? { png: Buffer.from('PNG' + textHash(d.job.tex)).toString('base64') } : {}), boxes: FINE, warnings: [], ms: 5 }; },
   };
   w.addEventListener('message', async e => { const d = e.data, f = d && bridge[d.__d2m]; if (f) w.postMessage({ __d2m: d.__d2m + '-result', id: d.id, ...(await f(d)) }); });
   for (const f of FILES) w.eval(f);
@@ -150,5 +152,5 @@ async function batchPage(list, top = {}) {
   s.$('d2m-batch').click(); await b.paste(links);
   return b;
 }
-return { page, dress, batchPage, deckFor, changed, presentation, wait, SID, A, B, URL1, PNG1, SVG, JSZip, PDFDocument, PDFName, PDFString };
+return { textHash, page, dress, batchPage, deckFor, changed, presentation, wait, SID, A, B, URL1, PNG1, SVG, JSZip, PDFDocument, PDFName, PDFString };
 };

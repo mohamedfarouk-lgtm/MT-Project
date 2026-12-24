@@ -1,5 +1,7 @@
 # Build on this PC: design
 
+Editing slides and questions after a build: see `2026-12-24-edit-on-this-pc-design.md`.
+
 Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Built: the helper (part 1, live-tested) the zip (part 2, v1.42.0, live-tested 2026-12-24, with new IDs too) and the tutors' PDF (part 3, v1.43.0, live-tested 2026-12-24) and Batch (part 4, v1.44.0, live-tested 2026-12-24, decks side by side: Mohamed's choice for Batch). Not built: Windows, the installer and guide.
 
 ## Why

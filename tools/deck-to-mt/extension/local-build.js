@@ -17,10 +17,10 @@
 
   async function photo(picture) { const r = await ask('picture-file', { picture }, 400000); return r.ok ? { ok: true, bytes: new Uint8Array(r.bytes), ext: r.ext } : { ok: false, error: r.error }; }
 
-  async function compileSlide({ id, tex, files = [] }) {
+  async function compileSlide({ id, tex, files = [], png = false }) {
     const size = files.reduce((n, f) => n + f.bytes.byteLength, 0); if (size > 45e6) return { ok: false, error: `The slide's pictures are too big together (${Math.round(size / 1e6)} MB; at most 45 MB).` };
-    const r = await ask('helper-compile', { job: { id, tex, files: files.map(f => ({ name: f.name, b64: toB64(f.bytes) })) } });
-    return r.ok ? { ok: true, pdf: fromB64(r.pdf), boxes: r.boxes, warnings: r.warnings || [], ms: r.ms } : { ok: false, error: r.error, log: r.log };
+    const r = await ask('helper-compile', { job: { id, tex, files: files.map(f => ({ name: f.name, b64: toB64(f.bytes) })), ...(png ? { png } : {}) } });
+    return r.ok ? { ok: true, pdf: fromB64(r.pdf), ...(r.png ? { png: fromB64(r.png) } : {}), boxes: r.boxes, warnings: r.warnings || [], ms: r.ms } : { ok: false, error: r.error, log: r.log };
   }
 
   // What runs off a slide's page: LaTeX says nothing about it, and Export lets it through. Throws when the page can't be judged.
