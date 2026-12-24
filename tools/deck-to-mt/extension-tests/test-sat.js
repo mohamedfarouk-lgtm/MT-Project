@@ -22,6 +22,8 @@ ok(SAT && typeof SAT.slideTex === 'function' && /^\d+\.[0-9a-f]+$/.test(SAT.rele
 const t1 = SAT.slideTex(column(), 'Heading', 'instructional', meta, 'en').tex;
 ok(/nagwagrade = low/.test(t1) && /\\grade\{02\}/.test(t1) && /\\slidestandalone\{Heading\}/.test(t1), 'header: grade 2 → low, \\grade{02}, heading');
 ok(/\\textbf\{Look\} and say\./.test(t1) && /\\begin\{tabular\}/.test(t1) && /c & d \\\\/.test(t1), 'body: text then table');
+// a math arrow stays one: until release 832 the tool turned it into a chemistry arrow (->), v1.43.1
+{ const c = column(); c.widgets = [W('math', { kind: 'math', latex: 'A \\rightarrow B', display: 'inline' })]; const t = body(SAT.slideTex(c, 'H', 'instructional', meta, 'en').tex); ok(/A\s*\\rightarrow\s*B/.test(t), `a math arrow stays: ${t}`); }
 // order is the layer order (zIndex), not the height on the slide
 const c2 = column(); c2.widgets[0].zIndex = 9;
 ok(body(SAT.slideTex(c2, 'H', 'instructional', meta, 'en').tex).indexOf('tabular') < body(SAT.slideTex(c2, 'H', 'instructional', meta, 'en').tex).indexOf('Look'), 'one column: blocks written in zIndex order');

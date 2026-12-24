@@ -164,6 +164,7 @@
  *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
+ * v1.43.1: the editing window's copy of the Session tool's code is from its release 833 (it no longer turns math arrows into chemistry arrows)
  * v1.43.0: Build on this PC also makes the tutors' PDF ({sid}_slides_and_questions.pdf): the package's slides with their teacher notes,
  *   every question part drawn with its answer, ID and role, and what is said in a question's audio as its note (tutors-pdf.js).
  * v1.42.1: Build on this PC asks QMS for each question once per build (was 7 to 12 times); its messages say what happens here, not in Export.
@@ -281,7 +282,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.43.0';
+  const VERSION = 'v1.43.1';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';

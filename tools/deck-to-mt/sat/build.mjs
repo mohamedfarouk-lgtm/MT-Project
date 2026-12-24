@@ -7,7 +7,7 @@ const [bundle, release, out] = process.argv.slice(2);
 // column), IC (a section kind's column count), LC (a section kind with numbered columns); its table grid: $R (the table in
 // a widget's HTML), Kw (grid: physicalCells by Pw(row, column), with merged cells); vb (the writer's language argument)
 // skipped (given below instead): Uo = Pinia's defineStore, sk = marks the tool's preview stale
-// The minified names change with every release. Names below are in release 826.090e6e4a; the comments above use 684's names.
+// The minified names change with every release. Names below are in release 833.bbf9f1cb (the same as in 826 and 832); the comments above use 684's names.
 // New release: node rename.mjs <old bundle> <new bundle> <old names…> finds them (check any it marks "exact ×2" by hand).
 const N = { kN: 'RN', iB: 'xz', VR: 'iR', Qb: 'Jb', eC: 'XT', nC: 'QT', tC: 'ZT', OC: 'gE', EC: 'hE', PC: 'bE', FC: 'xE', RC: 'wE', IC: 'SE', LC: 'CE',
   $R: 'gR', Kw: 'oD', Pw: '$E', vb: 'mb', Uo: 'ds', sk: 'IA' };
