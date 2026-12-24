@@ -31585,6 +31585,215 @@ ${errors.map((e) => `  ${e}`).join("\n")}
       sessionRowsProcessed
     };
   }
+  function groupOrphanInteractiveSlides(metasessionElement, log) {
+    const orphans = [...metasessionElement.children].filter(
+      (c) => c.tagName === "slide" && (c.getAttribute("slide_role") || c.getAttribute("slide_type")) === "interactive_example"
+    );
+    if (orphans.length) {
+      const ids = orphans.slice(0, 10).map((c) => c.getAttribute("slide_id") || "?").join(", ");
+      log(
+        `Found ${orphans.length} interactive_example slide(s) outside any <section> (expected section_id from CSV). Slide IDs: ${ids}`
+      );
+    }
+  }
+  var XML_ATTR_ORDER = {
+    metasession: [
+      "metasession_id",
+      "metasession_number",
+      "metaclass_id",
+      "metasession_type",
+      "language",
+      "country",
+      "subject",
+      "grade",
+      "term",
+      "season",
+      "academic_year"
+    ],
+    slide: [
+      "slide_id",
+      "slide_number",
+      "video_id",
+      "activity_id",
+      "slide_category",
+      "slide_role",
+      "slide_title",
+      "question_id",
+      "number_of_parts",
+      "part_number",
+      "question_type"
+    ],
+    section: ["section_id", "section_type"],
+    slide_group: ["slide_group_id", "pages"],
+    worksheet: ["worksheet_id"],
+    question: ["question_id", "number_of_parts", "part_number", "question_type"],
+    exam: ["exam_id", "exam_title", "duration"]
+  };
+  function orderedAttributeNames(el) {
+    const preferred = XML_ATTR_ORDER[el.tagName];
+    const attrs = [...el.attributes];
+    if (!preferred) {
+      return attrs.map((a) => a.name).sort((a, b) => a.localeCompare(b));
+    }
+    const present = new Set(attrs.map((a) => a.name));
+    const ordered = preferred.filter((name) => present.has(name));
+    for (const attr of attrs) {
+      if (!ordered.includes(attr.name)) ordered.push(attr.name);
+    }
+    return ordered;
+  }
+  function formatXmlPretty(doc) {
+    const root = doc.documentElement;
+    const lines = [];
+    function esc(text) {
+      return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function attrs(el) {
+      const parts = [];
+      for (const name of orderedAttributeNames(el)) {
+        parts.push(`${name}="${esc(el.getAttribute(name))}"`);
+      }
+      return parts.length ? ` ${parts.join(" ")}` : "";
+    }
+    function walk(el, depth) {
+      const indent = "    ".repeat(depth);
+      const children = [...el.childNodes].filter(
+        (n) => n.nodeType === Node.ELEMENT_NODE || n.nodeType === Node.TEXT_NODE && n.textContent.trim()
+      );
+      const elementChildren = children.filter((n) => n.nodeType === Node.ELEMENT_NODE);
+      const textChild = children.find((n) => n.nodeType === Node.TEXT_NODE);
+      if (!elementChildren.length && textChild) {
+        lines.push(`${indent}<${el.tagName}${attrs(el)}>${esc(textChild.textContent.trim())}</${el.tagName}>`);
+        return;
+      }
+      if (!elementChildren.length && !textChild) {
+        lines.push(`${indent}<${el.tagName}${attrs(el)}></${el.tagName}>`);
+        return;
+      }
+      lines.push(`${indent}<${el.tagName}${attrs(el)}>`);
+      for (const child of elementChildren) walk(child, depth + 1);
+      if (textChild && !elementChildren.length) {
+        lines.push(`${indent}    ${esc(textChild.textContent.trim())}`);
+      }
+      lines.push(`${indent}</${el.tagName}>`);
+    }
+    walk(root, 0);
+    return `${lines.join("\n")}
+`;
+  }
+  async function runXmlBuilder(ctx) {
+    const { vfs, log, config } = ctx;
+    const fetchFn = config?.fetchFn || fetch;
+    questionMetadataCache.clear();
+    questionTranslationCache.clear();
+    const csvPaths = (await vfs.glob("csvs/*.csv")).sort();
+    if (!csvPaths.length) {
+      throw new Error("No CSV files found in the 'csvs/' directory.");
+    }
+    await initSectionsValidationResults(vfs);
+    const metasessionDetailsCache = /* @__PURE__ */ new Map();
+    for (const sessionCsvPath of csvPaths) {
+      const filename = sessionCsvPath.split("/").pop();
+      log(`Processing session file: ${filename}`);
+      let metasessionId;
+      try {
+        metasessionId = filename.split("_")[0];
+        if (!/^\d+$/.test(metasessionId)) throw new Error("Extracted ID is not a number.");
+        log(`Extracted metasession ID from filename: ${metasessionId}`);
+      } catch (e) {
+        throw new Error(`Could not extract a valid metasession ID from filename '${filename}': ${e.message || e}`);
+      }
+      let sessionRows;
+      try {
+        sessionRows = await loadSessionRows(vfs, sessionCsvPath);
+      } catch (e) {
+        throw new Error(`An error occurred while reading ${filename}: ${e.message || e}`);
+      }
+      let detailsRow;
+      let apiData;
+      if (metasessionDetailsCache.has(metasessionId)) {
+        ({ detailsRow, apiData } = metasessionDetailsCache.get(metasessionId));
+      } else {
+        apiData = await getRawMetasessionData(metasessionId, { fatal: true, log, fetchFn });
+        if (!apiData) {
+          throw new Error(
+            `Could not fetch metasession data for '${metasessionId}' after retries. Terminating.`
+          );
+        }
+        detailsRow = buildReportRow(apiData, { extended: true, metasessionId });
+        metasessionDetailsCache.set(metasessionId, { detailsRow, apiData });
+      }
+      const questionIdsForApi = collectQuestionIdsForApi(sessionRows);
+      if (questionIdsForApi.length) {
+        log(`Fetching QMS metadata for ${questionIdsForApi.length} question id(s)...`);
+        await fetchQuestionMetadata2(questionIdsForApi, fetchFn, log);
+      }
+      const sessionSubject = String(detailsRow.Subject ?? "");
+      if (subjectRequiresTranslation(sessionSubject) && questionIdsForApi.length) {
+        log(
+          `Subject '${sessionSubject}' requires translation. Fetching translations for ${questionIdsForApi.length} question id(s)...`
+        );
+        await fetchQuestionTranslations(questionIdsForApi, fetchFn, log);
+      }
+      const idsNote = subjectRequiresTranslation(sessionSubject) ? "IDs compared after xml_builder translation (section API uses translated question_ids)." : "IDs compared from CSV (no question-id translation for this subject).";
+      const { errors: secErrors, warnings: secWarnings } = await validateSectionsInCsv(ctx, sessionCsvPath, metasessionId, {
+        questionIdTransform: (q) => translateQuestionId(q, sessionSubject, log),
+        questionIdsNote: idsNote
+      });
+      if (secWarnings.length) {
+        log(
+          `Section validation reported ${secWarnings.length} warning(s) for ${filename}; see ${SECTIONS_VALIDATION_RESULTS_FILE}`
+        );
+        for (const warn of secWarnings) log(`  - WARNING: ${warn}`);
+      }
+      if (secErrors.length) {
+        log(
+          `Section validation reported ${secErrors.length} issue(s) for ${filename}; see ${SECTIONS_VALIDATION_RESULTS_FILE}`
+        );
+        for (const err of secErrors) log(`  - ${err}`);
+        throw new Error("XML build stopped due to section validation failure.");
+      }
+      log(`Section validation passed for ${filename}; see ${SECTIONS_VALIDATION_RESULTS_FILE}`);
+      log("Building XML structure...");
+      const {
+        document: xmlDoc,
+        missingQuestions,
+        sessionRowsProcessed
+      } = await buildXmlStructure(sessionRows, detailsRow, apiData, log, fetchFn);
+      groupOrphanInteractiveSlides(xmlDoc.documentElement, log);
+      try {
+        for (const row of sessionRowsProcessed) {
+          if (rowRequiresEmptySlideId({
+            question_id: csvCellStr(row.question_id),
+            video_id: csvCellStr(row.video_id),
+            activity_id: csvCellStr(row.activity_id)
+          })) {
+            row.slide_id = "";
+          }
+        }
+        await writeSessionRows(vfs, sessionCsvPath, sessionRowsProcessed);
+        log(`Updated CSV file with new IDs: ${sessionCsvPath}`);
+      } catch (e) {
+        throw new Error(`Failed to update CSV file ${sessionCsvPath}: ${e.message || e}`);
+      }
+      const finalXmlString = formatXmlPretty(xmlDoc);
+      const outputXmlPath = `xml/${metasessionId}_metasession.xml`;
+      await vfs.writeText(outputXmlPath, finalXmlString);
+      log(`Successfully created XML file: ${outputXmlPath}`);
+      if (missingQuestions.length) {
+        const header = "Question ID\n";
+        const body = missingQuestions.map((m) => m["Question ID"]).join("\n");
+        const missingPath = `${metasessionId}_missing_questions.csv`;
+        await vfs.writeText(missingPath, `${header}${body}
+`);
+        log(
+          `Found ${missingQuestions.length} missing question(s) for ${metasessionId}. Report: ${missingPath}`
+        );
+        throw new Error("XML build stopped due to missing questions.");
+      }
+      log("No missing questions found for this session.");
+    }
+  }
 
   // entry.js
   init_sessionCsv();
@@ -33339,8 +33548,7 @@ ${errors.map((e) => `  ${e}`).join("\n")}
     const [byMeta] = skippingValidationsFromSheetRows(rows);
     return byMeta;
   }
-  async function validateDeck(pptxBytes, { name, fetchFn, permissionRows = null, log = () => {
-  } } = {}) {
+  async function openDeck(pptxBytes, { name, fetchFn, permissionRows, log }) {
     const vfs = createVirtualFs();
     const pptxName = `${String(name || "deck").replace(/\.pptx$/i, "").replace(/[\\/:*?"<>|]/g, "_").trim()}.pptx`;
     await vfs.mkdir("sessions", { recursive: true });
@@ -33355,6 +33563,11 @@ ${errors.map((e) => `  ${e}`).join("\n")}
       googleSheets: null,
       config: { fetchFn, JSZip: import_jszip.default, csvsPath: "csvs", sessionsPath: "sessions", permissionsByMeta, validateOnlyQuiet: true }
     };
+    return { ctx, pptxName, permissionsByMeta };
+  }
+  async function validateDeck(pptxBytes, { name, fetchFn, permissionRows = null, log = () => {
+  } } = {}) {
+    const { ctx, pptxName, permissionsByMeta } = await openDeck(pptxBytes, { name, fetchFn, permissionRows, log });
     const out = {
       mmtCommit: MMT_COMMIT,
       pptxName,
@@ -33416,7 +33629,96 @@ ${errors.map((e) => `  ${e}`).join("\n")}
     r.mmtCommit = MMT_COMMIT;
     return r;
   }
-  globalThis.MMTValidate = { validateDeck, validateMtZip, mmtCommit: MMT_COMMIT };
+  async function refreshSession(sessionId, fetchFn) {
+    const had = await getRawMetasessionData(sessionId, { fatal: false, log() {
+    }, fetchFn });
+    const r = had && await fetchFn(`https://admin.classes.nagwa.com/api/v1/metasessions/${sessionId}/`), now = r && r.ok && (await r.json()).data;
+    if (!now) return;
+    for (const k of Object.keys(had)) delete had[k];
+    Object.assign(had, now);
+    for (const extended of [false, true]) Object.assign(await getMetasessionReportRow(sessionId, { extended, fatal: false, fetchFn }), buildReportRow(now, { extended, metasessionId: sessionId }));
+  }
+  async function buildXml(pptxBytes, { sessionId, name, fetchFn, permissionRows = null, log = () => {
+  }, ids } = {}) {
+    const errors = [], lines = [], fail = (...e) => ({ xml: null, errors: [...new Set([...errors, ...e].map(String))] });
+    const note = (...a) => {
+      lines.push(a.join(" "));
+      log(...a);
+    };
+    const NO_WORKSHEET = "none", given = ids.worksheets || {};
+    let rows = null, sections = null, asked = 0;
+    const types = /* @__PURE__ */ new Map();
+    const fetch2 = async (url, init) => {
+      const u = String(url);
+      if (/^https:\/\/12digit\./.test(u)) {
+        if (sections && !asked++ && u.includes(`/get.bulk.codes/${sections.length}/`)) return new Response(JSON.stringify(sections.map((id) => given[id] || NO_WORKSHEET)), { status: 200 });
+        errors.push(`The XML builder asked for an ID that wasn't prepared (${u.replace(/^.*codes\/(\d+).*$/, "$1")}).`);
+        return new Response("[]", { status: 200 });
+      }
+      const r = await fetchFn(url, init);
+      if (!r.ok) return r;
+      if (/\/questions\/metadata$/.test(u)) {
+        const j = await r.clone().json();
+        for (const q of Array.isArray(j) ? j : j.data || []) types.set(String(q.question_id), String(q.section_id || ""));
+      }
+      if (/\/metasessions\/\d{12}\/?$/.test(u)) {
+        const j = await r.json();
+        if (j.data && !(Number(j.data.duration) > 0)) j.data.duration = 9999;
+        return new Response(JSON.stringify(j), { status: r.status });
+      }
+      const m = /\/sections\/(\d{12})$/.exec(u);
+      if (m) {
+        const j = await r.json(), d = j.data || j;
+        if (Array.isArray(d.question_ids) && !d.question_ids.length) d.question_ids = [...types].filter(([, sec]) => sec === m[1]).map(([id]) => id);
+        return new Response(JSON.stringify(j), { status: r.status });
+      }
+      return r;
+    };
+    await refreshSession(sessionId, fetch2);
+    const { ctx, pptxName } = await openDeck(pptxBytes, { name, fetchFn: fetch2, permissionRows, log: note });
+    if (isMergedPptxBasename(pptxName)) return fail("A deck with several sessions can't be built here.");
+    const { pptxErrors, csvOutcomes } = await validatePresentationFile(ctx, pptxName);
+    for (const oc of csvOutcomes) errors.push(...oc.pptxNameErrors || [], ...oc.csvErrors || [], ...oc.metasessionErrors || []);
+    const csv = csvOutcomes.map((oc) => oc.csvPath).filter(Boolean);
+    if (pptxErrors.length || errors.length || csv.length !== 1) return fail(...pptxErrors, ...csv.length || errors.length || pptxErrors.length ? [] : ["The deck could not be read."]);
+    rows = await loadSessionRows(ctx.vfs, csv[0]);
+    const text = (v) => String(v ?? "").trim(), used = [];
+    rows.forEach((row, i3) => {
+      if (text(row.question_id) || text(row.video_id) || text(row.activity_id) || text(row.exam_title) || text(row.exam_id)) return;
+      const n = text(row.slide_number) || String(i3 + 1), id = text((ids.slides || {})[n]);
+      if (!/^\d{12}$/.test(id)) {
+        errors.push(`Slide ${n}: no slide ID was prepared for it.`);
+        return;
+      }
+      row.slide_id = id;
+      used.push(id);
+    });
+    if (rows.some((r) => text(r.exam_title) || text(r.exam_id))) errors.push("Practice exams (exam_title) can't be built here yet.");
+    sections = [...new Set(rows.slice(2).map((r) => text(r.section_id)).filter(Boolean))];
+    for (const id of sections) if (rows.some((r) => text(r.section_id) === id && /^(practice|checkpoint)$/i.test(text(r.question_role))) && !/^\d{12}$/.test(text(given[id]))) errors.push(`Section ${id}: no worksheet ID was prepared for it.`);
+    const all = [...used, ...Object.values(given)];
+    if (new Set(all).size !== all.length) errors.push("The same ID was prepared for two slides or worksheets.");
+    if (errors.length) return fail();
+    await writeSessionRows(ctx.vfs, csv[0], rows);
+    try {
+      await runXmlBuilder(ctx);
+    } catch (e) {
+      return fail(...lines.filter((l) => /^\s+- /.test(l) && !/WARNING/.test(l)).map((l) => l.replace(/^\s+- /, "")), e.message || e);
+    }
+    const file = (await ctx.vfs.glob("xml/*.xml"))[0];
+    let xml = await ctx.vfs.readText(file);
+    xml = xml.replace(/><\/[a-z_]+>/g, "/>").replace(/\n[ ]*<worksheet [^>]*\/>/g, "");
+    if (!/^<metasession [^>]*metaclass_id=/.test(xml)) xml = xml.replace(/^(<metasession [^>]*?metasession_number="[^"]*")/, '$1 metaclass_id="000000000000"');
+    xml = `<?xml version="1.0" encoding="utf-8"?>
+${xml}`;
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    const made = [...doc.getElementsByTagName("slide")].filter((s) => !s.getAttribute("question_id") && !s.getAttribute("video_id") && !s.getAttribute("activity_id")).map((s) => s.getAttribute("slide_id"));
+    if (made.join() !== used.join()) errors.push("The XML doesn't have the deck's slides in the deck's order.");
+    if (doc.getElementsByTagName("slide_group").length) errors.push("Slides in several parts can't be built here yet.");
+    for (const w of doc.getElementsByTagName("worksheet")) if (!/^\d{12}$/.test(w.getAttribute("worksheet_id") || "")) errors.push("A worksheet has no ID.");
+    return errors.length ? fail() : { xml, errors: [] };
+  }
+  globalThis.MMTValidate = { validateDeck, validateMtZip, buildXml, mmtCommit: MMT_COMMIT };
 })();
 /*! Bundled license information:
 

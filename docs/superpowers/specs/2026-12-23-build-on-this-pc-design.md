@@ -1,6 +1,6 @@
 # Build on this PC: design
 
-Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Nothing is built yet.
+Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Built: the helper (part 1, live-tested) and the zip (part 2, v1.42.0, live-tested 2026-12-24 with exported packages' IDs; not yet with new IDs). Not built: the tutors' PDF, Windows, the installer and guide.
 
 ## Why
 

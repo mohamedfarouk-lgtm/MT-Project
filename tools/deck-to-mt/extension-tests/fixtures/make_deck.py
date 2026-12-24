@@ -19,6 +19,7 @@
    python3 make_deck.py --columns → deck-columns.pptx (v1.32.2: G6 S07 slide 1 as the writers draw it: a sentence table, 2 + 2 pictures of nearly the same size, a smaller fifth picture; a heading box above).
    python3 make_deck.py --beside  → deck-beside.pptx (v1.34: one picture beside the text, left or right → two columns; 2–3 pictures beside it → free layout; a picture under the text → one column).
    python3 make_deck.py --parts   → deck-parts.pptx (v1.33.2: a slide of seven text lines and a 4:3 picture; v1.33.7: two word cards, the right picture higher; a 56 % text box with two pictures beside it; an existing three-part question whose parts have different roles, part 1 example and parts 2-3 interactive_example, with teacher notes on parts 1 and 3).
+   python3 make_deck.py --package / --package-one → deck-package.pptx / deck-package-one.pptx (a whole session with two sections / one, for the package made on this PC; with --exam: deck-package-exam.pptx, a practice exam at the end).
    python3 make_deck.py --report  → deck-report.pptx (deck problems for the writer's report, v1.27: a misspelled tag, a tag without its @, an unknown voice, a picture with no source)."""
 from pptx import Presentation
 from pptx.util import Inches
@@ -60,6 +61,34 @@ def slide(lines, notes=None, body=None):
         for l in body[1:]: bf.add_paragraph().text = l
     if notes: s.notes_slide.notes_text_frame.text = notes
     return s
+if "--package" in sys.argv or "--package-one" in sys.argv:  # a whole session that passes the quality team's rules, tags as in the writers' decks (each in its own box)
+    def boxes(*texts, notes=None):
+        s = p.slides.add_slide(p.slide_layouts[6])
+        for i, t in enumerate(texts): s.shapes.add_textbox(Inches(0.5), Inches(0.3 + 0.7 * i), Inches(8), Inches(0.6)).text_frame.text = t
+        if notes: s.notes_slide.notes_text_frame.text = notes
+    ONE = "--package-one" in sys.argv
+    boxes("slide_title: Shapes Around Us", "slide_id: new", "metasession_id: 111122223333")
+    boxes("slide_title: Table of Contents", "slide_id: new")
+    # questions 7n0000000001…: odd mcq, even string (test-package-build.js answers for them); 710000000004 has two parts
+    for sec, title, k in [("444455556666", "Shapes & Colors", 1), ("555566667777", "Sizes", 2)][:1 if ONE else 2]:
+        q = lambda i, part="": f"question_id: 7{k}{i:010d}{part}"
+        boxes(f"section_title: {title}", f"section_id: {sec}")
+        boxes("slide_id: new", "Shapes are everywhere.", notes="Engagement: Ask the class to find a cube.")
+        boxes("slide_id: new", "A cube has six faces.")
+        if k == 1:  # three pictures with their words: the right one first in the deck, and the same pictogram twice
+            for x, y, alt, word in [(6.4, 2.6, "Image ID: 212178282703", "cone"), (0.5, 2.7, "Pictogram ID: 563108023125", "cube"), (3.4, 2.7, "Pictogram ID: 563108023125", "box")]:
+                pic = p.slides[len(p.slides) - 1].shapes.add_picture(io.BytesIO(PNG), Inches(x), Inches(y), Inches(2), Inches(2))
+                pic._element.nvPicPr.cNvPr.set("descr", alt)
+                p.slides[len(p.slides) - 1].shapes.add_textbox(Inches(x), Inches(4.8), Inches(2), Inches(0.5)).text_frame.text = word
+        for i in (1, 2): boxes(q(i), "question_role: example")
+        boxes(q(3), "question_role: interactive_example")
+        if k == 1: boxes(q(4, ".1"), "question_role: interactive_example"); boxes(q(4, ".2"), "question_role: interactive_example")
+        else: boxes(q(4), "question_role: interactive_example")
+        for i in range(5, 25 if ONE else 20): boxes(q(i), "question_role: practice")
+    boxes("slide_title: Recap", "slide_id: new", "You learned about shapes.")
+    boxes("slide_title: Thank You", "slide_id: new")
+    if "--exam" in sys.argv: boxes("exam_title: Practice Exam 1", "duration: 120")
+    p.save("deck-package-exam.pptx" if "--exam" in sys.argv else "deck-package-one.pptx" if ONE else "deck-package.pptx"); sys.exit()
 slide(["metasession_id: 111122223333", "slide_title: Session 21: Shapes Around Us"])
 slide(["slide_title: Table of Contents", "Shapes"])
 slide(["section_id: 444455556666", "section_title: Shapes"])

@@ -40,7 +40,7 @@ function install(w, google, version = '0.1', before = null) {
     const on = e => { if (e.data && e.data.__d2m === type + '-result' && e.data.id === 'X') {  // the panel takes only the answer to its own message
       w.removeEventListener('message', on); res(e.data); } };
     w.addEventListener('message', on); w.postMessage({ __d2m: type, id: 'X', ...data });
-    if (/^(helper-|picture-file|question-file)/.test(type)) setTimeout(() => res({ ok: false, error: 'no answer' }), 1000);  // a script without these calls never answers
+    if (/^(helper-|picture-file|question-file|new-ids)/.test(type)) setTimeout(() => res({ ok: false, error: 'no answer' }), 1000);  // a script without these calls never answers
   });
   return { w, seen, ask };
 }
@@ -163,6 +163,16 @@ function framePage(url, name, google, version = '0.1', nested = false) {
     p = page(SAT, () => json({ ok: false, error: 'too big' }, 413)); r = await p.ask('helper-compile', { job: {} }); ok('helper: its own error comes back', !r.ok && /too big/.test(r.error));
     heard.length = 0; p = page('https://qms.nagwa.com/jobs', helper); ok('helper: not answered on QMS, no menu there', await Promise.race([p.ask('helper-status', {}), wait(80).then(() => null)]) === null && !heard.length && !Object.keys(p.w.menu || {}).length);
     ok('helper: only the helper of this computer may be reached', /@connect\s+127\.0\.0\.1\n/.test(src) && !/@connect\s+(\*|localhost)/.test(src)); }
+  { const svc = 'https://12digit.nagwa.com/get.bulk.codes/', ids = n => Array.from({ length: n }, (_, i) => String(100000000001 + i)), answer = body => ({ status: 200, responseHeaders: 'content-type: application/json\r\n', responseText: typeof body === 'string' ? body : JSON.stringify(body) }); let sent = [];
+    const with12 = a => page(SAT, o => { if (/12digit/.test(o.url)) sent.push(o); return typeof a === 'function' ? a(o) : a; });
+    let r = await with12(answer(ids(3))).ask('new-ids', { count: 3 });
+    ok('new IDs: the exact count asked once, no sign-in sent', r.ok && r.ids.join() === ids(3).join() && sent.length === 1 && sent[0].url === svc + '3/cps/cps.system/' && sent[0].method === 'GET' && sent[0].anonymous === true, r);
+    r = await with12(answer(ids(2).map(Number))).ask('new-ids', { count: 2 }); ok('new IDs: numbers are read as IDs', r.ok && r.ids.join() === ids(2).join());
+    for (const [name, a] of [['one too few', answer(ids(2))], ['one too many', answer(ids(4))], ['a repeated one', answer([...ids(2), ids(1)[0]])], ['11 digits', answer([...ids(2), '12345678901'])], ['not JSON', answer('<html>')], ['not a list', answer({ ids: ids(3) })], ['HTTP 500', { status: 500, responseHeaders: '', responseText: JSON.stringify(ids(3)) }], ['no connection', { error: 'x' }]]) {
+      sent = []; r = await with12(a).ask('new-ids', { count: 3 }); ok(`new IDs: ${name} → an error, no IDs, not asked again`, !r.ok && !r.ids && !!r.error && sent.length === 1, r); }
+    for (const count of [0, -1, 81, 2.5, '3', '3/../../x', null, undefined]) { sent = []; r = await with12(answer(ids(3))).ask('new-ids', { count }); ok(`new IDs: count ${count} → refused, nothing sent`, !r.ok && /not allowed/.test(r.error) && !sent.length, r); }
+    sent = []; const q = page('https://qms.nagwa.com/jobs', o => { if (/12digit/.test(o.url)) sent.push(o); return answer(ids(3)); }); ok('new IDs: not answered on QMS', await Promise.race([q.ask('new-ids', { count: 3 }), wait(80).then(() => null)]) === null && !sent.length);
+    ok('new IDs: Tampermonkey may reach the service', /@connect\s+12digit\.nagwa\.com\n/.test(src)); }
   { const jpg = new Uint8Array([255, 216, 255, 224, 1, 2]).buffer, pngB = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer, bin = b => ({ status: 200, responseHeaders: 'content-type: binary/octet-stream\r\n', response: b }), no = { status: 403, responseHeaders: '', response: new ArrayBuffer(0) };
     let p = page(SAT, o => /\.jpg$/.test(o.url) ? bin(jpg) : no), r = await p.ask('picture-file', { picture: '212178282703' });
     ok('photo: {id}.jpg from images.nagwa.com, no sign-in sent', r.ok && r.ext === 'jpg' && r.bytes.byteLength === 6 && p.seen.filter(u => /images/.test(u)).join() === 'https://images.nagwa.com/212178282703.jpg');

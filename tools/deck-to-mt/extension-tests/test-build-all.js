@@ -298,7 +298,7 @@ const literal = a => {
   return null;
 };
 function engineLabels(src) {
-  const from = src.indexOf('  async function run(dry)'), body = src.slice(from);
+  const from = src.search(/  async function run\(dry[,)]/), body = src.slice(from);
   const lineAt = i => src.slice(0, from + i).split('\n').length;
   const cps = [], asks = [];
   for (const m of body.matchAll(/(?<![\w.])checkpoint\(/g)) { const a = callArgs(body, m.index + m[0].length); cps.push({ line: lineAt(m.index), src: a[2], text: literal(a[2] || '') }); }
@@ -325,7 +325,7 @@ function engineLabels(src) {
   await step('label table', async () => {
     const L = engineLabels(ENGINE_SRC);
     console.log(`label scanner: ${L.cps.length} checkpoint labels, ${L.asks.length} ask labels, ${L.pub.length} askPublish label`);
-    ok(L.cps.length === 19 && L.asks.length === 4 && L.pub.length === 1, 'the scanner finds the label of every prompt in run(): 19 checkpoint(, 4 ask(, 1 askPublish (24 in all)', { cp: L.cps.map(c => c.line), ask: L.asks.map(a => a.line) });
+    ok(L.cps.length === 20 && L.asks.length === 4 && L.pub.length === 1, 'the scanner finds the label of every prompt in run(): 20 checkpoint( (Build on this PC has its own start), 4 ask(, 1 askPublish (25 in all)', { cp: L.cps.map(c => c.line), ask: L.asks.map(a => a.line) });
     ok(L.shown.every(t => typeof t === 'string' && t.length > 0), 'every label is a string or template literal', [...L.cps, ...L.asks, ...L.pub].filter(x => x.text === null).map(x => x.src));
     const sim = makeSim(), pg = page({}, sim);
     pg.R.getElementById('d2m-batch').click();

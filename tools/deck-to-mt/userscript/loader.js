@@ -23,6 +23,7 @@
 // @connect      images.nagwa.com
 // @connect      self
 // @connect      127.0.0.1
+// @connect      12digit.nagwa.com
 // @connect      classes-resources.nagwa.com
 // @connect      session-authoring-tool-assets.nagwa.com
 // @updateURL    __META_URL__
@@ -37,7 +38,7 @@
  *  - checks GitHub for a newer version and shows “Update” (Tampermonkey also checks by itself about once a day);
  *  - publishes a move / update job in QMS when the person chose “publish it for me” in the panel (only that job's questions).
  *  - talks to the Deck → MT helper on this PC (127.0.0.1, slides → PDF, questions → pictures), and downloads photos and questions'
- *    files for it. Its pairing code is typed once in Tampermonkey's menu and kept in Tampermonkey; the page never gets it.
+ *    files for it, and gets new slide IDs from Nagwa's 12-digit service. The helper's pairing code is typed once in Tampermonkey's menu and kept in Tampermonkey; the page never gets it.
  * Nothing else is stored and no keys are used.
  */
 (function () {
@@ -107,6 +108,16 @@
       return b.length > FILE_MAX ? { ok: false, error: `picture ${id} is too big` } : { ok: true, bytes: r.response, ext };
     }
     return { ok: false, error: `picture ${id} is not on images.nagwa.com` };
+  }
+  // New 12-digit IDs, for a package made on this PC. Asked once and never again by itself: an ID given out is used up.
+  async function newIds(count) {
+    if (!Number.isInteger(count) || count < 1 || count > 80) return { ok: false, error: 'number of IDs not allowed' };
+    const no = why => ({ ok: false, error: `The 12-digit service ${why}. Nothing was built; try again later.` });
+    let r; try { r = await gm({ method: 'GET', url: `https://12digit.nagwa.com/get.bulk.codes/${count}/cps/cps.system/`, anonymous: true, timeout: 60000 }); } catch (e) { return no('did not answer'); }
+    if (r.status !== 200) return no(`answered HTTP ${r.status}`);
+    let ids; try { ids = JSON.parse(r.responseText).map(String); } catch (e) { return no('gave something that is not a list of IDs'); }
+    if (ids.length !== count || !ids.every(x => /^\d{12}$/.test(x)) || new Set(ids).size !== count) return no(`gave ${ids.length} ID(s) for ${count}, or some that can't be right`);
+    return { ok: true, ids };
   }
   // the files a question's preview uses: Nagwa's question engine, its fonts, the question's pictures and sounds
   const QUESTION_FILE = /^https:\/\/(content-tools\.nagwa\.com\/session-authoring-tool\/api\/(nagwa-questions-engine|questions\/\d{12}(\.\d{1,2})?\/v\/\w+)\/assets|classes-resources\.nagwa\.com\/engines|session-authoring-tool-assets\.nagwa\.com\/cdn\/public\/question-assets)(\/[\w-][\w.-]*)+$/;
@@ -298,7 +309,7 @@
     if ((e.source !== page && e.source !== window) || e.origin !== location.origin || !e.data) return;
     const { __d2m: type, id } = e.data;
     const calls = { 'deck-fetch': d => deckFetch(d.url), 'writer-call': d => writerCall(d.url, d.payload), 'picture-fetch': d => pictureFetch(d.url), 'skips-fetch': () => skipsFetch(), 'graphics-fetch': d => graphicsFetch(d.tag),
-      ...(onSat() ? { 'qms-publish': d => qmsPublish(d.jobId, d.ids), 'picture-file': d => pictureFile(d.picture), 'question-file': d => questionFile(d.url), 'helper-status': () => helperCall('helper-status'),
+      ...(onSat() ? { 'qms-publish': d => qmsPublish(d.jobId, d.ids), 'picture-file': d => pictureFile(d.picture), 'question-file': d => questionFile(d.url), 'new-ids': d => newIds(d.count), 'helper-status': () => helperCall('helper-status'),
         'helper-compile': d => helperCall('helper-compile', d.job), 'helper-question': d => helperCall('helper-question', d.job) } : {}) };
     if (typeof type !== 'string' || !Object.hasOwn(calls, type)) return;
     let res;

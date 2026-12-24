@@ -164,6 +164,8 @@
  *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
+ * v1.42.0: Build on this PC: the MT package made on this computer with the helper (../helper), without the Session tool's build, compile
+ *   or Export; its slide IDs come from the 12-digit service and are kept for the deck. Shown in the Tampermonkey version only.
  */
 (async () => {
   'use strict';
@@ -276,7 +278,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.41.1';
+  const VERSION = 'v1.42.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -376,6 +378,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       <div class="grid">
         <button class="b dry" id="d2m-dryrun" title="Read and check everything; nothing is created, sent or changed">Check deck</button>
         <button class="b build" id="d2m-build" title="Build the MT package; stops for your OK before every step that changes something">Build</button>
+        <button class="b build" id="d2m-local" hidden title="Make the MT package on this computer, without the Session tool's server (needs the helper program running)">Build on this PC</button>
         <button class="b val" id="d2m-val" title="Check an exported {id}_mt.zip with the quality team's rules">Validate MT zip…</button>
         <button class="b stop" id="d2m-stop" disabled title="Stop the run (a step that is sending to QMS or starting the export finishes first)">Stop</button>
       </div>
@@ -442,7 +445,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   $('d2m-steps').innerHTML = STAGES.map(([k, t]) => `<div class="step" data-k="${k}">${t}</div>`).join('');
   const ui = {
     status(kind, text) { $('d2m-pill').className = 'pill ' + kind; $('d2m-ptxt').textContent = text; $('d2m-panel').classList.toggle('running', kind === 'running'); },
-    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-val', 'd2m-continue', 'd2m-gfx', 'd2m-clear', 'd2m-batch'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
+    busy(b) { ['d2m-dryrun', 'd2m-build', 'd2m-local', 'd2m-val', 'd2m-continue', 'd2m-gfx', 'd2m-clear', 'd2m-batch'].forEach(id => { $(id).disabled = b; }); $('d2m-stop').disabled = !b; },
     stage(k) { let hit = false; RUN.stage = k; if (k && RUN.sid && !RUN.dry) runSave(RUN.sid, { stage: k });
       ROOT.querySelectorAll('.step').forEach(el => { const on = el.dataset.k === k; el.classList.toggle('on', on); el.classList.toggle('done', k === 'done' || (!hit && !on && !!k)); if (on) hit = true; }); },
     progress(d, t, label) { $('d2m-fill').style.width = (t ? Math.round(d / t * 100) : 0) + '%'; $('d2m-cap1').textContent = t ? (label || '') : ''; $('d2m-cap2').textContent = t ? `${d} / ${t}` : ''; },
@@ -731,7 +734,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const width = Number(size?.getAttribute('cx')), height = Number(size?.getAttribute('cy'));
     const slides = [];
     for (const [idx, path] of order.entries()) {
-      const doc = xml(await z[path]()); const shapes = []; let offCanvasPictures = 0, images = 0, tables = [], pics = [], blocks = [], frames = [];
+      const doc = xml(await z[path]()); const shapes = []; let offCanvasPictures = 0, images = 0, tables = [], pics = [], blocks = [], frames = [], lost = [];
       const tree = doc.getElementsByTagNameNS(PNS, 'spTree')[0];
       const yOf = el => { const off = el.getElementsByTagNameNS(A, 'off')[0]; return off ? +off.getAttribute('y') || 0 : 0; };
       const geo = el => { const off = el.getElementsByTagNameNS(A, 'off')[0], ext = el.getElementsByTagNameNS(A, 'ext')[0];
@@ -761,7 +764,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           const rows = [...tbl.getElementsByTagNameNS(A, 'tr')].map(tr => [...tr.getElementsByTagNameNS(A, 'tc')].map(tc => [...tc.getElementsByTagNameNS(A, 'p')].map(paraOf).filter(p => p.text)));
           const hs = [...tbl.getElementsByTagNameNS(A, 'tr')].map(tr => +tr.getAttribute('h') || 0); // v1.33 row heights (pictures over cells)
           const t = { ws, rows, hs }; tables.push(t); blocks.push({ type: 'table', t, y: yOf(el), geo: geo(el) });
-        } else if (el.localName === 'grpSp') images++; // grouped drawings are not rebuilt
+        } else if (el.localName === 'grpSp') { images++; lost.push('a grouped drawing'); } // grouped drawings are not rebuilt
+        else if (el.localName === 'cxnSp') lost.push('a line or arrow'); else if (el.localName === 'graphicFrame') lost.push('a chart or diagram');
       }
       blocks.sort((a, b) => a.y - b.y);
       // notes
@@ -776,7 +780,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         } }
       }
       notes = teacherNotes(notes);
-      slides.push({ n: idx + 1, shapes, tables, images, questionImages: images - offCanvasPictures, pics, blocks, frames, groups: images - pics.length, notes });
+      slides.push({ n: idx + 1, shapes, tables, images, questionImages: images - offCanvasPictures, pics, blocks, frames, groups: images - pics.length, lost, notes });
     }
     // kept for the MMT deck validation: the file itself and the deck's title (MMT checks the name, e.g. EG_G04_T1_English_S21_Regular)
     slides.pptx = pptx;
@@ -957,7 +961,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   function plan(slides) {
     audioN = 0;  // token numbers start again for each reading of the deck
-    const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [] };
+    const out = { metasessionId: null, sections: [], items: [], warnings: [], skipped: [], noSource: [], fixed: [] };
     let sec = null;
     for (const s of slides) {
       const lines = s.shapes.flat().flatMap(p => p.text.split('\n')).map(x => x.trim()).filter(Boolean);
@@ -1036,7 +1040,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           const blocks = s.blocks.map(b => b.type === 'text' ? { ...b, ps: strip(b.ps) } : b).filter(b => b.type !== 'text' || b.ps.length);
           for (const b of blocks) if (b.type === 'image') { b.source = imgSource(b.pic.src); if (!b.source) out.noSource.push(s.n); }
           out.items.push({ kind: 's', n: s.n, recap: true, shapes, blocks, frames: s.frames || [], tables: s.tables, notes: s.notes, images: s.images, sec: null, ...layoutOf(s.n, lines, out.warnings) }); }
-        else if (/^(table of contents|thank you!?)$/.test(t) || kv(lines, 'metasession_id')) out.skipped.push(`Slide ${s.n} (${st}): made by Export.`);
+        else if (/^(table of contents|thank you!?)$/.test(t) || kv(lines, 'metasession_id')) { out.skipped.push(`Slide ${s.n} (${st}): made by Export.`); out.fixed.push({ n: s.n, kind: /^table/.test(t) ? 'toc' : /^thank/.test(t) ? 'thanks' : 'title' }); }
         else out.warnings.push(`Slide ${s.n}: unknown special slide “${st}”, skipped.`);
         continue;
       }
@@ -1919,11 +1923,14 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       return blob;
     } finally { URL.revokeObjectURL(url); }
   }
-  async function uploadPictogramPng(id, sid, slideId) {
+  async function pictogramPng(id) {
     if (!document.documentElement.dataset.d2mBridge) throw new Error(`${VIA_US ? 'Tampermonkey' : 'the extension'} is not connected to this page`);
     const r = await bridgeCall('picture-fetch', { url: `https://images.nagwa.com/pictogram/${id}.svg` });
     if (!r || !r.ok || !r.text) throw new Error((r && (r.error || (r.status && 'HTTP ' + r.status))) || 'the SVG could not be downloaded');
-    const png = await (window.__d2mSvgToPng || svgToPng)(cleanSvg(r.text));
+    return (window.__d2mSvgToPng || svgToPng)(cleanSvg(r.text));
+  }
+  async function uploadPictogramPng(id, sid, slideId) {
+    const png = await pictogramPng(id);
     if (RUN.stop && !RUN.critical) throw stoppedHere();
     RUN.last = Date.now(); RUN.lastCall = '/new-session/slide-canvas/upload-image';
     return uploadPicture(png, `${id}.png`, sid, slideId);
@@ -1960,7 +1967,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function picShape(src) {
     if (!src || typeof Image === 'undefined') return Promise.resolve(0);
     return new Promise(res => { const im = new Image(), t = setTimeout(() => res(0), 2500);
-      im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = /^https?:/.test(src) ? src : assetUrl(src); });
+      im.onload = () => { clearTimeout(t); res(im.naturalHeight > 0 ? im.naturalWidth / im.naturalHeight : 0); }; im.onerror = () => { clearTimeout(t); res(0); }; im.src = /^(https?|blob):/.test(src) ? src : assetUrl(src); });
   }
   // Prepare every image block of a slide: copy library images into the slide, make placeholders for links.
   // v1.33.7: the pictures are added in the order they stand on the built slide. The Session tool numbers a slide's picture
@@ -2798,13 +2805,13 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   let deckStandIns = new Map();  // stand-in ID → the new question (answered from the deck, never looked up in QMS)
   let deckUpdates = new Map();   // question ID → the question with its updated text
   const questionTypes = q => [...String(q.text || '').matchAll(/^type\s*:\s*([\w-]+)/gim)].map(m => m[1].toLowerCase());
-  async function deckForMmt(bytes) {
-    const JSZip = window.JSZip, standIn = new Map([...deckStandIns].map(([id, q]) => [q.tmp, id]));
-    if (!JSZip || (!standIn.size && !(deckUpdateSlides && deckUpdateSlides.size))) return bytes;
+  async function deckForMmt(bytes, { layouts = false, names = new Map() } = {}) {  // for the XML made on this PC (Check deck reports as before): layouts: also without the layout: lines; names: new01 → its ID
+    const JSZip = window.JSZip, standIn = new Map([...[...deckStandIns].map(([id, q]) => [q.tmp, id]), ...names]);
+    if (!JSZip || (!standIn.size && !(deckUpdateSlides && deckUpdateSlides.size) && !layouts)) return bytes;
     const zip = await JSZip.loadAsync(bytes), A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
     for (const name of Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))) {
       const xml = await zip.file(name).async('string');
-      if (!/question_(status|id)\s*:/i.test(xml.replace(/<[^>]+>/g, ''))) continue;
+      if (!(layouts ? /(question_(status|id)|layout)\s*:/i : /question_(status|id)\s*:/i).test(xml.replace(/<[^>]+>/g, ''))) continue;
       const doc = new DOMParser().parseFromString(xml, 'application/xml'); let changed = false;
       for (const p of [...doc.getElementsByTagNameNS(A, 'p')]) {
         const lines = [{ br: null, ts: [] }];  // a paragraph's lines: soft breaks (a:br) split it
@@ -2814,7 +2821,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         }
         for (const { br, ts } of lines) {
           const text = ts.map(t => t.textContent).join('');
-          if (/^\s*question_status\s*:/i.test(text)) { ts.forEach(t => { t.textContent = ''; }); if (br) br.remove(); changed = true; continue; }
+          if (/^\s*question_status\s*:/i.test(text) || (layouts && /^\s*layout\s*:/i.test(text))) { ts.forEach(t => { t.textContent = ''; }); if (br) br.remove(); changed = true; continue; }
           const m = /^(\s*question_id\s*:\s*)(.+?)(\.\d{1,2})?\s*$/i.exec(text);
           if (m && standIn.has(m[2])) { ts.forEach((t, i) => { t.textContent = i ? '' : m[1] + standIn.get(m[2]) + (m[3] || ''); }); changed = true; }
         }
@@ -3108,6 +3115,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const unusable = mmtUnusable(['metasession', 'section', 'question']);
       if (unusable.length) {  // results built on unusable answers would show false issues: run the offline checks only
         r = await window.MMTValidate.validateMtZip(bytes, { sessionId, fetchFn: null, permissionRows });
+        r.notChecked = true;
         log(`API checks not run (${unusable.map(esc).join(', ')} not usable yet): season, section API, Rule 40/60 and question API checks are “not checked”.`, 'warn');
       } else if (mmtApi.emptyLists.size) {
         const steps = [];
@@ -4533,14 +4541,263 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   if (window.D2M_LAYOUT) window.D2M_LAYOUT.use({ inlineTex, TEX_PALETTE });  // v1.39.0 layout-parts.js reads and writes layout slides' code
   $('d2m-review').onclick = () => openReview().catch(e => log(esc(e.message), 'err'));
 
+  /* ---------- Build on this PC ---------- */
+  // The package made here instead of by the Session tool's server: the slides' LaTeX is ours already, the helper on this PC compiles it
+  // (local-build.js), the XML comes from the quality team's builder (MMTValidate.buildXml), and package-build.js puts it together.
+  // Nothing is written to the Session tool. Kept while the page is open: downloaded pictures, and the slides of the last session.
+  const LOCAL = { pics: new Map(), made: new Map(), sid: '' };
+  async function localHelper() {
+    const h = await window.D2MLocal.status();
+    if (!h.ok) throw new Error(h.error || 'The helper is not running on this PC.');
+    const none = [h.tex === null && 'TeX', h.classFiles === null && 'the Nagwa class files'].filter(Boolean);
+    if (none.length) throw new Error(`The helper did not find ${none.join(' or ')} on this PC.`);
+    log(`Helper: ready ✓${h.classFiles ? ` (class files of ${esc(h.classFiles.date)})` : ''}`, 'ok');
+    return h;
+  }
+  const localRefuse = why => log(`This session can't be built on this PC yet: it has ${why.map(esc).join('; ')}. Nothing was changed. Press <b>Build</b> to build it in the Session tool.`, 'err');
+  // What needs an ID, or null when the deck has something only the Session tool can build (said in the log)
+  function localWants(slides, pl, meta) {
+    const at = list => `slide${list.length > 1 ? 's' : ''} ${list.join(', ')}`;
+    const exams = slides.filter(s => s.shapes.flat().some(p => /^\s*exam_(title|id)\s*:/im.test(p.text))).map(s => s.n), copied = pl.items.filter(i => i.reuse).map(i => i.n);
+    // in the usual Build these are added in the Session tool afterwards; here the slide would go out without them
+    const built = new Set(pl.items.filter(i => i.kind === 's').map(i => i.n)), lost = new Map(); for (const s of slides) if (built.has(s.n)) for (const k of new Set(s.lost)) lost.set(k, [...(lost.get(k) || []), s.n]);
+    const why = [meta.language !== 'en' && `the language “${meta.language || '?'}” (only English sessions for now)`, exams.length && `a practice exam (${at(exams)})`, copied.length && `slides copied from another session (${at(copied)})`, ...[...lost].map(([k, l]) => `${k} (${at(l)}), which would be missing from the slide: ungroup it or make it a picture in the deck`)].filter(Boolean);
+    if (why.length) { localRefuse(why); return null; }
+    return window.D2MPackage.wanted(pl, slides);
+  }
+
+  /* the XML */
+  const HOLD = /"(000001\d{6})"/g;  // stand-ins for the slides' and worksheets' IDs, until the real ones are asked for
+  const localHolds = want => window.D2MPackage.match(window.D2MPackage.fill(null, want, Array.from({ length: want.slides.length + want.worksheets.length }, (_, i) => `000001${String(i + 1).padStart(6, '0')}`)), want).ids;
+  // → { xml, errors }. going: question → the section it is being moved to
+  async function localXml(r, names, going = new Map()) {
+    mmtReset();
+    const list = async a => { const j = await a.json(); for (const q of (Array.isArray(j) ? j : [j])) if (going.has(String(q.question_id))) q.section_id = going.get(String(q.question_id)); return mmtJson(200, j); };
+    const fetchFn = async (url, init) => {
+      const a = await mmtFetch(url, init); if (!a.ok || !going.size) return a;
+      if (/\/v1\/questions\//.test(url)) return list(a);
+      const m = /\/sections\/(\d{12})$/.exec(url); if (!m) return a;
+      const d = await a.json(); if (d.question_ids && d.question_ids.length) d.question_ids = [...new Set([...d.question_ids, ...[...going].filter(([, sec]) => sec === m[1]).map(([id]) => id)])];
+      return mmtJson(200, d);
+    };
+    const sk = await loadSkips();
+    const x = await window.MMTValidate.buildXml(await deckForMmt(r.slides.pptx, { layouts: true, names }), { sessionId: r.sid, name: r.slides.title || '', fetchFn, permissionRows: sk.rows || null, ids: localHolds(r.want), log: (...a) => console.debug('[MMT]', ...a) });
+    if (RUN.stop) throw stoppedHere();
+    return x;
+  }
+  // before anything is sent: questions QMS doesn't have yet are answered from the deck, moves and updates as they will be
+  async function localTrial(r) {
+    const line = log('Making the package\'s XML with the quality team\'s builder (a trial, no IDs used)…'), later = [];
+    for (const q of r.qs.filter(q => q.tmp)) if (!q.id || !await qmsSectionOf(q.id).catch(() => '')) later.push(q);
+    const names = new Map(r.qs.filter(q => q.tmp && q.id && !later.includes(q)).map(q => [q.tmp, q.id]));
+    deckStandIns = new Map(later.map((q, k) => [q.id || String(k + 1).padStart(12, '0'), q]));
+    deckUpdates = new Map(r.qs.filter(q => q.update && q.text && q.id).map(q => [q.id, q]));
+    let x; try { x = await localXml(r, names, r.moving); } finally { deckStandIns = new Map(); deckUpdates = new Map(); line.remove(); }
+    if (x.xml) { log('The package\'s XML can be made ✓', 'ok'); return x.xml; }
+    log(`The quality team's builder refuses this deck, so no package can be made from it:<br>${x.errors.map(e => `• ${esc(e)}`).join('<br>')}<br>Nothing was changed. Fix the deck, then press <b>Build on this PC</b> again.`, 'err');
+    x.errors.forEach(e => wr(slideOf(e), e));
+    return null;
+  }
+  // after the questions' steps: from what QMS has now
+  const localFinal = r => attempt('Make the package\'s XML', async () => {
+    const x = await localXml(r, new Map(r.qs.filter(q => q.tmp && q.id).map(q => [q.tmp, q.id])));
+    if (!x.xml) throw new Error(x.errors.join(' · '));
+    return x.xml;
+  }, 'Usually a question that is not published in QMS yet: publish it, wait a minute, then Retry.');
+  function xmlWithIds(xml, holds, ids) {
+    const to = new Map([...Object.entries(holds.slides).map(([n, h]) => [h, ids.slides[n]]), ...Object.entries(holds.worksheets).map(([sec, h]) => [h, ids.worksheets[sec]])]);
+    return xml.replace(HOLD, (m, h) => { if (!to.get(h)) throw new Error('A slide or worksheet has no ID.'); return `"${to.get(h)}"`; });
+  }
+
+  /* the IDs: this browser's for the same Google slides, else those of a package made earlier, else new ones */
+  const packageUrl = sid => `${SAT}/session/download-mt?sessionId=${sid}&t=${Date.now()}`;
+  async function packageThere(sid) {  // has the Session tool a package of this session? Only the answer's first line is read
+    const c = new AbortController();
+    try { return (await fetch(packageUrl(sid), { credentials: 'include', signal: c.signal })).status; } catch (e) { return 0; } finally { c.abort(); }
+  }
+  const pickZip = () => new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = '.zip';
+    i.onchange = () => res(i.files[0] || null); i.addEventListener('cancel', () => res(null)); i.click();
+  });
+  async function packageIds(sid, want, ms) {  // the IDs in the Session tool's package
+    const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+    try { const a = await fetch(packageUrl(sid), { credentials: 'include', signal: c.signal }); if (!a.ok) throw new Error(`the Session tool answered HTTP ${a.status}`); return await window.D2MPackage.fromZip(new Uint8Array(await a.arrayBuffer()), want, sid); }
+    finally { clearTimeout(t); }
+  }
+  async function localIds({ sid, deckId, want }) {
+    const P = window.D2MPackage, all = want.slides.length + want.worksheets.length, stored = () => JSON.stringify(P.kept(sid, deckId));
+    let kept = P.kept(sid, deckId), seen = stored(), clash = null;
+    const save = k => { try { P.keep(sid, deckId, k); } catch (e) { log(`This browser could not keep the IDs (${esc(e.message)}): the next build of this deck will get other ones.`, 'warn'); } seen = stored(); return k; };
+    // another tab may have built this deck while this one waited: its IDs count, or its package's IDs would be forgotten
+    const otherTab = () => { if (stored() === seen) return false; kept = P.kept(sid, deckId) || kept; seen = stored(); return true; };
+    const there = await packageThere(sid);
+    if (kept && there === 200) {
+      const line = log('Comparing this browser\'s IDs with the package in the Session tool…');
+      try { const z = await packageIds(sid, want, 60000), differs = k => Object.entries(z.kept[k]).some(([key, id]) => kept[k][key] && kept[k][key] !== id); if (differs('slides') || differs('worksheets')) clash = z; }
+      catch (e) { log(`The Session tool has a package of this session, and its IDs could not be compared with this browser's (${esc(e.message)}). This browser's IDs are used.`, 'warn'); }
+      line.remove(); if (RUN.stop) throw stoppedHere();
+      if (clash) log('The Session tool has a package of this session with <b>other IDs</b> than the ones this browser keeps for this deck. Use the IDs of the package that is in use: with the other ones, the slides are new slides for whoever has it.', 'warn');
+    } else if (there === 200) log('The Session tool already has a package of this session, and this browser has no IDs for this deck. If that package is in use, use its IDs: with new ones, the slides are new slides for whoever has the old package.', 'warn');
+    else if (there !== 404) log(`It could not be checked whether the Session tool already has a package of this session. ${kept ? 'This browser\'s IDs are used.' : 'If there is one in use, choose its zip below, so its IDs are kept.'}`, 'warn');
+    for (;;) {
+      const { ids, missing } = P.match(kept, want);
+      if (!missing && !clash) return ids;
+      let from = null;
+      const go = () => { const b = $('d2m-actions').querySelector('.primary'); if (b) b.click(); };
+      const others = kept && !clash ? [] : [there === 200 && btn('Use the IDs of the package in the Session tool', () => { from = 'tool'; go(); }), btn('Use the IDs of an earlier zip…', async () => { const f = await pickZip(); if (f) { from = f; go(); } })].filter(Boolean);
+      if (!await checkpoint(`the deck is ready for the package: ${want.slides.length} slide(s) and ${want.worksheets.length} worksheet(s)${all > missing ? `, ${all - missing} with the ID ${clash ? 'this browser keeps' : 'they already have'}` : ''}.`,
+        `${missing ? `take <b>${missing} new ID(s)</b> from the 12-digit service, then ` : ''}make the package on this PC${clash ? ' with this browser\'s IDs' : ''}.${kept ? '' : ' If this session was already built on another computer, choose its zip instead, or all its slides get new IDs.'}`, 'make the package', 'No IDs were used.', others)) return null;
+      const old = clash; clash = null;
+      if (from) {
+        try {
+          const z = from === 'tool' ? old || await packageIds(sid, want, 300000) : await P.fromZip(new Uint8Array(await from.arrayBuffer()), want, sid); kept = save(z.kept);
+          log(`IDs taken from ${from === 'tool' ? 'the package in the Session tool' : esc(from.name)}.${z.unsure.length ? ` Slide(s) ${z.unsure.join(', ')}: not found in that package (new, or the words changed a lot), so they get new IDs.` : ''}`, z.unsure.length ? 'warn' : 'ok');
+        } catch (e) { clash = old; log(`The IDs of that package can't be used: ${esc(e.message)}`, 'err'); }
+        continue;
+      }
+      if (otherTab() || !missing) continue;
+      let took = 0;
+      await attempt('Get the new IDs', async () => {
+        const fresh = [];
+        while (fresh.length < missing) { const a = await critical(() => bridgeCall('new-ids', { count: Math.min(80, missing - fresh.length) })); if (!a.ok) throw new Error(a.error || 'no answer'); fresh.push(...a.ids); }
+        otherTab(); took = P.match(kept, want).missing;
+        kept = save(P.fill(kept, want, fresh.slice(0, took)));
+      });
+      if (took) log(`${took} new ID(s) taken and kept in this browser for this deck: building it again uses the same ones.`, 'ok');
+    }
+  }
+
+  /* the slides */
+  const picKind = b => b.resolved ? b.resolved.kind : b.source.kind;
+  function localPicture(id, kind) {
+    const key = `${kind}:${id}`;
+    if (!LOCAL.pics.has(key)) {
+      const get = async () => {
+        const why = [];
+        for (const k of kind === 'auto' ? ['pictogram', 'image'] : [kind]) {
+          try {
+            let bytes, ext = 'png';
+            if (k === 'pictogram') bytes = new Uint8Array(await (await pictogramPng(id)).arrayBuffer());
+            else { const p = await window.D2MLocal.photo(id); if (!p.ok) throw new Error(p.error); ({ bytes, ext } = p); }
+            const url = URL.createObjectURL(new Blob([bytes])); try { return { bytes, ext, shape: await picShape(url) }; } finally { URL.revokeObjectURL(url); }
+          } catch (e) { why.push(`${k}: ${e.message}`); }
+        }
+        throw new Error(`picture ${id} could not be read (${why.join('; ')})`);
+      };
+      const p = get(); LOCAL.pics.set(key, p); p.catch(() => LOCAL.pics.delete(key));
+    }
+    return LOCAL.pics.get(key);
+  }
+  const bySlide = failed => [...groupBy(failed.sort((a, b) => a.n - b.n), f => f.why)].map(([why, l]) => `Slide${l.length > 1 ? 's' : ''} ${[...new Set(l.map(f => f.n))].join(', ')}: ${why.replace(/\.$/, '')}.`);
+  // every picture once, before any question is sent or any ID is asked for (they are kept for the slides)
+  async function localPictures(sl) {
+    const jobs = sl.flatMap(s => (s.blocks || []).filter(b => b.type === 'image' && b.source).map(b => ({ n: s.n, b }))), queue = [...jobs], failed = []; if (!jobs.length) return true;
+    const line = log(`Getting ${jobs.length} picture(s) from the library…`);
+    await Promise.all(Array.from({ length: 6 }, async () => { for (let j; !RUN.stop && (j = queue.shift());) try { await localPicture(j.b.source.id, picKind(j.b)); } catch (e) { failed.push({ n: j.n, why: e.message }); } }));
+    line.remove(); if (RUN.stop) throw stoppedHere();
+    if (!failed.length) return true;
+    const list = bySlide(failed); log(`These pictures can't be read, so no package can be made:<br>${list.map(t => `• ${esc(t)}`).join('<br>')}<br>Nothing was changed. Correct the ID in the deck, or if it is right, press <b>Build on this PC</b> again in a minute.`, 'err');
+    failed.forEach(f => wr(f.n, f.why, 'Check the picture\'s ID.'));
+    return false;
+  }
+  // prepareImages without the Session tool: the same imgs for the slide writers, and the files, numbered as they stand on the slide
+  async function localImages(item, slideId, build) {
+    const imgs = new Map(), files = [];
+    for (const b of slideOrder(item, build)) {
+      if (!b.source || b.source.kind === 'link') throw new Error('a picture has no library ID');
+      const p = await localPicture(b.source.id, picKind(b)), name = `${slideId}_fig${files.length + 1}.${p.ext}`;
+      files.push({ name, bytes: p.bytes }); imgs.set(b, { kind: 'asset', src: name, filename: name, metadata: {}, shape: p.shape });
+    }
+    return { imgs, files };
+  }
+  async function localCompile(n, slideId, tex, files) {
+    const key = JSON.stringify([slideId, tex, LOCAL.cls, ...await Promise.all(files.map(async f => [f.name, await blobHash(new Blob([f.bytes]))]))]);
+    if (LOCAL.made.has(key)) return LOCAL.made.get(key);
+    if (RUN.stop) throw stoppedHere();
+    const c = await window.D2MLocal.compileSlide({ id: slideId, tex, files });
+    RUN.last = Date.now();
+    if (RUN.stop) throw stoppedHere();
+    if (!c.ok) throw Object.assign(new Error(c.error || 'no answer from the helper'), { latex: !!c.log });  // with LaTeX's log: the slide's own fault
+    const off = window.D2MLocal.offPage(c.boxes);
+    if (off.letters || off.sides.length) throw new Error(`${off.letters ? `text runs off the slide: “${off.text}”` : `something runs off the slide (${off.sides.join(', ')})`}. Shorten the slide or split it in two`);
+    const done = { tex, files, pdf: c.pdf, warnings: c.warnings || [] }; LOCAL.made.set(key, done); return done;
+  }
+  // one explanation slide, with the fallbacks of the usual Build: its template, the tool's own layouts, like the deck, one column
+  async function localSlide(s, slideId, build) {
+    const { imgs, files } = await localImages(s, slideId, b => build(s, b));
+    for (;;) {
+      const p = build(s, imgs);
+      if (s.layoutTag && !p.template && s.layoutWhy && !s.layoutLogged) { s.layoutLogged = true; log(`Slide ${s.n}: layout ${esc(s.layoutTag)} not used (${esc(s.layoutWhy)}); built the usual way.`, 'warn'); }
+      try { return await localCompile(s.n, slideId, p.tex, files); }
+      catch (e) {
+        const next = p.template ? ['noTemplate', `the ${esc(s.layoutTag)} template`, 'building it the usual way instead'] : p.structured ? ['noStruct', `the ${p.structured === 'cells' ? 'table' : 'column'} layout`, 'drawing it like the deck instead']
+          : p.widgetCanvas.exportMode === 'absolute' ? ['flowOnly', 'the card layout', 'building it as one column instead'] : null;
+        if (!e.latex || !next || s[next[0]]) throw e;
+        s[next[0]] = true; log(`Slide ${s.n}: ${next[1]} did not compile (${esc(e.message)}); ${next[2]}.`, 'warn');
+      }
+    }
+  }
+  // jobs: [{ n, slideId, make: () → { tex, files, pdf } }], a few at a time. All are tried; what failed is thrown together at the end
+  async function localSlides(jobs, atOnce) {
+    const done = new Map(), failed = [], queue = [...jobs]; let stopped = null;
+    ui.progress(0, jobs.length, 'Making slides');
+    const work = async () => {
+      for (let j; !stopped && (j = queue.shift());) {
+        try { done.set(j.slideId, await j.make()); } catch (e) { if (e instanceof Stopped) stopped = e; else failed.push({ n: j.n, why: e.message }); }
+        ui.progress(done.size, jobs.length, 'Making slides');
+      }
+    };
+    await Promise.all(Array.from({ length: atOnce }, work));
+    if (stopped) throw stopped;
+    if (failed.length) throw new Error(bySlide(failed).join(' '));
+    return done;
+  }
+
+  async function buildHere(r) {
+    const { sid, slides, pl, sl, want } = r, P = window.D2MPackage;
+    const ids = await localIds(r); if (!ids) return;
+    const xml = xmlWithIds(r.xml, localHolds(want), ids), doc = new DOMParser().parseFromString(xml, 'application/xml'), root = doc.documentElement;
+    // the slides say what the XML says: number, title and the sections' titles
+    const textOf = (el, tag) => { const t = [...el.children].find(c => c.tagName === tag); return t ? t.textContent : el.getAttribute(tag) || ''; };
+    const sections = [...root.children].filter(c => c.tagName === 'section'), titles = Object.fromEntries(sections.map(x => [x.getAttribute('section_id'), textOf(x, 'section_title')]));
+    const info = { number: root.getAttribute('metasession_number'), title: textOf(root, 'metasession_title'), subject: root.getAttribute('subject'), sections: Object.values(titles) };
+    const meta = { ...r.meta, subject: info.subject, grade: String(root.getAttribute('grade') || '').padStart(2, '0'), term: root.getAttribute('term'), title: `Session ${info.number}: ${info.title}` };
+    if (!info.number || !info.title || sections.some(x => !titles[x.getAttribute('section_id')])) throw new Error('The session\'s number, its title or a section\'s title is missing in the package\'s XML.');
+    if (LOCAL.sid !== sid) { LOCAL.sid = sid; LOCAL.made.clear(); }
+    LOCAL.cls = (r.helper.classFiles || {}).sha256 || '';
+    ui.stage('slides'); RUN.what = 'make the slides';
+    const build = (s, imgs) => buildSlide(s, s.sec ? titles[s.sec.sectionId] : '', meta, imgs);
+    const jobs = [...pl.fixed.map(f => ({ n: f.n, make: () => localCompile(f.n, ids.slides[f.n], P.fixedTex(f.kind, slideDoc(meta, '', ''), info, texEsc), []) })), ...sl.map(s => ({ n: s.n, make: () => localSlide(s, ids.slides[s.n], build) }))]
+      .map(j => ({ ...j, slideId: ids.slides[j.n] })).sort((a, b) => a.n - b.n);
+    log(`Making ${jobs.length} slide(s) on this PC…`, 'h');
+    const t0 = Date.now(), made = await attempt('Make the slides', () => localSlides(jobs, Math.max(1, r.helper.slots || 4)), 'The slides that worked are kept: Retry makes only the ones listed. If a slide itself is wrong, stop, fix the deck and build again (the IDs stay the same).');
+    ui.progress(0, 0); log(`Slides: ${made.size} of ${jobs.length} made ✓ (${Math.round((Date.now() - t0) / 1000)} s)`, 'ok');
+    for (const j of jobs) for (const w of made.get(j.slideId).warnings) log(`Slide ${j.n}: ${esc(w)}`, 'warn');  // also for a slide kept from the last build
+    const pack = await P.assemble({ sid, xml, slides: made });
+    if (!pack.zip) throw new Error(`The package doesn't fit together: ${pack.problems.join(' ')}`);
+    ui.stage('validate'); RUN.what = 'check the package';
+    const v = await validatePackage(pack.zip, sid); if (RUN.stop) throw stoppedHere();
+    const count = [...root.getElementsByTagName('worksheet')].reduce((a, w) => a + w.getElementsByTagName('question').length, 0);
+    log(`Package: ${root.getElementsByTagName('slide').length} slides, ${count} worksheet questions.`, 'h');
+    const url = (data, type) => URL.createObjectURL(new Blob([data], { type })), a = $('d2m-actions'); a.innerHTML = '';
+    const save = () => { const l = document.createElement('a'), u = url(pack.zip, 'application/zip'); l.href = u; l.download = `${sid}_mt.zip`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+    a.appendChild(btn('Preview slides', () => window.open(url(pack.sessionPdf, 'application/pdf'), '_blank')));
+    window.__d2m = { pl, meta, validation: v };
+    if (!v || v.status !== 'valid') { log('The package has errors (above), so it can\'t be saved. Fix them, then build again: the slides keep their IDs.', 'err'); RUN.outcome = 'error'; return; }
+    log('The teacher notes and the tutors\' PDF are not in this package: they can\'t be made on this PC yet. For them, use <b>Build</b>.', 'warn');
+    if (v.notChecked) log('The package was <b>not fully checked</b> (see above): the checks that need QMS could not run. Build again later, or save it anyway and check it with “Validate MT zip…” before you send it.', 'warn');
+    else log(`The package is ready and passed the check. Look through the slides, then save it. Nothing was changed in the Session tool, which doesn't have this package.`, 'ok');
+    const b = btn(v.notChecked ? 'Save anyway' : 'Save MT package', save); if (!v.notChecked) b.classList.add('primary'); a.appendChild(b);
+  }
+
   /* ---------- main flow ---------- */
   // Dry run / Build: the same run; Dry run changes nothing. The status pill and steps follow the run; ■ Stop works any time.
-  async function start(dry) {
+  async function start(dry, local = false) {
     if (RUN.active) return;
     Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '', sid: null, dry });
     if (!BATCH_FRAME) try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}  // D-21
     ui.busy(true); ui.stage(null); ui.progress(0, 0); ui.status('running', dry ? 'Dry run' : 'Building');
-    try { await run(dry); }
+    try { await run(dry, local); }
     catch (e) {
       if (e instanceof Stopped) { log(esc(e.message), 'warn'); RUN.outcome = 'stopped'; }
       else { log(esc(e.message), 'err'); console.error(e); RUN.outcome = 'error'; }
@@ -4554,6 +4811,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   $('d2m-dryrun').onclick = () => start(true);
   $('d2m-build').onclick = () => start(false);
+  $('d2m-local').onclick = () => start(false, true);
+  $('d2m-local').hidden = !(window.D2MLocal && window.D2MPackage);  // the helper is reached through the Tampermonkey script only
   $('d2m-stop').onclick = () => {
     RUN.stop = true; ui.status('stopped', RUN.critical ? 'Stopping after this step…' : 'Stopping…');
     if (!RUN.critical) for (const z of [...sleepers]) if (!z.critical) z.stop(stoppedHere());
@@ -4657,7 +4916,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   if (BATCH_FRAME) {
     $('d2m-batch').hidden = true;
     const st = document.createElement('style'); st.id = 'd2m-frame-css';
-    st.textContent = '#d2m-build,#d2m-continue,#d2m-clear,#d2m-review,#d2m-batch{display:none!important}';
+    st.textContent = '#d2m-build,#d2m-local,#d2m-continue,#d2m-clear,#d2m-review,#d2m-batch{display:none!important}';
     ROOT.appendChild(st);
   }
   // after a Clear draft and the reload: check the draft stayed gone, and fill in the deck for the rebuild
@@ -6359,7 +6618,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     bd.title = d; bd.textContent = d;
   }
 
-  async function run(dry) {
+  async function run(dry, local = false) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0; REPORT.length = 0; window.__d2mReport = null;
     { const rm = releaseMismatch(); if (rm) log(RELEASE_HINT(rm), 'warn'); }
     const url = $('d2m-url').value.trim();
@@ -6372,10 +6631,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       log(`You're not signed in to the ${which}. Open it, sign in with your Nagwa account, then press Read deck again.`, 'err');
       return;
     }
+    const helper = local ? await localHelper() : null;
     log('Reading the deck…');
     const slides = await readDeck(url);
-    // picture IDs: from alt text, else from the comment written on that picture
-    if (slides.some(s => s.pics.length)) {
+    // picture IDs: from alt text, else from the comment written on that picture (local: also each slide's own identity, for its ID)
+    if (local || slides.some(s => s.pics.length)) {
       try {
         const rep = applyComments(slides, await fetchComments(url));
         if (rep.mismatch) log('The comments service saw a different number of slides than the PowerPoint export, so comments were not used. Read the deck again in a minute.', 'warn');
@@ -6393,7 +6653,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (!/^\d{12}$/.test(sid || '')) throw new Error('No 12-digit metasession_id found on the title slide.');
     const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
-    if (!dry) { RUN.sid = sid; runSave(sid, { deck: url, title: String(admin.metasession_title || '').trim() || pl.title || '', deckName: slides.title || '', outcome: 'running', cleared: false }); watchGraphics(slides.title || '', sid).catch(() => {}); }  // alongside the run, never holding it up
+    const needIds = local ? localWants(slides, pl, meta) : null;
+    if (local && !needIds) return;
+    if (!dry && !local) { RUN.sid = sid; runSave(sid, { deck: url, title: String(admin.metasession_title || '').trim() || pl.title || '', deckName: slides.title || '', outcome: 'running', cleared: false }); watchGraphics(slides.title || '', sid).catch(() => {}); }  // alongside the run, never holding it up
     // the deck against the MMT tool's rules, before anything changes
     deckMoveSections = /full\s*curriculum/i.test(String(admin.course_type || admin.metasession_type || admin.session_type || '')) ? new Set(pl.sections.map(s => s.sectionId)) : null;
     deckUpdateSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.update).flatMap(i => i.slides));
@@ -6571,12 +6833,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         else { log(`The Questions tool will ask for this session's tag (the deck's name, “${esc(slides.title || '')}”), and it isn't in the sessions sheet (Sessions' Statuses). Rename the deck to the session's tag exactly, then read the deck again.`, 'err'); blocked.push('session tag not in the sessions sheet'); }
       }
       if (missing.length) wr('', `Picture IDs the Nagwa library lookup didn't find: ${missing.join(', ')}`, 'Check each ID (they are used anyway, but may come out wrong).');
-      if (missing.length) log(`The library lookup didn't find these IDs: ${missing.join(', ')}. They are used anyway: each is placed directly while building, or, if the Session tool refuses it, sent to Graphic as a placeholder linked to that picture (the log says which).`, 'warn');
+      if (missing.length) log(`The library lookup didn't find these IDs: ${missing.join(', ')}. ${local ? 'They are tried directly now; if one can\'t be read, the run stops before anything is changed.' : 'They are used anyway: each is placed directly while building, or, if the Session tool refuses it, sent to Graphic as a placeholder linked to that picture (the log says which).'}`, 'warn');
       if (pl.noSource.length) {
         for (const n of new Set(pl.noSource)) wr(String(n).replace(/\D+/g, '') || n, 'A picture has no ID or link (not in its alt text, not in a comment on it)', 'Write the Pictogram ID, Image ID or link in the picture’s alt text.');
         log(`These slides have a picture with no ID or link, neither in its alt text nor in a comment on that picture: ${[...new Set(pl.noSource)].join(', ')}. Write “Graphics: &lt;ID or link&gt;” in each picture's alt text, then read the deck again.`, 'err');
         blocked.push('images without a source');
       }
+    }
+    if (local) {
+      const gfx = [...new Set([...slideImgs.filter(x => x.b.source && x.b.source.kind === 'link').map(x => x.s.n), ...newQs.filter(q => q.toGraphic).map(q => q.n)])].sort((a, b) => a - b);
+      const why = [gfx.length && `pictures for the graphics team (slide${gfx.length > 1 ? 's' : ''} ${gfx.join(', ')})`, temp.size && `questions from sections outside this session (${oldQs.filter(q => temp.has(q.source)).map(q => `${q.id} on slide ${q.n}`).join(', ')})`].filter(Boolean);
+      if (why.length) { localRefuse(why); showReport(sid); return; }
     }
     if (dry) {
       if (moves.length) {
@@ -6638,7 +6905,15 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const badVoice = qs.filter(q => (q.audios || []).some(a => a.errors.length));
     if (badVoice.length) log(`A voice in the audio_script of ${badVoice.map(q => `${esc(q.tmp || q.id)} (slide ${q.n})`).join(', ')} is not one of the Questions tool's voices (see above). Fix it, then read the deck again.`, 'err');
     if (blocked.length || termBlock || newQs.some(q => q.images) || badVoice.length) { showReport(sid); return; }
-    if (!await checkpoint('read the deck and checked the plan (nothing changed yet).',
+    const localRun = local ? { helper, sid, deckId: deckIdOf(url), slides, pl, meta, want: needIds, qs, sl, moving } : null;
+    if (local) {
+      // the whole XML once, with stand-ins for the IDs: what the quality team's builder refuses is known before anything is sent
+      if (!await localPictures(sl)) { showReport(sid); return; }
+      localRun.xml = await localTrial(localRun);
+      if (!localRun.xml) { showReport(sid); return; }
+    }
+    if (local ? (newQs.length + updQs.length + moves.length) && !await checkpoint('read the deck and checked the plan (nothing changed yet).',
+      'the question steps in QMS (listed above), one at a time; then the package is made on this PC.', 'start', 'Nothing was changed.') : !await checkpoint('read the deck and checked the plan (nothing changed yet).',
       `open session ${sid} and check that it is empty, then ${newQs.length ? `prepare the ${newQs.length} new question(s) in the Questions tool` : 'build the session'}.`,
       'start', 'Nothing was changed.')) return;
     const pendingGraphics = new Set();
@@ -6647,10 +6922,13 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     // The tool's own key names are not documented, so the title is sent under the likely names; unknown keys are ignored by the tool.
     const T = str(admin.metasession_title) || pl.title || '';
     const draftMeta = { ...admin, ...(T ? { metasession_title: T, title: T, sessionTitle: T, session_title: T } : {}) };
-    await api('/new-session/open', { sessionId: sid, metadata: draftMeta });
-    await fillDraftDetails('when opening');
-    let sess = await getSession(sid);
-    if ((sess.items || []).length) {
+    let sess = null;
+    if (!local) {
+      await api('/new-session/open', { sessionId: sid, metadata: draftMeta });
+      await fillDraftDetails('when opening');
+      sess = await getSession(sid);
+    }
+    if (sess && (sess.items || []).length) {
       // Already built (e.g. an earlier run stopped before Export)? Then finish it instead of rebuilding.
       const inSess = new Set(sess.items.filter(x => x.kind !== 'slide').map(x => normQ(x.questionId)));
       const deckQs = qs.filter(q => q.id && !q.blocked).flatMap(q => qEntries(q).map(e => normQ(e.questionId)));
@@ -6801,6 +7079,12 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         moves.forEach(m => { delete movesSent[m.id]; }); saveMoves();
       }, 'Publish the move job in QMS (Update Published Questions), then Retry.');
       log(`${moves.length} question(s) moved: ${moves.map(m => `${m.id} → ${m.to}`).join(', ')}.`, 'ok');
+    }
+
+    if (local) {
+      if (updQs.length && !await updatesPublished(updQs, updJobs)) return;
+      if (newQs.length || updQs.length || moving.size || reused.length) localRun.xml = await localFinal(localRun);
+      return buildHere(localRun);
     }
 
     // sections

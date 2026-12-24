@@ -1,5 +1,5 @@
-// Deck → MT, “Build on this PC”: the panel's side of the helper (tools/deck-to-mt/helper), through the Tampermonkey script. Not used by
-// the panel yet. In the extension (Load unpacked) nobody answers these calls.
+// Deck → MT, “Build on this PC”: the panel's side of the helper (tools/deck-to-mt/helper), through the Tampermonkey script.
+// engine.js uses it. In the extension (Load unpacked) nobody answers these calls.
 //   status() → versions        compileSlide({ id, tex, files: [{ name, bytes }] }) → { ok, pdf, boxes, warnings, ms } | { ok: false, error, log }
 //   photo(pictureId) → { ok, bytes, ext } | { ok: false, error }, a library photo from images.nagwa.com
 //   offPage(boxes) → { letters, text, sides } outside the page      drawQuestion(questionId) → { ok, png, width, height } | { ok: false, error }
@@ -33,11 +33,12 @@
     if (pages !== 1) no(`it has ${pages} pages`);
     if (!letters.length && !pictures) no('it has no text and no picture');
     if (!outside || !Object.keys(SIDES).every(s => num(outside[s]))) no('what is outside it was not measured');
-    let n = 0, text = '', last = null;
+    let n = 0, text = '', last = null, tall = 0;  // tall: the line's tallest letter so far; a space is wider than a third of it
     for (const [c, ...b] of letters) {
       if (b.length !== 4 || !b.every(num)) no('a letter\'s place is missing');
       const [l, bo, r, t] = b; if (l >= -tolerance && bo >= -tolerance && r <= W + tolerance && t <= H + tolerance) { last = null; continue; }
-      const newWord = text && (!last || bo > last[3] || t < last[1] || l < last[0] || l - last[2] > (t - bo) * 0.2);
+      const newLine = !last || bo > last[3] || t < last[1] || l < last[0]; tall = newLine ? t - bo : Math.max(tall, t - bo);
+      const newWord = text && (newLine || l - last[2] > tall * 0.35);
       n++; if (text.length <= 80) text += (newWord ? ' ' : '') + c; last = b;
     }
     return { letters: n, text: text.length > 80 ? text.slice(0, 80) + '…' : text, sides: Object.keys(SIDES).filter(s => outside[s] > SIDES[s]) };
