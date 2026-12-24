@@ -32,7 +32,7 @@ Each slide has an ID, and the IDs are kept in the browser of whoever built the s
 - **2 to 5 decks:** **Batch** → paste the links → **Check all** → **Build all on this PC** → look through the PDFs → **Save all**.
 - If it asks to take new IDs, check the number first. They can't be given back.
 - **To correct a slide,** press **Edit slides** after the build, change it and press **Save & compile**. When you close the window, the package and the tutors' PDF are made again. Then correct the deck too: the window lists what you changed. Your edits are kept only in your browser, so a colleague who builds the same deck doesn't have them.
-- **To correct a question,** change the deck and build again.
+- **To correct a question,** pick it in the same window, change it and press **Save**. Sign in to QMS in the same Chrome. Then press **Send to QMS** and **Publish for me** on top. It changes the question in every session that uses it. The package and the tutors' PDF can't be saved until it is published, or until you press **Drop**.
 
 ## If something is wrong
 

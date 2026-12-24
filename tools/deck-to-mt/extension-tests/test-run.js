@@ -356,6 +356,8 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
     if (process.env.CONTINUE && stopped && !continued && !q('#d2m-build').disabled) { continued = calls.length;
       // DECK_LATER=<deck> (v1.37.4): the writer changed the deck after the build; its new01 was the name of a question an earlier run already created (its ID is in the deck)
       if (process.env.DECK_LATER) { deckBytes = laterBytes; w.localStorage.setItem(`d2m-ids:${SID}:1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx`, JSON.stringify({ new01: { id: '777788889999', jobId: 'oldjob', at: 'then' } })); }
+      // PC_FIX=1 (v1.46.0): the updated question was edited again in a build on this PC, and that edit was published
+      if (process.env.PC_FIX) { const f = {}; for (const [id, c] of Object.entries(QCONTENT)) { const now = JSON.parse(JSON.stringify(c)); now.parts[0].stem = '<p>Edited on this PC</p>'; f[id] = { state: 'done', at: 5, before: c, content: now, oldJobs: [] }; QCONTENT[id] = now; } if (!Object.keys(f).length) { failed = 'no update was published'; break; } w.localStorage.setItem('d2m-pc-fixes:' + SID, JSON.stringify(f)); }
       q('#d2m-continue').click(); await new Promise(r => realSetTimeout(r, 20));
       const pick = [...root().querySelectorAll('#d2m-actions button')].find(b => text(b) === `Continue ${SID}`); if (!pick) { failed = 'Continue… listed no session'; break; } pick.click(); lastActivity = Date.now(); continue; }
     // GRAPHIC=1: each time the run ends waiting for Graphic, press Continue… and pick the session (twice: pending, then filled)
@@ -575,7 +577,8 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
       : pubAsks > 1 ? `asked ${pubAsks} times to publish the same update job`
       : tabs > (userscript ? 1 : 0) ? `opened the update job in QMS ${tabs} time(s)`
       : notes > (userscript ? 0 : 1) ? `told ${notes} times to publish the same update job`
-      : !log.some(l => /already published in QMS/.test(l)) ? 'the log does not say the updates are already published' : '';
+      : !log.some(l => /already published in QMS/.test(l)) ? 'the log does not say the updates are already published'
+      : process.env.PC_FIX && !log.some(l => /edited in Build on this PC/.test(l)) ? 'the log does not say that the session may still have the old words' : '';
     console.log(updIssue ? `FAIL continue after updates: ${updIssue}` : 'PASS continue after updates: already-published updates are neither sent nor published again');
   }
   // v1.37.4 (EG G9 T2 S03): MMT stopped at question_status: update / temporary IDs, so the section rules never ran and the check said PASSED

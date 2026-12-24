@@ -47,6 +47,16 @@
   // One question as in the tutors' PDF. The helper says which files the page asks for; they are fetched and it is asked again.
   // question: the words the page has, as the Session tool gave them (null when they can't be read)
   const wordsIn = html => { try { return JSON.parse(/const QUESTION\s*=\s*(\{[^\n]*\})\s*;?\s*(?:\n|<\/script>)/.exec(html)[1]); } catch (e) { return null; } };
+  // The Session tool keeps a question's page for a while, so after a publish it still has the old words (seen for minutes, 2026-12-24). The page is
+  // only the question's text and the question engine: QMS's words are put in our copy of it. Not when they have other pictures or sounds: the page
+  // knows only its own files, so it is left as it is, and the difference is noticed by the caller.
+  const files = o => [...new Set(JSON.stringify(o).match(/[\w%.-]+\.(?:png|jpe?g|gif|svg|webp|mp3|wav|ogg|m4a|mp4|webm)\b/gi) || [])].sort().join('|');
+  const sorted = o => JSON.stringify(o, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => p < q ? -1 : 1)) : x));
+  function withWords(html, content, part) {
+    const q = wordsIn(html), p = content && content.parts && content.parts[part - 1]; if (!p || !q || !q.content || (q.content.parts || []).length !== 1) return html;
+    const now = { ...content, parts: [{ ...p, n: 1 }] }; if (sorted(now) === sorted(q.content) || files(now) !== files(q.content)) return html;
+    return html.replace(/(const QUESTION\s*=\s*)\{[^\n]*\}(\s*;?\s*(?:\n|<\/script>))/, (m, a, z) => a + JSON.stringify({ ...q, content: now }).replace(/</g, '\\u003c') + z);
+  }
   const engine = new Map();  // the question engine's own files, the same for every question: downloaded once
   async function questionFile(url) {
     if (engine.has(url)) return engine.get(url);
@@ -54,11 +64,12 @@
     if (/\/nagwa-questions-engine\/assets\//.test(url)) { engine.set(url, p); p.catch(() => engine.delete(url)); }
     return p;
   }
-  async function drawQuestion(questionId) {
+  // content: the question's words in QMS, all its parts; part: the one to draw
+  async function drawQuestion(questionId, content, part = 1) {
     const say = why => ({ ok: false, error: `Question ${questionId}: ${why}` });
     if (!/^\d{12}(\.\d{1,2})?$/.test(questionId || '')) return say('not a question ID');
     try {
-      const at = `/session-authoring-tool/api/questions/${questionId}/preview`, r = await fetch(at, { credentials: 'same-origin', cache: 'no-store' }), html = r.ok ? await r.text() : '';
+      const at = `/session-authoring-tool/api/questions/${questionId}/preview`, r = await fetch(at, { credentials: 'same-origin', cache: 'no-store' }), html = r.ok ? withWords(await r.text(), content, part) : '';
       if (!r.ok || !/const QUESTION\s*=/.test(html)) return say(r.ok ? 'the Session tool did not show it (are you signed in?)' : `the Session tool answered HTTP ${r.status}`);
       const url = location.origin + at, page = { url, type: 'text/html', b64: toB64(new TextEncoder().encode(html)) }; let more = [], a;
       for (let round = 0; round < 4; round++) {
@@ -71,5 +82,9 @@
     } catch (e) { return say(String((e && e.message) || e)); }
   }
 
-  window.D2MLocal = { status, photo, compileSlide, offPage, drawQuestion };
+  // the page a question would be drawn from ('': it can't be read), and its words (null), without drawing it
+  const questionPage = async (questionId, content, part = 1) => { const r = await fetch(`/session-authoring-tool/api/questions/${questionId}/preview`, { credentials: 'same-origin', cache: 'no-store' }); return r.ok ? withWords(await r.text(), content, part) : ''; };
+  const shownQuestion = async (...a) => wordsIn(await questionPage(...a));
+
+  window.D2MLocal = { status, photo, compileSlide, offPage, drawQuestion, questionPage, shownQuestion };
 })();

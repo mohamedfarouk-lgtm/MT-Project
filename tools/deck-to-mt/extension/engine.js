@@ -165,6 +165,9 @@
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
  * v1.43.2: the warning about another Session tool release comes only when code the editing window uses has changed, or it can't be checked
+ * v1.46.0: Build on this PC: a question's words, answers and type edited after the build, sent to QMS as an update and published, with your
+ *   OK; no draft in the Session tool is needed. The package and the tutors' PDF can't be saved until it is published, then they are made again.
+ *   Questions are drawn with QMS's words also while the Session tool still keeps their old page (seen for minutes after a publish).
  * v1.45.0: the slides of a build on this PC are looked at and edited in Check & edit slides, from the panel and from a batch row, and the
  *       files are made again (pcSlides, pcDesk). Edits are kept in this browser; the deck and the Session tool are not changed.
  * v1.44.0: Build all on this PC: 2 to 5 decks at once on the Batch page, without the Session tool's build or Export: one OK for all
@@ -287,7 +290,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.45.0';
+  const VERSION = 'v1.46.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -2484,7 +2487,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     try { r = await fetch(JET + '/qms/jobs/update', { method: 'POST', credentials: 'include', body: fd }); }
     catch (e) { throw new Error(`the move was sent but no answer came back (${e.message}), so the job may or may not be in QMS. Look at QMS → Update Published Questions before doing anything else.`); }
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(`the move tool refused the move: ${j.error || 'HTTP ' + r.status}`), { notPosted: true });
+    if (!r.ok) throw Object.assign(new Error(`the move tool refused the move: ${j.error || 'HTTP ' + r.status}`), { notPosted: true, status: r.status });
     if (!j.job_id) throw new Error('the move was sent, but no QMS job ID came back. Look at QMS → Update Published Questions before doing anything else.');
     return j.job_id;
   }
@@ -2700,7 +2703,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // which answers from the person's own signed-in tools. No keys. A call with no signed-in route is "not checked".
   // v1.42.1 Build on this PC: QMS's answer about a question is kept for the build, so the deck check, the trial XML and the package's check
   // don't each ask again (41 questions were 310 calls, one after another). null: always ask. Emptied after the question steps.
-  let keptQuestions = null;
+  let keptQuestions = null, keptAt = 0;
   function parentQuestion(id) {
     const ask = () => api(`/fetch-parent-question/${id}`, undefined, QAT);
     if (!keptQuestions) return ask();
@@ -3292,26 +3295,33 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 #d2m-rv .q-see{flex:1 1 360px;min-width:300px}#d2m-rv .q-see iframe{width:100%;height:460px;border:1px solid var(--line);border-radius:8px;background:#fff}#d2m-rv #q-problems:empty{display:none}`;
   const ROLE = r => ({ example: 'Example', interactive_example: 'Interactive Example', practice: 'Practice', checkpoint: 'Checkpoint' })[String(r || '').toLowerCase()] || 'Question';
   const FIX_LABEL = f => !f ? '' : f.inTool && f.state !== 'done' ? 'Edited in the Session tool' : ({ saved: 'Edited, not sent', sent: 'Not published yet', live: 'Not in the session yet', done: 'In the session' })[f.state] || '';
+  // Where the question form and its bar read, keep and send an edit: the Session tool's own question update (here), or a build on this PC (pcStore)
+  const sessionStore = sid => ({
+    sid, all: () => fixes(sid), load: qid => loadQuestion(sid, qid), save: (qid, content, sha) => saveFix(sid, qid, content, sha), discard: qid => discardFix(sid, qid), drop: qid => dropFix(sid, qid),
+    send: ids => sendFixes(sid, ids), finish: () => finishFixes(sid), others: () => othersPending(sid).catch(() => []), src: (qid, n) => `${SAT}${updUrl(sid, qid)}/assets/${encodeURIComponent(n)}`, canPublish, say: t => t,
+  });
   const typeName = t => (window.D2M_QUESTION && window.D2M_QUESTION.NAMES[t]) || t || '';
   const JOB_URL = j => `https://qms.nagwa.com/questions/update/questions/${j}`;
   // the bar above the slides: send, publish, bring into the session, and what to correct in the deck
-  function fixBar(sid, bar, changed) {
+  function fixBar(store, bar, changed) {
+    const auto = () => store.canPublish() && !(store.deckList && (BATCH.building || BATCH_FRAME));  // Tampermonkey publishes one job at a time, and a deck of the batch may be at it
     let note = '', bad = false, mode = '', others = [];
     const mono = l => l.map(q => `<span class="mono">${esc(q)}</span>`).join(', '), many = (n, w) => `${n} ${w}${n === 1 ? '' : /x$/.test(w) ? 'es' : 's'}`;
-    const say = (t, b = false) => { note = t; bad = b; };
+    const S = store.say, say = (t, b = false) => { note = S(t); bad = b; };
     const why = l => l.map(x => `Question ${x.qid}: ${x.why || x.error}`).join('\n');
-    const run = async (text, fn) => { mode = 'busy'; REVIEW.busy = true; say(text); draw(); try { await fn(); } catch (e) { say(e.message, true); } mode = ''; REVIEW.busy = false; draw(); changed(); };
-    const finish = async () => { say('Checking QMS, then bringing the fix into the session. After Publish this can take a few minutes…'); draw(); const r = await finishFixes(sid); if (r.left.length) say(why(r.left), true); else say(`${many(r.done.length, 'fix')} published and in the session.`); };
+    const run = async (text, fn) => { if (store.busy && store.busy()) { say('The files are being made: wait until they are ready.', true); return draw(); } mode = 'busy'; REVIEW.busy = true; say(text); draw(); try { await fn(); } catch (e) { say(e.message, true); } mode = ''; REVIEW.busy = false; draw(); changed(); };
+    const finish = async () => { say('Checking QMS, then bringing the fix into the session. After Publish this can take a few minutes…'); draw(); const r = await store.finish(); if (r.left.length) say(why(r.left), true); else say(`${many(r.done.length, 'fix')} published and in the session.`); };
     function draw() {
-      const all = Object.entries(fixes(sid)), saved = all.filter(([, f]) => f.state === 'saved' && !f.inTool), wait = all.filter(([, f]) => f.state !== 'done' && (f.inTool || f.state !== 'saved'));
-      const jobs = [...new Set(wait.map(([, f]) => f.state === 'sent' && f.jobId).filter(Boolean))], shown = all.filter(([, f]) => f.state !== 'saved' && f.before && f.content), older = [...new Set(all.flatMap(([, f]) => f.state === 'done' ? [] : f.oldJobs || []))];
+      const all = Object.entries(store.all()), saved = all.filter(([, f]) => f.state === 'saved' && !f.inTool), wait = all.filter(([, f]) => f.state !== 'done' && (f.inTool || f.state !== 'saved'));
+      const jobs = [...new Set(wait.map(([, f]) => f.state === 'sent' && f.jobId).filter(Boolean))], lost = all.filter(([, f]) => f.state === 'sending').map(([q]) => q), shown = store.deckList ? [] : all.filter(([, f]) => f.state !== 'saved' && f.before && f.content), older = [...new Set(all.flatMap(([, f]) => f.state === 'done' ? [] : f.oldJobs || []))];
       bar.hidden = !all.length && !note;
       bar.innerHTML = (note ? `<div class="${bad ? 'bad' : ''}" id="qf-msg" style="white-space:pre-wrap">${esc(note)}</div>` : '') + (mode === 'busy' ? '' : mode === 'ask'
         ? `<div>Send ${many(saved.length, 'question update')} to QMS (${mono(saved.map(([q]) => q))})? Once published, ${saved.length === 1 ? 'it replaces the question' : 'they replace the questions'} in every session that uses ${saved.length === 1 ? 'it' : 'them'}.${others.length ? ` Also waiting in the Session tool, edited elsewhere and not sent now: ${mono(others)}.` : ''}</div><div class="row"><button class="go" id="qf-yes">Send to QMS</button><button id="qf-no">Not now</button></div>`
-        : (saved.length ? `<div class="row"><button class="go" id="qf-send">Send ${many(saved.length, 'fix')} to QMS</button><span>${mono(saved.map(([q]) => q))}: edited, not sent. Export waits for ${saved.length === 1 ? 'it' : 'them'}.</span></div>` : '')
-        + (wait.length ? `<div class="row"><span>${mono(wait.map(([q]) => q))}: ${wait.every(([, f]) => f.inTool) ? 'edited in the Session tool. Send and publish it there' : wait.every(([, f]) => f.state === 'live') ? 'published, not in the session yet' : 'sent to QMS, not published yet'}. Export waits for ${wait.length === 1 ? 'it' : 'them'}.</span>${canPublish() && jobs.length ? '<button class="go" id="qf-auto">Publish for me</button>' : ''}${jobs.length ? `<button id="qf-open">Open the update job${jobs.length > 1 ? 's' : ''} in QMS</button>` : ''}<button id="qf-did"${canPublish() && jobs.length ? '' : ' class="go"'}>${wait.every(([, f]) => f.state === 'live') ? 'Bring into the session' : 'I published it'}</button></div>` : '')
+        : (saved.length ? `<div class="row"><button class="go" id="qf-send">Send ${many(saved.length, 'fix')} to QMS</button><span>${mono(saved.map(([q]) => q))}: ${S(`edited, not sent. Export waits for ${saved.length === 1 ? 'it' : 'them'}.`)}</span></div>` : '')
+        + (wait.length ? `<div class="row"><span>${mono(wait.map(([q]) => q))}: ${wait.every(([, f]) => f.inTool) ? 'edited in the Session tool. Send and publish it there' : wait.every(([, f]) => f.state === 'live') ? S('published, not in the session yet') : 'sent to QMS, not published yet'}. ${S(`Export waits for ${wait.length === 1 ? 'it' : 'them'}.`)}</span>${auto() && jobs.length ? '<button class="go" id="qf-auto">Publish for me</button>' : ''}${jobs.length ? `<button id="qf-open">Open the update job${jobs.length > 1 ? 's' : ''} in QMS</button>` : ''}<button id="qf-did"${auto() && jobs.length ? '' : ' class="go"'}>${wait.every(([, f]) => f.state === 'live') ? S('Bring into the session') : 'I published it'}</button></div>` : '')
+        + (lost.length ? `<div class="row"><span class="bad">${mono(lost)}: sent, but no answer came back. Look in QMS → Update Published Questions. If the update is there, publish it, then press “I published it”.</span><button id="qf-lost">It is not there</button></div>` : '')
         + (all.some(([, f]) => f.damage) ? `<div class="row"><button id="qf-looked">I checked the session, it is right</button></div>` : '')
-        + (all.some(([, f]) => f.state !== 'done') ? `<div class="row">${all.filter(([, f]) => f.state !== 'done').map(([q]) => `<button data-drop="${esc(q)}" title="Export no longer waits for this fix">Drop ${esc(q)}</button>`).join('')}</div>` : '')
+        + (all.some(([, f]) => f.state !== 'done') ? `<div class="row">${all.filter(([, f]) => f.state !== 'done').map(([q]) => `<button data-drop="${esc(q)}" title="${S('Export no longer waits for this fix')}">Drop ${esc(q)}</button>`).join('')}</div>` : '')
         + (older.length ? `<div class="bad">Don’t publish update job ${older.map(esc).join(', ')}: a later fix replaces it.</div>` : '')
         + (shown.length ? `<details id="qf-deck"><summary>Correct the deck too (${shown.length})</summary><div>If the deck is not corrected, building it again can bring the old text back.</div><pre style="white-space:pre-wrap;margin:6px 0;font:inherit"></pre><button id="qf-copy">Copy for the deck</button></details>` : ''));
       const on = (id, f) => { const b = bar.querySelector(id); if (b) b.onclick = f; };
@@ -3320,26 +3330,28 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         bar.querySelector('#qf-deck pre').textContent = t;
         on('#qf-copy', e => navigator.clipboard.writeText(t).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed: select the text'; }));
       }
-      on('#qf-send', async () => { say(''); others = await othersPending(sid).catch(() => []); mode = 'ask'; draw(); });
+      on('#qf-send', async () => { say(''); others = await store.others(); mode = 'ask'; draw(); });
       on('#qf-looked', () => run('Checking QMS…', async () => { for (const [q, f] of all) if (f.damage) looked(sid, q); await finish(); }));
       bar.querySelectorAll('[data-drop]').forEach(b => { b.onclick = () => {
-        const id = b.dataset.drop, f = fixes(sid)[id]; if (!f) return draw();
+        const id = b.dataset.drop, f = store.all()[id]; if (!f) return draw();
         const t = f.inTool ? 'If you edited it in the Session tool, that edit stays there.' : f.state === 'saved' ? 'Your edit is removed, and the question stays as QMS has it.' : f.state === 'live' ? 'It is already published in QMS, but this session may not have it.' : `Don’t publish update job ${f.jobId || ''} in QMS: it would still change the question.`;
-        if (confirm(`Drop the fix of question ${id}? Export no longer waits for it. ${t}`)) run('Dropping the fix…', async () => { await dropFix(sid, id); say(''); });
+        if (confirm(S(`Drop the fix of question ${id}? Export no longer waits for it. ${t}`))) run('Dropping the fix…', async () => { await store.drop(id); say(''); });
       }; });
       on('#qf-no', () => { mode = ''; draw(); });
       on('#qf-yes', () => run('Sending to QMS…', async () => {
-        const r = await sendFixes(sid, saved.map(([q]) => q));
+        const r = await store.send(saved.map(([q]) => q));
         if (r.failed.length) say(`QMS did not take ${many(r.failed.length, 'fix')}; the edit is kept.\n${why(r.failed)}`, true); else say(`${many(r.sent.length, 'fix')} sent to QMS. Publish now.`);
       }));
       on('#qf-open', () => jobs.forEach(j => window.open(JOB_URL(j), '_blank')));
       on('#qf-auto', () => run('Publishing in QMS…', async () => {
         for (const j of jobs) {
+          if (store.beforePublish) await store.beforePublish(wait.filter(([, f]) => f.jobId === j).map(([q]) => q));
           const r = await critical(() => qmsPublish(j, wait.filter(([, f]) => f.jobId === j).map(([q]) => q)));
           if (!r.ok) throw new Error(`Publishing update job ${j} did not work: ${r.error} Publish it yourself in QMS, then press “I published it”.`);
         }
         await finish();
       }));
+      on('#qf-lost', () => { lost.forEach(store.lost); say(''); changed(); draw(); });
       on('#qf-did', () => run('Checking QMS…', finish));
     }
     draw();
@@ -3347,22 +3359,23 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   // One question: its texts typed in place, or, for another type, that type's boxes. Saved in the Session tool; sent from the bar.
   async function questionEditor(ctx) {
-    const { sid, qid, sess, changed } = ctx, Q = window.D2M_QUESTION, el = REVIEW.el, ed = el.querySelector('#rv-ed'), turn = REVIEW.turn;
+    const { store, qid, sess, changed } = ctx, sid = store.sid, Q = window.D2M_QUESTION, el = REVIEW.el, ed = el.querySelector('#rv-ed'), turn = REVIEW.turn;
     REVIEW.unsaved = null;
     ed.innerHTML = '<div class="stage"><div class="hint">Loading the question…</div></div>';
     let g = null, why = '';
-    try { g = await loadQuestion(sid, qid); why = Q.cannotEdit(g.content); } catch (e) { why = e.message; }
+    try { g = await store.load(qid); why = Q.cannotEdit(g.content); } catch (e) { why = e.message; }
+    const page = store.page && g ? await store.page(qid, g.originalContent).catch(() => '') : '';
     if (REVIEW.el !== el || REVIEW.turn !== turn) return;  // another one was opened meanwhile
-    const rec = fixes(sid)[qid], see = `<div class="q-see"><div class="lbl">As QMS has it now</div><iframe title="Question ${qid}" src="${SAT}/questions/${qid}/preview?t=${Date.now()}"></iframe></div>`;
+    const rec = store.all()[qid], see = `<div class="q-see"><div class="lbl">As QMS has it now</div><iframe title="Question ${qid}" src="${SAT}/questions/${qid}/preview?t=${Date.now()}"${page ? ` srcdoc="${esc(page).replace(/"/g, '&quot;')}"` : ''}></iframe></div>`;
     if (why) {
-      ed.innerHTML = `<div class="stage"><div class="qform"><div class="err">This question can’t be edited here: ${esc(why)}.</div>${rec && rec.inTool && rec.state !== 'done' ? '<div class="note">Edit it in the Session tool, send it and publish it there. Export waits until the change is in the session.</div><div><button id="q-drop">I didn’t edit it</button></div>' : '<div class="note">Edit it in the Session tool instead (Edit question). Press this first, so Export waits until the change is in the session.</div><div><button class="go" id="q-tool">Edit this one in the Session tool</button></div>'}</div>${see}</div>`;
+      ed.innerHTML = `<div class="stage"><div class="qform"><div class="err">This question can’t be edited here: ${esc(why)}.</div>${store.elsewhere ? `<div class="note">${store.elsewhere}</div>` : rec && rec.inTool && rec.state !== 'done' ? '<div class="note">Edit it in the Session tool, send it and publish it there. Export waits until the change is in the session.</div><div><button id="q-drop">I didn’t edit it</button></div>' : '<div class="note">Edit it in the Session tool instead (Edit question). Press this first, so Export waits until the change is in the session.</div><div><button class="go" id="q-tool">Edit this one in the Session tool</button></div>'}</div>${see}</div>`;
       const t = ed.querySelector('#q-tool'), d = ed.querySelector('#q-drop');
       if (t) t.onclick = () => { setFix(sid, qid, { state: 'saved', inTool: true, before: g && g.originalContent }); changed(); questionEditor(ctx); };
       if (d) d.onclick = () => { setFix(sid, qid, null); changed(); questionEditor(ctx); };
       return;
     }
     let base, forced, pass, st, sha = g.baseSha;
-    const src = n => `${SAT}${updUrl(sid, qid)}/assets/${encodeURIComponent(n)}`;
+    const src = n => store.src(qid, n);
     // the boxes start from what was typed in place so far
     const from = s => s.src || s.p, toBoxes = s => { const now = Q.write(s.p, s.map, s.correct || undefined); if (JSON.stringify(now) !== JSON.stringify(from(s))) s.cache = {}; s.src = now; s.boxes = true; };
     const box = s => s.cache[s.type] || (s.cache[s.type] = (() => {
@@ -3406,15 +3419,15 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     function drawPart(n) { const d = ed.querySelectorAll('.q-part')[n]; d.innerHTML = partHtml(st[n], n); }
     function choose(textIs) {
       q('#q-choose').innerHTML = `<div class="warnline">${esc(textIs)} <button id="q-current">Start from the current text</button> <button id="q-keep">Keep my edit</button></div>`;
-      q('#q-current').onclick = async () => { try { g = await loadQuestion(sid, qid); sha = g.baseSha; start(g.originalContent, g.hasPending); form(); } catch (e) { q('#q-problems').textContent = e.message; } };
-      q('#q-keep').onclick = async () => { try { sha = (await loadQuestion(sid, qid)).baseSha; q('#q-choose').innerHTML = ''; forced = true; again(); await save(); } catch (e) { q('#q-problems').textContent = e.message; } };
+      q('#q-current').onclick = async () => { try { g = await store.load(qid); sha = g.baseSha; start(g.originalContent, g.hasPending); form(); } catch (e) { q('#q-problems').textContent = e.message; } };
+      q('#q-keep').onclick = async () => { try { sha = (await store.load(qid)).baseSha; q('#q-choose').innerHTML = ''; forced = true; again(); await save(); } catch (e) { q('#q-problems').textContent = e.message; } };
     }
     async function save() {
       const c = build(), bad = Q.check(c), b = q('#q-save');
       if (REVIEW.busy) { q('#q-problems').textContent = 'Please wait until QMS is checked (see above), then press Save again.'; return; }
       q('#q-problems').textContent = bad.join('\n'); if (bad.length) return;
       b.classList.add('busy'); b.disabled = true; b.textContent = 'Saving…';
-      try { await saveFix(sid, qid, c, sha); }
+      try { await store.save(qid, c, sha); }
       catch (e) {
         b.classList.remove('busy'); b.textContent = 'Save'; again();
         if (e.payload && e.payload.code === 'QUESTION_CHANGED_IN_QMS') choose('This question changed in QMS after you opened it.'); else q('#q-problems').textContent = `Not saved: ${e.message}`;
@@ -3424,15 +3437,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (REVIEW.el === el && REVIEW.turn === turn) await questionEditor(ctx);
     }
     function form() {
-      const f = fixes(sid)[qid], notes = [];
+      const f = store.all()[qid], notes = [];
       if (g.hasPending && !f) notes.push('An edit made elsewhere is waiting in the Session tool for this question. It is included here, and saving takes it over.');
       if (f && f.state === 'sent') notes.push(`This fix is in update job ${f.jobId}, not published yet. If you edit it again, don’t publish that job.`);
+      if (store.elsewhereSent) { const x = store.elsewhereSent(qid, g.originalContent); if (x) notes.push(`Session ${x.sid} has an edit of this question too, sent to QMS and not published yet${x.jobId ? ` (update job ${x.jobId})` : ''}. Publish or drop that one first.`); }
+      if (f && f.state === 'sending') notes.push('This edit was sent, but no answer came back. Look in QMS → Update Published Questions before you edit it again.');
       if (Q.hasSound(base, g.assets || [])) notes.push('The audio is not changed and may no longer match.');
       ed.innerHTML = `<div class="bar2"><b class="mono">${qid}</b><span class="msg">This changes the question in every session that uses it.</span>${f && f.state === 'saved' ? '<button id="q-drop">Drop my edit</button>' : ''}<button class="go" id="q-save">Save</button></div>
         <div class="stage"><div class="qform"><div id="q-choose"></div><div class="err" id="q-problems"></div>${notes.map(t => `<div class="warnline">${esc(t)}</div>`).join('')}
         ${base.statement ? `<div class="q-passage"><div class="lbl">Passage, for all parts</div><div class="q-field">${text('statement', base.statement)}</div></div>` : ''}${st.map((s, n) => `<div class="q-part">${partHtml(s, n)}</div>`).join('')}</div>${see}</div>`;
       again(); q('#q-save').onclick = save;
-      if (q('#q-drop')) q('#q-drop').onclick = async () => { if (!confirm('Drop your edit of this question? It goes back to what QMS has.')) return; try { await discardFix(sid, qid); changed(); await questionEditor(ctx); } catch (e) { q('#q-problems').textContent = e.message; } };
+      if (q('#q-drop')) q('#q-drop').onclick = async () => { if (!confirm('Drop your edit of this question? It goes back to what QMS has.')) return; try { await store.discard(qid); changed(); await questionEditor(ctx); } catch (e) { q('#q-problems').textContent = e.message; } };
       const at = e => { const d = e.target.closest('.q-part'); return d ? [...ed.querySelectorAll('.q-part')].indexOf(d) : -1; }, body = q('.qform');
       body.addEventListener('input', e => {
         const t = e.target, n = at(e), s = st[n], seg = t.closest('.q-txt');
@@ -3472,14 +3487,14 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
 
   // a slide made on this PC is being saved: its window can't be replaced and no other build starts until it is done
-  const SAVING = 'A slide is being saved: wait until it is done, then press the button again.', pcSaving = () => !!(REVIEW.pc && REVIEW.el && REVIEW.el.inert);
+  const SAVING = 'The editing window is still saving, or waiting for QMS: wait until it is done, then press the button again.', pcSaving = () => !!(REVIEW.pc && REVIEW.el && (REVIEW.el.inert || REVIEW.busy));
   async function openReview(want, onClose, { question, pc, slide } = {}) {
     if (pcSaving()) return log(SAVING, 'warn');
     if (pc && !RUN.active) RUN.stop = false;  // a Stop pressed earlier would refuse the picture look-ups
     const sid = want || reviewSessionId();
     if (!/^\d{12}$/.test(sid)) { log('Open the session in the Session tool first, then press Check & edit slides.', 'warn'); return; }
     if (!ROOT.getElementById('d2m-rv-css')) { const st = document.createElement('style'); st.id = 'd2m-rv-css'; st.textContent = REVIEW_CSS + QUESTION_CSS; ROOT.appendChild(st); }
-    const leave = () => !(REVIEW.unsaved && REVIEW.unsaved()) || confirm(`Your changes to this ${REVIEW.pc ? 'slide' : 'question'} are not saved yet. Leave them?`);
+    const leave = () => !(REVIEW.unsaved && REVIEW.unsaved()) || confirm(`Your changes to this ${REVIEW.pc && !REVIEW.el?.querySelector('#q-save') ? 'slide' : 'question'} are not saved yet. Leave them?`);
     if (REVIEW.el) { if (!leave()) return; REVIEW.el.remove(); }
     REVIEW.unsaved = null; REVIEW.pc = pc || null;
     const el = document.createElement('div'); el.id = 'd2m-rv'; REVIEW.el = el;
@@ -3498,8 +3513,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
     releaseCheck().then(rm => { if (!rm || rm.same || !el.isConnected) return; const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); });
     const bar = document.createElement('div'); bar.id = 'rv-fixbar'; bar.hidden = true; q('.win').insertBefore(bar, q('.main'));
-    q('#rv-close').onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; el.remove(); REVIEW.el = null; REVIEW.pc = null; onClose?.(); };
-    if (pc) return pcList(el, pc, slide, leave);
+    q('#rv-close').onclick = () => { if (el.inert || (pc && REVIEW.busy) || !leave()) return; REVIEW.unsaved = null; el.remove(); REVIEW.el = null; REVIEW.pc = null; onClose?.(); };
+    if (pc) return pcList(el, pc, slide || question, leave);
     let sess;
     try { sess = await getSession(sid); } catch (e) { q('#rv-list').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     if (REVIEW.el !== el) return;  // closed meanwhile
@@ -3507,16 +3522,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const slides = (sess.items || []).filter(x => x.kind === 'slide');
     q('#rv-list').innerHTML = '';
     const pick = (it, open) => { if (!leave()) return; REVIEW.unsaved = null; REVIEW.turn = {}; el.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); open(); };
+    const store = sessionStore(sid);
     // v1.41.0 the questions, where they are in the session; the parts of one question are one entry
     const badges = () => { const f = fixes(sid); el.querySelectorAll('.item.q').forEach(i => { const x = f[i.dataset.id], b = i.querySelector('.badge'); b.textContent = FIX_LABEL(x); b.classList.toggle('done', !!x && x.state === 'done'); }); };
-    const fb = window.D2M_QUESTION ? fixBar(sid, bar, badges) : null;
+    const fb = window.D2M_QUESTION ? fixBar(store, bar, badges) : null;
     const changed = () => { badges(); fb.clear(); };
     const addQuestion = (x, prev) => {
       const qid = String(x.questionId).slice(0, 12); if (!fb || (prev && prev.kind === 'question' && String(prev.questionId).slice(0, 12) === qid && prev.role === x.role)) return;
       const types = [...new Set(refsOf(sess, qid).map(r => typeName(r.questionType)))];
       const it = document.createElement('div'); it.className = 'item q'; it.dataset.id = qid;
       it.innerHTML = `<div class="qbox">${esc(types.join(', ') || 'Question')}</div><div class="cap"><span>Question · ${esc(ROLE(x.role))}</span><span class="mono">${qid}</span></div><span class="badge"></span>`;
-      it.onclick = () => pick(it, () => questionEditor({ sid, qid, sess, changed }));
+      it.onclick = () => pick(it, () => questionEditor({ store, qid, sess, changed }));
       q('#rv-list').appendChild(it);
     };
     const inOrder = sess.items || [];
@@ -3534,23 +3550,33 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     badges();
     if (question) { const it = q(`.item.q[data-id="${String(question).slice(0, 12)}"]`); if (it) { it.click(); it.scrollIntoView?.({ block: 'nearest' }); } else q('#rv-ed').innerHTML = `<div class="stage"><div class="err">Question ${esc(question)} is not in this session any more.</div></div>`; }
   }
-  // the slides of a build on this PC (questions are not edited here yet), and what to correct in the deck
-  function pcList(el, pc, slide, leave) {
-    const q = s => el.querySelector(s), list = q('#rv-list'), bar = q('#rv-fixbar'); list.innerHTML = ''; q('#rv-sidin').hidden = true;
+  // the slides and questions of a build on this PC, and what to correct in the deck
+  function pcList(el, pc, first, leave) {
+    const q = s => el.querySelector(s), list = q('#rv-list'), bar = q('#rv-fixbar'), store = pc.questions; list.innerHTML = ''; q('#rv-sidin').hidden = true;
+    bar.innerHTML = '<div id="pc-fix" hidden></div><div id="pc-list" hidden></div>'; const [fix, deck] = bar.children;
+    const show = () => { bar.hidden = fix.hidden && deck.hidden; }, many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
     pc.list0 = () => {
-      const l = pc.list(), t = l.map(x => `Slide ${x.n}${x.title ? ` (${x.title})` : ''}\n${(x.unused ? `  NOT IN THE FILES: ${x.unused}\n` : '') + (x.changes.map(c => `  ${c[0]} · ${c[1]}\n    was: ${c[2]}\n    now: ${c[3]}`).join('\n') || '  changed')}`).join('\n\n'); bar.hidden = !l.length;
-      bar.innerHTML = `<details id="pc-deck"><summary>Correct the deck too (${l.length} slide${l.length === 1 ? '' : 's'})</summary><div>The deck doesn't have these edits. Only this browser uses them in the next build, until the slide changes in the deck.</div><pre style="white-space:pre-wrap;margin:6px 0;font:inherit"></pre><button id="pc-copy">Copy</button></details>`;
-      bar.querySelector('pre').textContent = t; bar.querySelector('#pc-copy').onclick = e => navigator.clipboard.writeText(t).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed: select the text'; });
-      const all = pc.slides(); list.querySelectorAll('.item').forEach(i => { const x = all.find(y => y.id === i.dataset.id); i.querySelector('.badge').textContent = x.unused ? 'Edit not used' : x.edited ? 'Edited here' : ''; });
+      const l = pc.list(), qs = store.changes(), line = c => `  ${c[0]}${c[1] ? ` · ${c[1]}` : ''}\n    was: ${c[2]}\n    now: ${c[3]}`; deck.hidden = !l.length && !qs.length;
+      const t = [...l.map(x => `Slide ${x.n}${x.title ? ` (${x.title})` : ''}\n${(x.unused ? `  NOT IN THE FILES: ${x.unused}\n` : '') + (x.changes.map(line).join('\n') || '  changed')}`), ...qs.map(x => `Question ${x.id}\n${x.changes.map(c => line([c.where, '', c.from, c.to])).join('\n')}`)].join('\n\n');
+      deck.innerHTML = `<details id="pc-deck"><summary>Correct the deck too (${[l.length && many(l.length, 'slide'), qs.length && many(qs.length, 'question')].filter(Boolean).join(', ')})</summary><div>The deck doesn't have these edits.${l.length ? ' Slides: only this browser uses them in the next build, until the slide changes in the deck.' : ''}${qs.length ? ' Questions: they are changed in QMS, so every build has them.' : ''}</div><pre style="white-space:pre-wrap;margin:6px 0;font:inherit"></pre><button id="pc-copy">Copy</button></details>`;
+      deck.querySelector('pre').textContent = t; deck.querySelector('#pc-copy').onclick = e => navigator.clipboard.writeText(t).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed: select the text'; });
+      const all = pc.slides(), f = store.all(); list.querySelectorAll('.item').forEach(i => {
+        const b = i.querySelector('.badge'); if (i.classList.contains('q')) { b.textContent = store.label(f[i.dataset.id]); b.classList.toggle('done', f[i.dataset.id]?.state === 'done'); return; }
+        const x = all.find(y => y.id === i.dataset.id); b.textContent = x.unused ? 'Edit not used' : x.edited ? 'Edited here' : ''; });
+      show();
     };
+    const fb = fixBar(store, fix, () => pc.list0()), changed = () => { fb.clear(); pc.list0(); };
     if (!pc.slides().some(x => x.png)) list.insertAdjacentHTML('beforeend', `<div style="padding:10px">${OLD_HELPER}</div>`);
-    for (const x of pc.slides()) {
-      const it = document.createElement('div'); it.className = 'item'; it.dataset.id = x.id;
-      it.innerHTML = `<img alt="" loading="lazy"><div class="cap"><span>${x.n}. ${esc(x.title || 'Slide')}</span><span class="mono">${esc(x.id)}</span></div><span class="badge"></span>`; if (x.png) it.querySelector('img').src = x.png;
-      it.onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; REVIEW.turn = {}; list.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); editSlide(pc.sid, x.id, it, pc.meta); };
+    const slides = new Map(pc.slides().map(x => [x.id, x]));
+    for (const p of pc.order()) {
+      const it = document.createElement('div'), x = slides.get(p.id); it.className = p.kind === 'q' ? 'item q' : 'item'; it.dataset.id = p.id;
+      it.innerHTML = p.kind === 'q' ? `<div class="qbox">${esc(p.types.map(typeName).join(', ') || 'Question')}</div><div class="cap"><span>Question · ${esc(ROLE(p.role))}</span><span class="mono">${p.id}</span></div><span class="badge"></span>`
+        : `<img alt="" loading="lazy"><div class="cap"><span>${x.n}. ${esc(x.title || 'Slide')}</span><span class="mono">${esc(x.id)}</span></div><span class="badge"></span>`;
+      if (x && x.png) it.querySelector('img').src = x.png;
+      it.onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; REVIEW.turn = {}; list.querySelectorAll('.item').forEach(i => i.classList.toggle('on', i === it)); if (p.kind === 'q') questionEditor({ store, qid: p.id, sess: pc.refs(), changed }); else editSlide(pc.sid, p.id, it, pc.meta); };
       list.appendChild(it);
     }
-    pc.list0(); const it = slide && list.querySelector(`.item[data-id="${slide}"]`); if (it) { it.click(); it.scrollIntoView?.({ block: 'nearest' }); }
+    pc.list0(); const it = first && list.querySelector(`.item[data-id="${first}"]`); if (it) { it.click(); it.scrollIntoView?.({ block: 'nearest' }); }
   }
   // what the two windows below do differently for a slide of this PC
   const savedNote = () => REVIEW.pc ? (REVIEW.pc.said || '') + ' The package and the tutors\' PDF are made again when you close this window.' : ' If this slide is open in the Session tool\'s editor too, reload that page before saving there, or it will save its older copy.';
@@ -4896,13 +4922,30 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const t0 = Date.now(), made = await attempt('Make the slides', () => localSlides(jobs, Math.max(1, r.helper.slots || 4)), 'The slides that worked are kept: Retry makes only the ones listed. If a slide itself is wrong, stop, fix the deck and build again (the IDs stay the same).');
     ui.progress(0, 0); log(`Slides: ${made.size} of ${jobs.length} made ✓ (${Math.round((Date.now() - t0) / 1000)} s)`, 'ok');
     for (const j of jobs) for (const w of made.get(j.slideId).warnings) log(`Slide ${j.n}: ${esc(w)}`, 'warn');  // also for a slide kept from the last build
-    LOCAL.run = { r, sid, xml, ids, meta, made, root, bases, edited: new Set(sl.filter(s => made.get(ids.slides[s.n]).edit).map(s => ids.slides[s.n])), dirty: false, pages: null };
+    LOCAL.run = { r, sid, xml, ids, meta, made, root, bases, edited: new Set(sl.filter(s => made.get(ids.slides[s.n]).edit).map(s => ids.slides[s.n])), dirty: false, pages: null, changed: new Set(), others: new Set(), at: keptAt };
     window.__d2mPc = pcSlides(LOCAL.run);
     await finishHere(LOCAL.run);
   }
   // from the slides to the files: at the end of a build, and again after slides were edited
   async function finishHere(run) {
-    const { r, sid, xml, ids, made, root } = run, P = window.D2MPackage; run.dirty = false;
+    const { r, sid, ids, made } = run, P = window.D2MPackage; run.dirty = false;
+    // a question edited here that is not published yet: no files, or they would have its old words
+    const asked = Object.keys(pcFixes(sid)).filter(q => r.qs.some(x => String(x.id) === q)), was = pcFixes(sid);
+    if (asked.length) {
+      const left = await pcSettle(sid, asked); asked.filter(q => pcFixes(sid)[q].state === 'done' && was[q].state !== 'done').forEach(q => run.changed.add(q));
+      if (RUN.stop) throw stoppedHere();
+      if (left.length) {
+        tellBatch({ waits: left }); log(`<b>The files are not made yet.</b> ${left.map(l => `Question ${l.qid}: ${esc(l.why)}`).join(' ')} Press <b>Edit slides</b> to send and publish the edit, or to drop it.`, 'warn'); RUN.outcome = 'stopped';
+        $('d2m-actions').innerHTML = ''; $('d2m-actions').append(btn('Preview all slides', () => previewLocal(run)), btn('Edit slides', () => editLocal())); return;
+      }
+    }
+    // the XML names every question's type: made again, with the same IDs, from what QMS has now
+    // (an edit finished in another tab counts too)
+    for (const q of asked) if (pcFixes(sid)[q] && pcFixes(sid)[q].at > run.at) run.others.add(q);
+    run.mark = markOf(run);
+    if (run.changed.size) tellBatch({ published: [...run.changed] });
+    if (run.changed.size || run.others.size) { r.xml = await localFinal(r); run.xml = xmlWithIds(r.xml, localHolds(r.want), ids); run.root = new DOMParser().parseFromString(run.xml, 'application/xml').documentElement; run.changed.clear(); run.others.clear(); }
+    const { xml, root } = run;
     const pack = await P.assemble({ sid, xml, slides: made });
     if (!pack.zip) throw new Error(`The package doesn't fit together: ${pack.problems.join(' ')}`);
     ui.stage('validate'); RUN.what = 'check the package';
@@ -4910,7 +4953,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const count = [...root.getElementsByTagName('worksheet')].reduce((a, w) => a + w.getElementsByTagName('question').length, 0);
     log(`Package: ${root.getElementsByTagName('slide').length} slides, ${count} worksheet questions.`, 'h');
     const url = (data, type) => URL.createObjectURL(new Blob([data], { type })), show = data => window.open(url(data, 'application/pdf'), '_blank'), valid = v && v.status === 'valid';
-    const save = (data, type, name) => { const l = document.createElement('a'), u = url(data, type); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+    const save = (data, type, name) => { if (!window.__d2mPc.fresh()) return window.__d2mPc.renew(); const l = document.createElement('a'), u = url(data, type); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
     // the package can be saved from here on, whatever happens with the tutors' PDF
     const zipButtons = () => [btn('Preview all slides', () => previewLocal(run)), btn('Edit slides', () => editLocal()), ...(valid ? [btn(v.notChecked ? 'Save anyway' : 'Save MT package', () => save(pack.zip, 'application/zip', `${sid}_mt.zip`))] : [])];
     const offer = (more = []) => { const all = [...zipButtons(), ...more], a = $('d2m-actions'); a.innerHTML = ''; if (valid && !v.notChecked) all[2].classList.add('primary'); a.append(...all); };
@@ -4928,6 +4971,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     tellBatch({ tutors: { name: `${sid}_slides_and_questions.pdf`, bytes: tutors } });
     if (run.edited.size) log(`${run.edited.size} slide(s) were edited here, not in the deck: <b>correct the deck too</b> (Edit slides shows the list). Whoever builds this session from the deck on another computer gets it without these edits.`, 'warn');
+    const qs = window.__d2mPc.questions.changes().map(x => x.id); if (qs.length) log(`Question(s) ${qs.join(', ')} were changed in QMS from here: correct the deck too if it has their text (Edit slides shows the list).`, 'warn');
     offer([btn('Preview tutors\' PDF', () => show(tutors)), btn('Save tutors\' PDF', () => save(tutors, 'application/pdf', `${sid}_slides_and_questions.pdf`))]);
     log('The teacher notes are in the tutors\' PDF, not in the package.');
   }
@@ -4979,14 +5023,33 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   const OLD_HELPER = 'The pages can\'t be shown: the helper on this computer is an older one. Install the new one; the files are not affected.';
   const pngUrl = m => m.png ? m.pngUrl ||= URL.createObjectURL(new Blob([m.png], { type: 'image/png' })) : '';
   // a batch row follows its deck: what it does when slides are changed and when the files are made again (kept on the page: it outlives a build)
-  const tellRow = what => { const on = window.__d2mPcOn; if (on && on[what]) on[what](); };
+  const tellRow = (what, of) => { const on = window.__d2mPcOn; if (on && on[what]) on[what](of); };
+  const markOf = run => JSON.stringify(Object.entries(pcFixes(run.sid)).filter(([q]) => run.r.qs.some(x => String(x.id) === q)).map(([q, f]) => [q, f.state, f.at]).sort());
   function pcSlides(run) {
     const { sid, made, ids, r } = run, items = r.sl.map(s => ({ n: s.n, id: ids.slides[s.n] })), opened = new Map(), changesOf = id => made.get(id).unused ? [] : (editsOf(r)[id] || {}).changes || [];
     const order = [...run.root.getElementsByTagName('slide')].map(x => x.getAttribute('slide_id')), urls = new Map();
     items.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    // the files made so far don't have the last edit: they can't be saved any more
+    const stale = what => { run.dirty = true; const L = window.__d2mLocal; if (L) Object.assign(L, { zip: null, tutors: null, checked: null, waits: null }); $('d2m-actions').innerHTML = ''; tellRow('changed', what); };
+    const qsIn = () => [...run.root.querySelectorAll('slide, question')].map(x => ({ x, qid: (x.getAttribute('question_id') || '').slice(0, 12) }));
+    const refOf = ({ x, qid }) => ({ questionId: qid, partNumber: +(x.getAttribute('part_number') || 1), questionType: x.getAttribute('question_type') || '', role: x.getAttribute('slide_role') || 'practice', sourceSectionId: x.closest('section')?.getAttribute('section_id') || '' });
     const pc = {
       sid, meta: run.meta, said: '',
-      saving: () => !!run.saving,
+      questions: pcStore(run, () => stale('question')),
+      // slides and questions where they are in the session; the parts of one question are one entry
+      order: () => qsIn().reduce((out, e) => {
+        if (!e.qid) { const id = e.x.getAttribute('slide_id'); if (items.some(i => i.id === id)) out.push({ kind: 's', id }); return out; }
+        const f = refOf(e), last = out.at(-1); if (last && last.kind === 'q' && last.id === e.qid && last.role === f.role) { if (!last.types.includes(f.questionType)) last.types.push(f.questionType); } else out.push({ kind: 'q', id: e.qid, role: f.role, types: [f.questionType] });
+        return out;
+      }, []),
+      refs: () => ({ questionRefs: Object.fromEntries(qsIn().filter(e => e.qid).map((e, i) => [i, refOf(e)])) }),
+      // questions published since these files were made (from this window, or from another deck's)
+      published: () => [...run.changed], readAt: () => run.at,
+      outdated(qids) { const l = qids.filter(q => pc.questions.mine.has(q)); if (!l.length) return false; l.forEach(q => run.others.add(q)); stale('question'); log(`Question(s) ${l.join(', ')} were changed in QMS from another deck: if this deck has their text, correct it too.`, 'warn'); return true; },
+      // the edits these files were made with are still the ones this browser has (another tab may have made one)
+      fresh: () => run.mark === undefined || run.mark === markOf(run),
+      renew() { if (RUN.active) return; stale('question'); log('A question of this session was edited in another tab since these files were made, so they are made again.', 'warn'); remake(run); },
+      saving: () => !!run.saving || pcSaving(),
       slides: () => items.map(x => ({ ...x, title: made.get(x.id).title, png: pngUrl(made.get(x.id)), edited: run.edited.has(x.id), unused: made.get(x.id).unused })),
       load(id) { const m = made.get(id); opened.set(id, { changes: changesOf(id), names: new Map(m.files.map(f => [f.name, f.pic])) }); return { widgetCanvas: JSON.parse(JSON.stringify(m.canvas)), tex: m.tex, slideRef: { slideTitle: m.title, slideType: m.type } }; },
       page: id => pngUrl(made.get(id)), files: id => made.get(id).files,
@@ -5001,11 +5064,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const deck = was.deck || was, n = items.find(x => x.id === id).n, changes = changesOf(id);
         // the deck's slide again: its LaTeX and its pictures (another picture of the same kind has the same file name)
         const back = tex === deck.tex && used.length === deck.files.length && used.every(f => deck.files.some(d => d.name === f.name && d.pic === f.pic));
-        made.set(id, { ...was, ...done, pngUrl: '', canvas: JSON.parse(JSON.stringify(canvas)), edit: !back, deck, unused: undefined }); run.dirty = true;
+        made.set(id, { ...was, ...done, pngUrl: '', canvas: JSON.parse(JSON.stringify(canvas)), edit: !back, deck, unused: undefined });
         if (back) run.edited.delete(id); else run.edited.add(id);
         const kept = keepEdit(r, id, back ? null : { n, base: run.bases.get(n), body: slideBody(tex), canvas, pics: used.map(f => ({ name: f.name, id: f.pic, kind: f.kind })), changes });
-        const L = window.__d2mLocal; if (L) { Object.assign(L, { zip: null, tutors: null, checked: null }); if (L.notes && !(L.notes = L.notes.filter(x => !x.startsWith(`Slide ${n}: the edit made here`))).length) delete L.notes; }
-        $('d2m-actions').innerHTML = ''; tellRow('changed');
+        stale('slide'); const L = window.__d2mLocal; if (L) { if (L.notes && !(L.notes = L.notes.filter(x => !x.startsWith(`Slide ${n}: the edit made here`))).length) delete L.notes; }
         return (done.warnings.length ? ` ${done.warnings.join(' ')}.` : '') + (kept ? '' : ' This browser is full: the edit is in these files, but the next build of this deck won\'t have it.');
       },
       // a picture is named by its library ID; Undo save takes back what was listed since the slide was opened
@@ -5019,6 +5081,150 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       dirty: () => run.dirty && LOCAL.run === run, remake: () => remake(run), preview: () => previewLocal(run),
     };
     return pc;
+  }
+  /* ---------- questions of a build on this PC (v1.46.0) ----------
+     No draft in the Session tool is needed: the question's published package is sent back with other content, as the deck's updates are.
+     One record per question and session in this browser: saved (not sent) → sending (no answer yet) → sent → live (published, but QMS
+     still gives other tools the old words, or the Session tool's page doesn't have the question's new pictures or sounds) → done. */
+  function pcFixes(sid, save) {
+    const k = `d2m-pc-fixes:${sid}`;
+    if (save) { if (Object.keys(save).length) localStorage.setItem(k, JSON.stringify(save)); else localStorage.removeItem(k); return save; }  // a full storage is an error here too
+    try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function setPcFix(sid, qid, rec) { const f = pcFixes(sid); if (rec) f[qid] = { ...rec, at: Math.max(Date.now(), ((f[qid] || {}).at || 0) + 1) }; else delete f[qid]; pcFixes(sid, f); return rec; }
+  // the published question: its package's files, its JSON and its content
+  async function questionPackage(qid) {
+    const z = await window.JSZip.loadAsync(await (await jetFetch(`/questions/package/${qid}`, { cache: 'no-store' })).arrayBuffer()), names = Object.keys(z.files).filter(n => !z.files[n].dir), jn = names.find(n => n.split('/').pop() === `${qid}.json`);
+    if (!jn) throw new Error(`the package of question ${qid} has no ${qid}.json.`);
+    const data = JSON.parse(await z.file(jn).async('string')), first = Array.isArray(data) ? data[0] : data; if (String(first.question_id) !== String(qid)) throw new Error(`the package of question ${qid} holds question ${first.question_id}.`);
+    return { z, names, jn, data, first };
+  }
+  // what the tutors' PDF reads and draws: QMS's answer, and the Session tool's preview of every part. '' when both have the published words
+  async function behind(qid, content) {
+    const a = await api(`/fetch-parent-question/${qid}`, undefined, QAT), now = (isObj(a && a.data) ? a.data : a || {}).content;
+    if (!now || !window.D2M_QUESTION.same(now, content)) return 'QMS still gives the old words to other tools.';
+    for (let i = 1; i <= now.parts.length; i++) {
+      const got = await window.D2MLocal.shownQuestion(now.parts.length > 1 ? `${qid}.${String(i).padStart(2, '0')}` : qid, now, i);
+      if (!got) return 'the Session tool\'s preview of it could not be read.'; if (!window.D2MTutors.sameQuestion(now, i, got)) return 'the Session tool\'s preview doesn\'t have its new pictures or sound yet.';
+    }
+    return '';
+  }
+  // Update jobs of this question that were sent from here and are not known to be published: [{ jobId, content }]. One of them can still be
+  // published in QMS, also after a later edit
+  const jobsOf = f => !f ? [] : [...new Map([...(f.olds || []), ...(['sent', 'sending'].includes(f.state) ? [{ jobId: f.jobId || '', content: f.content }] : []), ...jobsOf(f.prev)].map(o => [o.jobId + JSON.stringify(o.content), o])).values()];
+  const withJobs = (rec, olds) => ({ ...rec, olds, oldJobs: [...new Set(olds.map(o => o.jobId).filter(Boolean))] });
+  // the edit is given up, or typed back: the question is what QMS has now, and the jobs that are still out are remembered
+  const calm = (f, now) => withJobs({ state: 'done', before: f.before, content: now, base: now }, jobsOf(f).filter(o => !window.D2M_QUESTION.same(o.content, now)));
+  // is QMS's text one this browser knows: the one the edit was made on, or an edit sent from here?
+  const ours = (f, now) => [f.base, f.content, f.prev && f.prev.content, ...jobsOf(f).map(o => o.content)].some(c => c && window.D2M_QUESTION.same(now, c));
+  // QMS's state of these questions, asked once. → [{ qid, why }] for the ones that are not done
+  async function pcSettle(sid, qids) {
+    const left = [];
+    await Promise.all(qids.map(async qid => {
+      const f = pcFixes(sid)[qid], no = why => left.push({ qid, why }); if (!f || (f.state === 'done' && !(f.olds || []).length)) return;
+      if (f.state === 'saved') return no('it was edited here, not sent to QMS yet.');
+      const put = rec => { const n = pcFixes(sid)[qid]; if (n && n.at === f.at) { if (n.state !== rec.state) setPcFix(sid, qid, rec); return true; } no('it was edited again meanwhile.'); return false; };
+      try {
+        const now = (await questionPackage(qid)).first.content;
+        if (f.state === 'done') {
+          const old = f.olds.find(o => window.D2M_QUESTION.same(o.content, now)); if (!old) return;
+          if (put(withJobs({ state: 'saved', content: f.content, before: f.before, base: now }, f.olds.filter(o => o !== old)))) no(`an older update job${old.jobId ? ` (${old.jobId})` : ''} was published after the last edit, so QMS has the older words again. Send the edit again, or drop it to keep what QMS has.`); return;
+        }
+        if (!await fixLive(qid, f.content, f.before)) return no(f.state === 'sending' ? 'QMS doesn\'t have the edit. Look in QMS → Update Published Questions.' : 'its edit was sent to QMS, but is not published yet.');
+        const why = await behind(qid, now); if (put({ ...f, state: why ? 'live' : 'done' }) && why) no(`it is published, but ${why} Wait a minute, then check again.`);
+      } catch (e) { no(`it could not be checked in QMS (${e.message}).`); }
+    }));
+    return left;
+  }
+  // the same question edited in another session of this browser: sent, not published yet (now: QMS's text; when it is that edit, somebody published it)
+  function sentElsewhere(sid, qid, now) {
+    for (let i = 0; i < localStorage.length; i++) { const m = /^d2m-pc-fixes:(\d{12})$/.exec(localStorage.key(i)); if (!m || m[1] === String(sid)) continue; const f = pcFixes(m[1])[qid]; if (f && ['sent', 'sending'].includes(f.state) && !window.D2M_QUESTION.same(f.content, now)) return { sid: m[1], jobId: f.jobId }; }
+    return null;
+  }
+  const PC_LABEL = { saved: 'Edited, not sent', sending: 'No answer from QMS', sent: 'Not published yet', live: 'Published, still being updated', done: 'Edited here' };
+  // stale(): the files made so far are not this session's any more. run.changed: the questions published from here since the files were made;
+  // run.others: the ones changed elsewhere (another deck, another tab)
+  function pcStore(run, stale) {
+    const { sid } = run, Q = window.D2M_QUESTION, all = () => pcFixes(sid), set = (qid, rec) => setPcFix(sid, qid, rec), urls = new Map(), mine = new Set(run.r.qs.map(q => String(q.id)));
+    const ready = () => { if (LOCAL.run !== run) throw new Error('this deck was checked or built again since: close this window, then press Edit slides.'); if (RUN.active) throw new Error('the files are being made: wait until they are ready.'); RUN.stop = false; };
+    const LOOK = 'it was sent, but no answer came back, so it may or may not be in QMS. Look in QMS → Update Published Questions first, then press “I published it” or “It is not there” above.';
+    const finish = async (ids, seconds) => {
+      const was = all(); let left;
+      for (let k = 0; ; k++) { left = await pcSettle(sid, ids); if (k * 5 >= seconds || !left.some(l => ['sending', 'sent', 'live'].includes((all()[l.qid] || {}).state))) break; await sleep(5000); }
+      const done = ids.filter(q => (all()[q] || {}).state === 'done' && (was[q] || {}).state !== 'done'); if (done.length) { done.forEach(q => run.changed.add(q)); stale(); }
+      return { done, left };
+    };
+    const store = {
+      sid, deckList: true, mine,
+      // “As QMS has it now”: the Session tool's page can still have the words of before
+      page: async (qid, now) => now.parts.length === 1 ? window.D2MLocal.questionPage(qid, now) : '',
+      elsewhereSent: (qid, now) => sentElsewhere(sid, qid, now), all: () => Object.fromEntries(Object.entries(all()).filter(([q]) => mine.has(q))), busy: () => RUN.active, label: f => f ? PC_LABEL[f.state] || '' : '', canPublish, others: async () => [],
+      elsewhere: 'Correct it in QMS or in the Session tool, publish it, then build this deck again.',
+      say: t => String(t).replace(/Export waits for (it|them)\./, (m, x) => `The package and the tutors' PDF can't be saved until ${x === 'it' ? 'it is' : 'they are'} published.`).replace('published, not in the session yet', 'published, but not everywhere yet').replace(/^Bring into the session$/, 'Check again')
+        .replace(/Export no longer waits for this fix/, 'The files no longer wait for this edit').replace(/Export no longer waits for it\./, 'The files no longer wait for it.').replace(/ in QMS, but this session may not have it\./, ' in QMS, so the files will have it.')
+        .replace(/^Checking QMS, then bringing the fix into the session\./, 'Checking QMS and the Session tool\'s preview.').replace(/ published and in the session\.$/, ' published. The files are made again when you close this window.').replace(/…$/, '… Keep this window open.'),
+      src: (qid, n) => urls.get(`${qid}/${String(n).split('/').pop()}`) || '',
+      async load(qid) {
+        if (!RUN.active) RUN.stop = false; const p = await questionPackage(qid), now = p.first.content, f = all()[qid];
+        for (const n of p.names) if (n !== p.jn && !urls.has(`${qid}/${n.split('/').pop()}`)) urls.set(`${qid}/${n.split('/').pop()}`, URL.createObjectURL(new Blob([await p.z.file(n).async('uint8array')])));
+        return { content: f && f.state !== 'done' ? f.content : now, originalContent: now, baseSha: JSON.stringify(now), hasPending: !!f && f.state === 'saved', stale: !!f && !['done', 'live'].includes(f.state) && !ours(f, now), assets: p.names.map(n => n.split('/').pop()) };
+      },
+      async save(qid, content, sha) {
+        ready(); const now = (await questionPackage(qid)).first.content; ready();
+        if (!Q.same(now, JSON.parse(sha))) throw Object.assign(new Error('it changed in QMS.'), { payload: { code: 'QUESTION_CHANGED_IN_QMS' } });
+        const old = all()[qid]; if (old && old.state === 'sending') throw new Error(LOOK);
+        const going = !!old && old.state !== 'saved', prev = going ? { ...old, prev: undefined } : old && old.prev;
+        // the published words again: nothing to send
+        const rec = Q.same(content, now) ? (old ? calm(old, now) : null) : withJobs({ state: 'saved', content, before: (old && old.before) || now, base: now, prev }, jobsOf(old));
+        if (rec || old) { set(qid, rec); stale(); } return rec;
+      },
+      discard: qid => store.drop(qid),
+      // the question stays as QMS has it
+      async drop(qid) {
+        ready(); const f = all()[qid]; if (!f) return;
+        if (f.state === 'saved' && !f.prev && !(f.olds || []).length) set(qid, null);
+        else if (f.state === 'saved' && f.prev) set(qid, f.prev);
+        else { const now = (await questionPackage(qid)).first.content; ready(); set(qid, calm(f, now)); (window.D2M_QUESTION.same(now, f.base) ? run.others : run.changed).add(qid); }  // it may be published already: the XML follows QMS, and so do the batch's other decks
+        stale();
+      },
+      lost: qid => { const f = all()[qid]; if (f && f.state === 'sending') set(qid, { ...f, state: 'saved' }); },
+      // One job for each question: a job is published whole. → { sent, failed }. An edit whose answer didn't come back stays "sending":
+      // only the person, who can look in QMS, sends it again
+      async send(ids) {
+        ready(); const out = { sent: [], failed: [] }, recs = all(); let email = '';
+        try {
+          for (const qid of ids.filter(q => recs[q] && recs[q].state === 'saved')) {
+            const f = recs[qid], p = await questionPackage(qid), x = sentElsewhere(sid, qid, p.first.content), no = error => out.failed.push({ qid, error });
+            if (x) { no(`session ${x.sid} has an edit of it too, sent to QMS and not published yet${x.jobId ? ` (update job ${x.jobId})` : ''}. Publish or drop that one first.`); continue; }
+            if (!ours({ ...f, content: null }, p.first.content)) { no('it changed in QMS after your edit. Open the question, check its text and save it again.'); continue; }
+            const zip = new window.JSZip(), section = String(p.first.section_id); p.first.content = f.content; zip.folder(qid); zip.file(`${qid}/${qid}.json`, JSON.stringify(p.data, null, 2));
+            for (const n of p.names) if (n !== p.jn) zip.file(`${qid}/${n.split('/').pop()}`, await p.z.file(n).async('uint8array'));
+            email ||= await jetEmail(); const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }); ready();
+            if ((all()[qid] || {}).at !== f.at) { no('it was edited in another tab meanwhile. Look at it, then send it again.'); continue; }
+            set(qid, { ...f, state: 'sending', jobId: undefined, section });
+            try { const jobId = await critical(() => qsaSend(blob, [qid], email, 'update')); set(qid, { ...all()[qid], state: 'sent', jobId }); out.sent.push(qid); }
+            catch (e) {
+              // the tool said no: nothing is in QMS. A server error (502, 504…) says nothing: the job may be there
+              if (e.notPosted && !(e.status >= 500)) { set(qid, { ...all()[qid], state: 'saved' }); no(e.message.replace(/the move tool/g, 'the update tool').replace(/the move/g, 'the update')); continue; }
+              throw new Error(`Question ${qid}: ${LOOK}`);
+            }
+          }
+        } finally { if (LOCAL.run === run) stale(); }
+        return out;
+      },
+      // just before a job is published: is QMS still as it was when the edit was sent? Else the job would put an old text over a newer one
+      async beforePublish(ids) {
+        ready();
+        for (const qid of ids) {
+          const f = all()[qid], p = await questionPackage(qid), now = p.first.content, moved = String(p.first.section_id) !== String(f.section); if (ours(f, now) && !moved) continue;
+          set(qid, withJobs({ state: 'saved', content: f.content, before: f.before, base: moved && ours(f, now) ? now : f.base }, jobsOf(f))); stale();
+          throw new Error(`Question ${qid} ${ours(f, now) ? 'was moved to another section' : 'changed in QMS'} after your edit was sent, so it was not published. ${ours(f, now) ? 'Send the edit again.' : 'Open the question, check its text and save it again.'}`);
+        }
+      },
+      finish: () => { ready(); return finish(Object.keys(all()).filter(q => mine.has(q)), 180); },
+      changes: () => Object.entries(all()).filter(([q, f]) => mine.has(q) && f.state !== 'saved' && f.before).map(([id, f]) => ({ id, changes: Q.changes(f.before, f.content) })).filter(x => x.changes.length),
+    };
+    return store;
   }
   // The pictures of the slide that is open: the same answers as pictureDesk's. A picture keeps its number; its file ending follows the new picture
   function pcDesk(pc, slideId, g) {
@@ -5063,8 +5269,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // or draws gets one more try, then the reason is shown
   async function remake(run) {
     if (!run || LOCAL.run !== run || RUN.active) return;
+    run.at = Date.now();
     Object.assign(RUN, { active: true, stop: false, critical: 0, what: 'make the files again', lastCall: '', last: Date.now(), outcome: '', dry: false, quiet: true });
-    tellRow('started'); ui.busy(true); ui.stage('slides'); ui.status('running', 'Building'); log(`Making the files again with ${run.edited.size} edited slide(s)…`, 'h');
+    tellRow('started'); ui.busy(true); ui.stage('slides'); ui.status('running', 'Building'); log(`Making the files again${run.edited.size ? ` with ${run.edited.size} edited slide(s)` : ''}…`, 'h');
     try { await finishHere(run); }
     catch (e) { log(esc(e.message), e instanceof Stopped ? 'warn' : 'err'); RUN.outcome = e instanceof Stopped ? 'stopped' : 'error'; if (!(e instanceof Stopped)) console.error(e); run.dirty = true; $('d2m-actions').append(btn('Make the files again', () => remake(run)), btn('Edit slides', () => editLocal())); }
     finally {
@@ -5072,11 +5279,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const o = RUN.outcome || 'done'; if (o === 'done') ui.stage('done'); ui.status(o, { done: 'Done', stopped: 'Stopped', error: 'Error' }[o] || o); tellRow('ended');
     }
   }
-  const editLocal = slide => {
+  const editLocal = (slide, question) => {
     const pc = window.__d2mPc; if (!pc) return;
     if (RUN.active) return log('Wait until the tutors\' PDF is made, or press Stop, then edit the slides.', 'warn');
-    if (REVIEW.el && REVIEW.pc === pc) { if (slide) REVIEW.el.querySelector(`.item[data-id="${slide}"]`)?.click(); return; }
-    openReview(pc.sid, () => { if (pc.dirty()) pc.remake(); }, { pc, slide }).catch(e => log(esc(e.message), 'err'));
+    if (REVIEW.el && REVIEW.pc === pc) { if (slide || question) REVIEW.el.querySelector(`.item[data-id="${slide || question}"]`)?.click(); return; }
+    openReview(pc.sid, () => { if (pc.dirty()) pc.remake(); }, { pc, slide, question }).catch(e => log(esc(e.message), 'err'));
   };
   // the whole session as it is in the files: slides from their pages, questions as drawn for the tutors' PDF
   function previewLocal(run) {
@@ -5084,14 +5291,14 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const { made, r } = run, qs = new Map((run.pages || []).filter(p => p.kind === 'question').map(p => [p.key, p])), num = new Map(r.sl.map(s => [run.ids.slides[s.n], s.n])), pages = [];
     const pic = b => URL.createObjectURL(new Blob([b], { type: 'image/png' }));
     for (const p of run.pages || [...run.root.getElementsByTagName('slide')].map(x => ({ kind: 'slide', id: x.getAttribute('slide_id') }))) {
-      if (p.kind === 'question') { const d = LOCAL.drawn.get(p.key); pages.push({ img: d ? pic(d.png) : '', cap: `${(p.role || 'question').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())} · ${p.label}` }); }
+      if (p.kind === 'question') { const d = LOCAL.drawn.get(p.key); pages.push({ img: d ? pic(d.png) : '', cap: `${(p.role || 'question').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())} · ${p.label}`, editq: p.id }); }
       else if (made.has(p.id)) pages.push({ img: pngUrl(made.get(p.id)), cap: num.has(p.id) ? `Deck slide ${num.get(p.id)}${run.edited.has(p.id) ? ' · edited here' : ''}` : 'Fixed slide', edit: num.has(p.id) ? p.id : '' });
     }
     const doc = w.document; doc.open();
     doc.write(`<!doctype html><meta charset="utf-8"><title>Preview · ${esc(run.meta.title)}</title><style>*{box-sizing:border-box}body{margin:0;background:#525659;font:14px/1.5 system-ui,sans-serif}.bar{position:sticky;top:0;padding:14px 18px;background:#323639;color:#f1f1f1;font-weight:600}.page{width:min(1100px,92vw);margin:22px auto}.page img{display:block;width:100%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.45)}.none{background:#fff;padding:40px;text-align:center}.cap{color:#c9ccd0;font-size:12px;text-align:center;margin-top:6px}.cap button{margin-left:10px;border:0;border-radius:6px;padding:3px 12px;background:#4f46e5;color:#fff;font:600 12px system-ui;cursor:pointer}</style>
-      <div class="bar">${esc(run.meta.title)} · ${pages.length} pages${qs.size ? '' : ' (the questions are shown once the tutors\' PDF is made)'}</div>${pages.map((p, i) => `<div class="page">${p.img ? `<img loading="lazy" alt="" src="${p.img}">` : `<div class="none">${p.edit || p.cap === 'Fixed slide' ? OLD_HELPER : 'Not drawn yet'}</div>`}<div class="cap">${i + 1} · ${esc(p.cap)}${p.edit ? `<button data-edit="${p.edit}">Edit</button>` : ''}</div></div>`).join('')}`);
+      <div class="bar">${esc(run.meta.title)} · ${pages.length} pages${qs.size ? '' : ' (the questions are shown once the tutors\' PDF is made)'}</div>${pages.map((p, i) => `<div class="page">${p.img ? `<img loading="lazy" alt="" src="${p.img}">` : `<div class="none">${p.edit || p.cap === 'Fixed slide' ? OLD_HELPER : 'Not drawn yet'}</div>`}<div class="cap">${i + 1} · ${esc(p.cap)}${p.edit ? `<button data-edit="${p.edit}">Edit</button>` : p.editq ? `<button data-editq="${p.editq}">Edit</button>` : ''}</div></div>`).join('')}`);
     doc.close();
-    doc.addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (!b) return; if (BATCH_FRAME) window.parent.postMessage({ __d2m: 'edit-slide', sid: run.sid, slide: b.dataset.edit }, location.origin); else editLocal(b.dataset.edit); try { (BATCH_FRAME ? window.parent : window).focus(); } catch (e2) { /* the person switches tabs */ } });
+    doc.addEventListener('click', e => { const b = e.target.closest('[data-edit], [data-editq]'); if (!b) return; const { edit, editq } = b.dataset; if (BATCH_FRAME) window.parent.postMessage({ __d2m: edit ? 'edit-slide' : 'edit-question', sid: run.sid, slide: edit, qid: editq }, location.origin); else editLocal(edit, editq); try { (BATCH_FRAME ? window.parent : window).focus(); } catch (e2) { /* the person switches tabs */ } });
   }
   /* the tutors' PDF: the package's own XML and slides, every question drawn by the helper, the notes and labels in one LaTeX job (tutors-pdf.js) */
   async function tutorsPdf(r, xml, ids, made, zipButtons, offer) {
@@ -5119,9 +5326,15 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const queue = left(), failed = [], bar = () => ui.progress(jobs.length - left().length, jobs.length, 'Drawing questions'); bar();
       await Promise.all(Array.from({ length: 4 }, async () => {
         for (let p; !RUN.stop && (p = queue.shift());) {
-          const d = await window.D2MLocal.drawQuestion(p.label); RUN.last = Date.now();
+          let d = await window.D2MLocal.drawQuestion(p.label); RUN.last = Date.now();
+          // other words than this build read: either the Session tool still has the page of before (QMS answers the same as then: drawn with
+          // those words), or the question was changed in QMS meanwhile (said below, nothing is mixed)
+          if (d.ok && d.question && !T.sameQuestion(contents.get(p.id), p.part, d.question)) {
+            const now = await questionPackage(p.id).then(x => x.first.content, () => null);
+            if (now && window.D2M_QUESTION.same(now, contents.get(p.id))) d = await window.D2MLocal.drawQuestion(p.label, contents.get(p.id), p.part);
+          }
           if (!d.ok) failed.push({ n: p.n, why: d.error }); else if (!d.question) failed.push({ n: p.n, why: `Question ${p.label}: its words could not be read from the Session tool` });
-          else if (!T.sameQuestion(contents.get(p.id), p.part, d.question)) failed.push({ n: p.n, why: `Question ${p.label} was changed in QMS during this build, or the Session tool still shows it as it was before. Wait a minute, then Retry; if that doesn't help, stop and build again` });
+          else if (!T.sameQuestion(contents.get(p.id), p.part, d.question)) failed.push({ n: p.n, why: `Question ${p.label} was changed in QMS during this build, or the Session tool doesn't have its new pictures or sound yet. Wait a minute, then Retry; if that doesn't help, stop and build again` });
           else LOCAL.drawn.set(p.key, { words: words(p), png: d.png, width: d.width, height: d.height });
           bar();
         }
@@ -5660,10 +5873,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   const dropFiles = (rows = BATCH.rows) => { const n = notSaved(rows).length; return !n || confirm(`${nFiles(n)} made on this PC ${n === 1 ? 'is' : 'are'} not saved yet. Go on without saving?`); };
   const fileUrl = f => { const u = URL.createObjectURL(new Blob([f.bytes], { type: f.type })); setTimeout(() => URL.revokeObjectURL(u), 10 * 60000); return u; };
   function saveFile(f) {
+    const r = BATCH.rows.find(x => Object.values(x.b?.files || {}).includes(f)), pc = r && pcOf(r.b); if (pc && !pc.fresh()) return pc.renew();
     const a = document.createElement('a'); a.href = fileUrl(f); a.download = f.name; a.click();
     f.saved = true; render();
   }
-  async function saveAll() { for (const f of notSaved(BATCH.rows)) if (!f.unchecked && !f.saved) { saveFile(f); await btWait(400); } }  // Chrome drops downloads that start at the same moment
+  async function saveAll() { for (const f of notSaved(BATCH.rows)) if (!f.unchecked && !f.saved && BATCH.rows.some(r => Object.values(r.b?.files || {}).includes(f))) { saveFile(f); await btWait(400); } }  // Chrome drops downloads that start at the same moment
   function renderFiles() {
     const bar = BATCH.el.querySelector('#bt-files'), list = notSaved(BATCH.rows), n = list.filter(f => !f.unchecked).length, un = list.length - n;
     const text = [n && `${nFiles(n)} made on this PC ${n === 1 ? 'is' : 'are'} not saved yet.`, un && `${un} package${un === 1 ? ' was' : 's were'} not fully checked: save ${un === 1 ? 'it' : 'them'} from the deck itself.`].filter(Boolean).join(' ');
@@ -5749,9 +5963,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       });
     };
     // a finished deck built on this PC: its slides edited here, then its files made again in its frame
-    const editPc = (r, slide) => {
+    const editPc = (r, slide, question) => {
       const pc = pcOf(r.b); if (!pc || r.b.remaking || REVIEW.el) return;
-      openReview(r.sid, () => { pcFree(); if (pc.dirty()) pc.remake(); }, { pc, slide }).catch(e => { log(esc(e.message), 'err'); render(); });
+      openReview(r.sid, () => { pcFree(); const now = pc.published(); for (const q of now) tellQ(r, q); if (pc.dirty()) pc.remake(); if (now.length) BATCH.rows.forEach(followQs); }, { pc, slide, question }).catch(e => { log(esc(e.message), 'err'); render(); });
     };
     // v1.41.0 Edit on a question in a deck's preview (its frame asks): only while that deck waits at Export
     if (BATCH.onAsk) window.removeEventListener('message', BATCH.onAsk);
@@ -5762,6 +5976,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       const r = BATCH.rows.find(x => x.frame && x.frame.contentWindow === e.source);
       if (d.__d2m === 'edit-slide') { if (r && String(r.sid) === String(d.sid) && /^\d{12}$/.test(d.slide)) { if (r.b && REVIEW.el && REVIEW.pc === pcOf(r.b)) REVIEW.el.querySelector(`.item[data-id="${d.slide}"]`)?.click(); else editPc(r, d.slide); } return; }
       if (!r || String(r.sid) !== String(d.sid) || !/^\d{12}$/.test(d.qid)) return;
+      if (pcOf(r.b)) { if (REVIEW.el && REVIEW.pc === pcOf(r.b)) REVIEW.el.querySelector(`.item.q[data-id="${d.qid}"]`)?.click(); else editPc(r, null, d.qid); return; }
       if (REVIEW.el) { if (r.b?.editing) REVIEW.el.querySelector(`.item.q[data-id="${d.qid}"]`)?.click(); return; }
       if (r.b?.state === 'parked' && r.b.type === 'export') editRow(r, d.qid);
     });
@@ -6699,19 +6914,27 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     endDeck(r, { end: 'stopped', status: `Stopped at ${s ? s.step : b.step || (on ? STAGE_NAME(on.dataset.k) : 'start')}`, cls: 'stopped', detail: s ? s.detail : why ? why.text : 'the run ended before Export', reason: s ? s.reason : '' });
   }
   // a build on this PC has ended: its files if there is a package, else why not
-  const finishLocal = r => { endDeck(r, localEnd(r)); watchPc(r); };
+  const finishLocal = r => { endDeck(r, localEnd(r)); watchPc(r); BATCH.rows.forEach(followQs); };
+  // a question published from one deck of the batch: the files of another deck that has it, made before that, are made again
+  // the time is the edit's own, so telling it twice (its window closed, then its files ready) counts once
+  const tellQ = (r, q) => (BATCH.changedQs ||= new Map()).set(q, { at: pcFixes(r.sid)[q]?.at || Date.now(), r });
+  function followQs(r) {
+    const L = localOf(r.b); for (const q of L?.published || []) tellQ(r, q); if (L) L.published = null;
+    const pc = !r.b?.remaking && pcOf(r.b), late = pc ? [...(BATCH.changedQs || [])].filter(([, x]) => x.r !== r && x.at > pc.readAt()).map(([q]) => q) : [];
+    if (late.length && pc.outdated(late)) pc.remake();
+  }
   // the row follows its deck's slides, wherever they are edited (from the row, or in the deck's own panel through Show)
   function watchPc(r) {
     const b = r.b, say = o => { if (r.b === b) { Object.assign(b, o); render(); } }; if (!pcOf(b)) return;
     const on = b.f.contentWindow.__d2mPcOn = {};
-    on.changed = () => say({ files: null, issues: [], status: 'Slides edited', cls: 'wait', detail: 'Its files are made again when the editing window is closed.' });
+    on.changed = what => say({ files: null, issues: [], status: what === 'question' ? 'Question edited' : 'Slides edited', cls: 'wait', detail: 'Its files are made again when the editing window is closed.' });
     on.started = () => { b.previousValidation = b.f.contentWindow.__d2m?.validation; b.stopping = null; say({ files: null, issues: [], remaking: true, status: 'Making the files again', cls: 'run', detail: '' }); };
     on.ended = () => {
       if (r.b !== b) return;
       const o = localEnd(r), n = pcOf(b).slides().filter(x => x.edited).length; b.remaking = false;
       if (o.end === 'stopped') o.detail = o.detail.replace(AGAIN, 'The edits are kept: open Edit slides to correct them, or Re-check and build it again.');
       else if (n) o.detail = `${o.detail} ${n} slide${n === 1 ? ' was' : 's were'} edited here, not in the deck: correct the deck too (the list is in Edit slides).`.trim();
-      say({ ...o, endedAt: Date.now() }); pcFree();
+      say({ ...o, endedAt: Date.now() }); pcFree(); setTimeout(() => BATCH.rows.forEach(followQs), 0);
       const i = BATCH.building || !BATCH.report ? -1 : BATCH.report.rows.findIndex(x => x.session_id === r.sid && x.deck_link === r.url);
       if (i >= 0) { BATCH.report.rows[i] = reportRow(r); try { localStorage.setItem(REPORT_KEY, JSON.stringify(BATCH.report)); } catch (_) { BATCH.unsaved = true; } showBatchReport(true); }
     };
@@ -6736,6 +6959,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         L.from === 'tool' && `Its slide IDs are those of the package in the Session tool${un.length ? `, but slide${un.length > 1 ? 's' : ''} ${un.join(', ')} ${un.length > 1 ? 'were not found there and got new IDs' : 'was not found there and got a new one'}` : ''}.`, ...(L.notes || [])].filter(Boolean).join(' ');
       return { end: 'local', status: part ? 'Package ready, tutors\' PDF missing' : `Built on this PC – package ${full ? 'VALID' : 'not fully checked'}`, cls: part || !full || L.notes ? 'wait' : 'done', detail: notes, validation: L.checked, count: '0', reason: notes };
     }
+    if (!s && L?.waits?.length) return { end: 'stopped', status: 'Question edited, not published yet', cls: 'wait', detail: `${L.waits.map(w => `Question ${w.qid}: ${w.why}`).join(' ')} Its files are made once the edit is published or dropped: open Edit slides.`, reason: 'question edited, not published yet' };
     const on = b.R && b.R.querySelector('#d2m-steps .step.on')?.dataset.k, result = b.f?.contentWindow?.__d2m?.validation;
     const issues = !s && on === 'validate' && result && result !== b.previousValidation && result.status === 'invalid' ? packageIssues(r, result) : [];
     const next = /may (already|or may not) be in QMS/.test(why) ? 'Check that before you build this deck again.' : /can't be built on this PC yet|Re-check|single-deck panel/.test(why) ? '' : s?.detail === 'stopped by you' ? 'The IDs it already has stay the same.' : AGAIN;
@@ -7138,7 +7362,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     deckNewSlides = new Set(pl.items.filter(i => i.kind === 'q' && i.tmp).flatMap(i => i.slides));
     { const asSlide = new Set(pl.items.filter(i => i.kind === 's').map(i => i.n));
       deckLayoutSlides = new Set(slides.filter(x => asSlide.has(x.n) && x.shapes.flat().some(p => /^\s*layout\s*:/im.test(p.text))).map(x => x.n)); }
-    if (local) { keptQuestions = new Map(); await keepQuestions(pl.items); }
+    if (local) { keptAt = Date.now(); keptQuestions = new Map(); await keepQuestions(pl.items); }
     const deckCheck = await validateDeckMmt(slides, sid).catch(e => { log(`The MMT deck check could not run (${esc(e.message)}).`, 'warn'); console.error(e); return null; });
     deckStandIns = new Map(); deckUpdates = new Map();  // for the deck check only: the package after Export is checked against QMS itself
     if (deckCheck) for (const k of ['pptxErrors', 'csvErrors', 'sectionErrors', 'missingQuestionErrors', 'xmlOutputErrors']) for (const e of (deckCheck[k] || [])) if (!/could not (fetch|read|load)|not checked|\bAPI\b|HTTP \d/i.test(e)) wr(slideOf(e), `MMT check: ${e}`);
@@ -8216,7 +8440,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         const pq = await api(`/fetch-parent-question/${q.id}`, undefined, QAT).catch(() => null);
         const j = pq && (isObj(pq.data) ? pq.data : pq);
         // v1.41.0 the type and the answers count too, not only the text; a question fixed since in the preview is checked as that fix (openFixes)
-        const shows = !!j && isObj(j.content) && Array.isArray(j.content.parts), fixed = shows && fixedSince(fixes(sid)[q.id], j.content);
+        const shows = !!j && isObj(j.content) && Array.isArray(j.content.parts), fixed = shows && [fixes(sid)[q.id], pcFixes(sid)[q.id]].some(f => fixedSince(f, j.content));
         const old = !fixed && ((q.updStems && stemsOf(j) !== q.updStems) || (q.updContent && shows && !window.D2M_QUESTION.looksSame(j.content, q.updContent)));
         if (!j || old || (q.updSent && String(j.section_id) !== String(q.updSent))) out.push(q.id);
       }
@@ -8282,6 +8506,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         updMemo(m2);
         // the deck's new text replaces a fix made earlier in the preview
         const over = toSend.filter(q => (fixes(sid)[q.id] || {}).state && fixes(sid)[q.id].state !== 'saved').map(q => q.id);
+        for (const { id } of toSend) {
+          const f = pcFixes(sid)[id], out = [...new Set(jobsOf(f).map(o => o.jobId).filter(Boolean))]; if (!f) continue; setPcFix(sid, id, null);
+          const why = `Question ${id}: the deck's text replaces the edit made in Build on this PC.${out.length ? ` Don’t publish update job ${out.join(', ')} in QMS: it has the older text.` : ''}`; noteBatch(why); log(esc(why), 'warn');
+        }
         if (over.length) { over.forEach(id => setFix(sid, id, null)); log(`The deck's text replaces the fix made in the preview for: ${over.join(', ')}. Look at ${over.length > 1 ? 'them' : 'it'} in the preview before Export.`, 'warn'); }
         log(`Update job ${esc(jobId)} sent to QMS (${toSend.length} question(s)).`, 'ok');
       }
@@ -8341,6 +8569,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     async function exportAndValidate(notes, idMap) {
     const early = Object.keys(fixes(sid)).length ? await fixesWait() : '';  // the published ones into the session before the readiness check
     if (early) log(`Question fixes not finished: ${esc(early)}`, 'warn');
+    const pcQs = Object.entries(pcFixes(sid)).filter(([, f]) => f.state !== 'saved').map(([q]) => q);
+    if (pcQs.length) log(`Question(s) ${pcQs.join(', ')} were edited in Build on this PC. If they show their old words in “Preview all slides”, refresh their section from QMS in the Session tool before Export.`, 'warn');
     if (keptWorksheets(sid)) await attempt('Put the worksheet IDs back', () => putWorksheetsBack(sid));
     const state = () => JSON.stringify(Object.entries(fixes(sid)).map(([q, f]) => [q, f.state, f.at]));
     for (let approved = false; ;) {

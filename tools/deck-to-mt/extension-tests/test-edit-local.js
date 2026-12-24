@@ -7,7 +7,7 @@ let fail = 0; const ok = (n, c, ...x) => { console.log((c ? 'PASS ' : 'FAIL ') +
 const root = s => s.w.document.querySelector('#d2m-host').shadowRoot, tail = s => s.log().slice(-5);
 const until = async (f, ms = 20000) => { for (const t = Date.now(); Date.now() - t < ms;) { if (await f()) return true; await wait(10); } return false; };
 const writes = s => s.calls.filter(c => /^(POST|PUT|DELETE) /.test(c) && !/content-assets\/resolve$/.test(c));
-const win = s => root(s).querySelector('#d2m-rv'), W = (s, x) => win(s).querySelector(x), msg = s => s.text(W(s, '#rv-msg')), items = s => [...win(s).querySelectorAll('.item')];
+const win = s => root(s).querySelector('#d2m-rv'), W = (s, x) => win(s).querySelector(x), msg = s => s.text(W(s, '#rv-msg')), items = s => [...win(s).querySelectorAll('.item:not(.q)')];
 // the open slide's first text typed over, in whichever of the views it opened
 function type(s, text) {
   const code = W(s, '#rv-code'); if (code) { code.value = code.value.replace(/[A-Za-z]{4,}(?=[^\\{}]*$)/m, text); return code.value.includes(text); }
@@ -38,7 +38,7 @@ const SCENARIOS = {
     const s = await built(), z0 = await zipOf(s), xml0 = await z0.z.file(`${SID}.xml`).async('string'), ids = presentation(xml0), asked = s.asked.length, wrote = writes(s).length;
     s.press(/^Edit slides/); await until(() => win(s));
     ok('the window lists the teaching slides, in the package\'s order, with their pages', items(s).map(i => i.dataset.id).join() === ids.filter((x, i) => i > 1 && i < ids.length - 1).join() && items(s).every(i => /^blob:/.test(i.querySelector('img').src)), items(s).map(i => i.dataset.id), ids);
-    ok('no session ID box, no questions', W(s, '#rv-sidin').hidden && W(s, '#rv-go').hidden && !win(s).querySelector('.item.q'));
+    ok('no session ID box; the questions are listed too', W(s, '#rv-sidin').hidden && W(s, '#rv-go').hidden && !!win(s).querySelector('.item.q'));
     for (const [i] of items(s).entries()) { s.jobs.length = 0; const id = await open(s, i), was = W(s, '#rv-pv').src, t = type(s, `Zebra${i}`); await save(s);
       ok(`slide ${i + 1}: changed, made by the helper, its new page shown`, t && /Saved and compiled/.test(msg(s)) && s.jobs.length === 1 && s.jobs[0].id === id && s.jobs[0].tex.includes(`Zebra${i}`) && W(s, '#rv-pv').src !== was, t, msg(s), s.jobs.map(j => j.tex.slice(-900))); }
     ok('nothing went to the Session tool, no new ID was asked for', writes(s).length === wrote && !s.calls.some(c => /new-session/.test(c)) && s.asked.length === asked, writes(s));
@@ -90,7 +90,7 @@ const SCENARIOS = {
     const s = await built(); s.w.confirm = () => true; s.press(/^Preview all/); const v = s.views.at(-1), id = await open(s, 0); type(s, 'Zebra'); let g = gate(); s.o.helper = async j => { if (/Zebra/.test(j.tex)) await g.p; return null; };
     W(s, '#rv-save').click(); await wait(40); const w1 = win(s); v.document.querySelectorAll('[data-edit]')[1].click(); await wait(40); ok('Edit in the preview while a slide is saved → waits, the window stays on it', win(s) === w1 && items(s)[0].classList.contains('on'));
     s.w.localStorage.setItem('session-builder.last-active-session-id', SID); s.o.draft = { sid: SID }; root(s).querySelector('#d2m-review').click(); await wait(40); ok('Check & edit slides while a slide is saved → waits', win(s) === w1 && W(s, '#rv-list .item'));
-    const n = s.asked.length; root(s).querySelector('#d2m-local').click(); await wait(40); ok('Build on this PC while a slide is saved → waits', !root(s).querySelector('#d2m-build').disabled && s.said(/slide is being saved/), tail(s));
+    const n = s.asked.length; root(s).querySelector('#d2m-local').click(); await wait(40); ok('Build on this PC while a slide is saved → waits', !root(s).querySelector('#d2m-build').disabled && s.said(/window is still saving/), tail(s));
     g.go(); await until(() => /Saved and compiled/.test(msg(s))); await done(s); const z = await zipOf(s); ok('… the edit is in the files', z && /Zebra/.test(await texIn(z, id)), tail(s));
     // a picture that is still downloaded
     await open(s, 1); g = gate(); s.o.photo = async () => { await g.p; return { ok: true, bytes: new Uint8Array([255, 216, 255, 9]).buffer, ext: 'jpg' }; }; await pick(s, '999999999999'); W(s, '#rv-save').click(); await wait(40); const w2 = win(s);

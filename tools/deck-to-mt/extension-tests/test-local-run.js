@@ -166,8 +166,10 @@ const SCENARIOS = {
     ok('stopped while questions are drawn: no more are started, the package can be saved', s.drawn.length <= 10 && !await s.pdf() && await zipThere(s), s.drawn.length, s.buttons().map(s.text), tail(s));
     const before = s.drawn.length; s.o.draw = null; await s.run(); ok('… built again: only the others are drawn', s.drawn.length > 20 && !drawnTwice(s) && !!await s.pdf() && s.drawn.length + before === 39, before, s.drawn.length, tail(s));
     // QMS has other words when the question is drawn
-    s = await page({ preview: (id, q) => { if (id === Q) q.content.parts[0].stem = '<p>corrected</p>'; } }).run();
+    s = page({ preview: (id, q) => { if (id === Q) q.content.parts[0].stem = s.qs[Q].stem = '<p>corrected</p>'; } }); await s.run();
     ok('a question changed in QMS during the build → said, not mixed: no PDF', s.said(/Question 710000000005 was changed in QMS/) && !await s.pdf() && await zipThere(s), tail(s));
+    s = await page({ preview: (id, q) => { if (id === Q) q.content.parts[0].stem = '<p>the old words</p>'; } }).run();
+    ok('only the Session tool\'s page is old → drawn with QMS\'s words', !!await s.pdf() && !/the old words/.test(s.drawnPages[Q]), tail(s), s.drawnPages[Q]);
     // … and between two builds
     let stem = ''; s = page({ look: (id, n, qs) => { if (id === Q) qs[Q].stem = stem; } }); await s.run(); stem = '<p>new words</p>'; await s.run();
     ok('changed between two builds → only that one is drawn again', s.drawn.join() === Q && !!await s.pdf(), s.drawn, tail(s));
