@@ -28,5 +28,6 @@ const out = [];
 for (const u of units) if (u.in) out.push(u.kind && u.kind !== 'loose' ? `${u.kind} ${src.slice(...u.node.range)};` : src.slice(...u.node.range));
 const unresolved = [...new Set(top.through.map(r => r.identifier.name))];
 process.env.OUT ? fs.writeFileSync(process.env.OUT, out.join('\n')) : process.stdout.write(out.join('\n'));
+if (process.env.UNITS) fs.writeFileSync(process.env.UNITS, JSON.stringify(units.filter(u => u.in).map(u => ({ names: u.names, text: src.slice(...u.node.range) }))));
 if (process.env.LIST) console.error('kept:', units.filter(u=>u.in).map(u=>u.names.join(',')||'(loose)').join(' '));
 console.error(`units ${units.filter(u => u.in).length} / ${units.length}, chars ${out.join('\n').length}; loose ${units.filter(u=>u.in&&u.kind==='loose').length}`);

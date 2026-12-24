@@ -70,5 +70,15 @@ ok(mg && mg.ok && /colspan="2"/.test(st.widgets.find(x => x.id === tbl.id).conte
 const t4 = SAT.slideTex(JSON.parse(st.serializeCanvas()), 'H', 'instructional', meta, 'en').tex;
 ok(/\\multicolumn\{2\}/.test(t4), 'merged cells written as \\multicolumn');
 
+// 3. is a newer release's code the same where we use it? (v1.43.2) Our own file holds every part as the tool wrote it, so it stands in for the tool's file
+{ const file = fs.readFileSync(process.argv[2] || path.join(__dirname, '../extension/sat-editor.js'), 'utf8'), diff = t => SAT.changedIn(t);
+  ok(diff(file).length === 0, `the same code: nothing changed (${diff(file).slice(0, 5)})`);
+  ok(diff(file.replace(/release: "[^"]+"/, 'release: "999.abc"') + '\nvar zzNew=1;function RNx(){return 2}').length === 0, 'other code changed or added: nothing changed for us');
+  const a = diff(file.replace('name:`pmatrix to MatrixNotation`', 'name:`pmatrix to MatrixNotatiom`')); ok(a.length === 1 && a[0] === 'xge', `one letter changed in a list we use → that part (${a})`);
+  const fn = /\nfunction (\w+)\([\w,]*\)\{/g; let m, n = 0, all = 0; while ((m = fn.exec(file)) && all < 40) { if (m[1].length > 3) continue; all++; if (diff(file.slice(0, m.index + m[0].length) + ';' + file.slice(m.index + m[0].length)).join() === m[1]) n++; } ok(all > 20 && n === all, `a change in any of ${all} functions is seen (${n})`);
+  ok(diff(file.replace(/\bxge\b/g, 'xgf')).length > 0, 'a part renamed → changed (our copy has to be rebuilt)');
+  ok(diff('').length > 500 && diff('<!doctype html>').length > 500, 'a file that is not the tool\'s → everything changed');
+  const t0 = Date.now(); diff(file + 'a=1;'.repeat(700000)); ok(Date.now() - t0 < 3000, `a file as large as the tool's: ${Date.now() - t0} ms`); }
+
 console.log(fails ? `${fails} failed` : 'all passed');
 process.exit(fails ? 1 : 0);

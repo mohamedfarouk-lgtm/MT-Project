@@ -134,6 +134,8 @@ const norm = s => String(s).replace(/([?&]t=)\d+/g, '$1T').replace(/d2m-\d{12}-\
 // did, only the answer never came; stop: the person presses Stop while it hangs. A hung call ends only if the page cancels it.
 let hung = 0, hungAt = 0, read502 = 0, export502 = 0;
 w.fetch = async (input, init = {}) => {
+  // TOOL_CODE=same|changed|none (v1.43.2): the newer release's code has the parts we use as they are, has one changed, or can't be read
+  if (/\/frontend\/releases\//.test(String(input && input.url || input))) { const t = fs.readFileSync(path.join(extDir, 'sat-editor.js'), 'utf8'), c = process.env.TOOL_CODE; if (!c || c === 'none') return new Response('no', { status: 403 }); return new Response(c === 'same' ? t : t.replace('name:`pmatrix to MatrixNotation`', 'name:`pmatrix`')); }
   lastActivity = Date.now();
   await new Promise(r => realSetTimeout(r, 15));  // like a server: each call takes a moment
   const url = String(input), method = (init.method || 'GET').toUpperCase();
@@ -455,7 +457,8 @@ const log0 = () => [...root().querySelectorAll('#d2m-log .d2m-line')].map(text);
   }
   if (process.env.TOOL_RELEASE) {
     const ours = (fs.readFileSync(path.join(extDir, 'sat-editor.js'), 'utf8').match(/release: "([^"]+)"/) || [])[1];
-    const warned = log.some(l => /Session tool now runs frontend release/.test(l)), want = process.env.TOOL_RELEASE !== ours;
+    const warned = log.some(l => /Session tool now runs frontend release/.test(l)), want = process.env.TOOL_RELEASE !== ours && process.env.TOOL_CODE !== 'same';
+    if (process.env.TOOL_CODE) { const re = { same: /release 999\S+: the code the editing window uses is the same as in its copy/, changed: /1 part of the code the editing window uses has changed/, none: /could not be checked/ }[process.env.TOOL_CODE], said = log.some(l => re.test(l)); console.log(`${said ? 'PASS' : 'FAIL'} release check (${process.env.TOOL_CODE}): the log says so`); if (!said) process.exitCode = 1; }
     console.log(`${warned === want ? 'PASS' : 'FAIL'} release check: tool ${process.env.TOOL_RELEASE}, editing window ${ours}: ${warned ? 'warned' : 'no warning'}`);
     if (warned !== want) process.exitCode = 1;
   }

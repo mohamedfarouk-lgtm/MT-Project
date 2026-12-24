@@ -164,6 +164,7 @@
  *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
+ * v1.43.2: the warning about another Session tool release comes only when code the editing window uses has changed, or it can't be checked
  * v1.43.1: the editing window's copy of the Session tool's code is from its release 833 (it no longer turns math arrows into chemistry arrows)
  * v1.43.0: Build on this PC also makes the tutors' PDF ({sid}_slides_and_questions.pdf): the package's slides with their teacher notes,
  *   every question part drawn with its answer, ID and role, and what is said in a question's audio as its note (tutors-pdf.js).
@@ -282,7 +283,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.43.1';
+  const VERSION = 'v1.43.2';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -3486,8 +3487,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     q('#rv-go').onclick = () => { const v = q('#rv-sidin').value.replace(/\D/g, ''); if (!onClose && /^\d{12}$/.test(v)) openReview(v).catch(e => log(esc(e.message), 'err')); };
     q('#rv-sidin').onkeydown = e => { if (e.key === 'Enter') q('#rv-go').click(); };
-    const rm = releaseMismatch();
-    if (rm) { const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); }
+    releaseCheck().then(rm => { if (!rm || rm.same || !el.isConnected) return; const n = document.createElement('div'); n.className = 'err'; n.id = 'rv-release'; n.style.cssText = 'padding:6px 12px'; n.innerHTML = RELEASE_HINT(rm); q('.win').insertBefore(n, q('.main')); });
     const bar = document.createElement('div'); bar.id = 'rv-fixbar'; bar.hidden = true; q('.win').insertBefore(bar, q('.main'));
     q('#rv-close').onclick = () => { if (el.inert || !leave()) return; REVIEW.unsaved = null; el.remove(); REVIEW.el = null; onClose?.(); };
     let sess;
@@ -3621,15 +3621,23 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // columns, merges; picture width and order. Pictures are not added or deleted here (the server numbers picture files by order); one can be changed for another (v1.39.0).
   const SATX = () => window.D2M_SAT || null;
   // v1.26: the Session tool's frontend release (from its own script tag) against the one sat-editor.js was built from
-  function toolRelease() {
-    for (const sc of document.querySelectorAll('script[src]')) { const m = /\/frontend\/releases\/([^/]+)\/assets\/(?:index|main)-[\w-]+\.js/.exec(sc.src); if (m) return m[1]; }
-    return '';
+  // v1.43.2: only a change in the code we use matters, so the tool's own file is looked through for our parts (once per page)
+  const TOOL_FILE = /\/frontend\/releases\/([^/]+)\/assets\/(?:index|main)-[\w-]+\.js/;
+  let releaseAnswer = null;
+  function releaseCheck() {
+    return releaseAnswer ||= (async () => {
+      const src = [...document.querySelectorAll('script[src]')].map(sc => sc.src).find(u => TOOL_FILE.test(u)), S = SATX();
+      const tool = src && TOOL_FILE.exec(src)[1], ours = (S || {}).release;
+      if (!tool || !ours || tool === ours) return null;
+      try {
+        const r = await fetch(src, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error('HTTP ' + r.status);
+        const changed = S.changedIn(await r.text()).length;
+        return { tool, ours, changed, same: !changed };
+      } catch (e) { releaseAnswer = null; return { tool, ours, why: e.message }; }
+    })();
   }
-  function releaseMismatch() {
-    const tool = toolRelease(), ours = (SATX() || {}).release || '';
-    return tool && ours && tool !== ours ? { tool, ours } : null;
-  }
-  const RELEASE_HINT = m => `The Session tool now runs frontend release ${esc(m.tool)}; the editing window's copy of its code is from ${esc(m.ours)}. Slides still open and save, but check each saved slide's preview, and ask for a Deck → MT update (rebuild: tools/deck-to-mt/sat/README.md, rename.mjs).`;
+  const RELEASE_HINT = m => m.same ? `Session tool release ${esc(m.tool)}: the code the editing window uses is the same as in its copy (${esc(m.ours)}).`
+    : `The Session tool now runs frontend release ${esc(m.tool)}; the editing window's copy of its code is from ${esc(m.ours)}. ${m.changed ? `${m.changed} part${m.changed > 1 ? 's' : ''} of the code the editing window uses ${m.changed > 1 ? 'have' : 'has'} changed.` : `Whether the code the editing window uses has changed could not be checked (${esc(m.why)}).`} Slides still open and save, but check each saved slide's preview, and ask for a Deck → MT update (rebuild: tools/deck-to-mt/sat/README.md, rename.mjs).`;
   const STRUCTURED = ['column', 'two-columns', 'multi-columns', 'custom'];
   const FREE_MARK = '% Deck → MT: a free layout, written from the blocks when saved'; // v1.33 “Edit freely”, until the first save
   // the code the Session tool writes for this canvas, inside the slide's stored header
@@ -5004,7 +5012,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         log(`The draft of session ${ac.sid} is still cleared (checked after the reload). ${ac.deck ? 'Its deck link is filled in: press <b>Build</b> to build it again from the start.' : 'Paste its deck link and press <b>Build</b> to build it again.'}`, 'ok'); });
   })();
 
-  { const rm = releaseMismatch(); if (rm) log(RELEASE_HINT(rm), 'warn'); }
+  releaseCheck().then(rm => { if (rm && !rm.same) log(RELEASE_HINT(rm), 'warn'); });
 
   /* ---------- batch page (Phase 2): read-only; nothing here builds, sends or clears ---------- */
   // Batch… (D-01): paste 2–5 deck links; the rows are read right after the paste (D-03), in this page, with GETs only (no frame):
@@ -6693,7 +6701,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 
   async function run(dry, local = false) {
     logEl.innerHTML = ''; $('d2m-actions').innerHTML = ''; stepNo = 0; REPORT.length = 0; window.__d2mReport = null;
-    { const rm = releaseMismatch(); if (rm) log(RELEASE_HINT(rm), 'warn'); }
+    releaseCheck().then(rm => { if (rm) log(RELEASE_HINT(rm), rm.same ? undefined : 'warn'); });
     const url = $('d2m-url').value.trim();
     ui.stage('read');
     // both tools have their own sign-in; check before doing anything

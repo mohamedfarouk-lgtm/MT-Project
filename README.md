@@ -85,6 +85,7 @@ DECK=deck-update.pptx UPD_TYPE=1 node tools/deck-to-mt/extension-tests/test-run.
 FIX_OPEN=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # Export waits for a question fixed in the preview (v1.41.0)
 FIX_LATE=1 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension   # a fix comes into the session while Export is asked: readiness is checked again (v1.41.0)
 TOOL_FILE=main TOOL_RELEASE=999.abcdef12 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # the Session tool runs a newer release than the editing window's copy: the panel says so (v1.41.1)
+TOOL_CODE=same TOOL_FILE=main TOOL_RELEASE=999.abcdef12 node tools/deck-to-mt/extension-tests/test-run.js tools/deck-to-mt/extension --dry   # … but not when the code we use is the same (v1.43.2; also =changed, =none: can't be checked)
 node tools/deck-to-mt/extension-tests/test-local-build.js tools/deck-to-mt/extension   # the panel's side of the helper on this PC: what runs off a slide, a question's files
 node tools/deck-to-mt/extension-tests/test-package-build.js tools/deck-to-mt/extension   # Build on this PC: the XML, the IDs, the fixed slides and the zip
 node tools/deck-to-mt/extension-tests/test-tutors-pdf.js tools/deck-to-mt/extension   # Build on this PC: the tutors' PDF: its pages, notes, labels and its check

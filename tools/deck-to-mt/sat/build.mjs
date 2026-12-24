@@ -1,5 +1,5 @@
 // node build.mjs <bundle.js> <release> <out.js> — see build.sh
-import fs from 'fs'; import { execFileSync } from 'child_process';
+import fs from 'fs'; import os from 'os'; import path from 'path'; import { execFileSync } from 'child_process';
 const [bundle, release, out] = process.argv.slice(2);
 // roots: kN = slide code writer, iB = canvas store factory, VR = a new block's default content, Qb = a new table (rows, cols);
 // the tool's block order per layout: eC (one column), nC / tC (two columns: full-width blocks / one side), OC / EC (multi-columns:
@@ -12,7 +12,22 @@ const [bundle, release, out] = process.argv.slice(2);
 const N = { kN: 'RN', iB: 'xz', VR: 'iR', Qb: 'Jb', eC: 'XT', nC: 'QT', tC: 'ZT', OC: 'gE', EC: 'hE', PC: 'bE', FC: 'xE', RC: 'wE', IC: 'SE', LC: 'CE',
   $R: 'gR', Kw: 'oD', Pw: '$E', vb: 'mb', Uo: 'ds', sk: 'IA' };
 const roots = ['kN', 'iB', 'VR', 'Qb', 'eC', 'nC', 'tC', 'OC', 'EC', 'PC', 'FC', 'RC', 'IC', 'LC', '$R', 'Kw', 'Pw', 'vb'].map(k => N[k]);
-const code = execFileSync('node', ['extract.mjs', bundle, ...roots, '-' + N.Uo, '-' + N.sk], { maxBuffer: 64 << 20, env: { ...process.env, OUT: '' } }).toString();
+const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sat-')), 'units.json');
+const code = execFileSync('node', ['extract.mjs', bundle, ...roots, '-' + N.Uo, '-' + N.sk], { maxBuffer: 64 << 20, env: { ...process.env, OUT: '', UNITS: list } }).toString();
+const units = JSON.parse(fs.readFileSync(list, 'utf8')); fs.rmSync(path.dirname(list), { recursive: true });
+// v1.43.2: a fingerprint of each part we take, so the panel can see whether a newer release still has them all, letter for letter.
+// Not seen: new code elsewhere that changes one of these parts while the tool runs.
+function print(s) { let a = 0x9e3779b9, b = 0x5f356495; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return ((a ^ (a >>> 15)) >>> 0).toString(36) + '.' + ((b ^ (b >>> 13)) >>> 0).toString(36); }
+function changedIn(text) {
+  const left = new Map(PARTS.split(' ').map(p => { const [name, size, mark] = p.split(':'); return [name, { size: +size, mark }]; }));
+  const word = /(?:(?:async )?function\*? ?|class )?([A-Za-z_$][\w$]*)/g;  // where a part can begin: “function name(”, “class name”, “name=”
+  for (let m; left.size && (m = word.exec(text));) { const p = left.get(m[1]); if (p && (m[0] !== m[1] || text[word.lastIndex] === '=') && print(text.substr(m.index, p.size)) === p.mark) left.delete(m[1]); }
+  return [...left.keys()];
+}
+const several = units.filter(u => u.names.length !== 1); if (several.length) { console.error('build: a part with several names; changedIn() has to learn it:', several.map(u => u.names)); process.exit(1); }
+const PARTS = units.filter(u => u.text !== u.names[0]).map(u => `${u.names[0]}:${u.text.length}:${print(u.text)}`).join(' ');
+{ const missed = changedIn(fs.readFileSync(bundle, 'utf8')); if (missed.length) { console.error('build: parts changedIn() does not find in their own release:', missed); process.exit(1); } }
+
 const prelude = `/* Deck → MT: the Session Authoring Tool's own slide-code writer and widget-canvas store, from its frontend release ${release}
  * (session-authoring-tool-assets.nagwa.com). Built by tools/deck-to-mt/sat/build.sh — do not edit. Sets window.D2M_SAT. */
 (function () {
@@ -30,7 +45,10 @@ function ${N.Uo}(id, def) {
 function ${N.sk}() {}  // the tool marks its own preview stale here; the window compiles itself
 `;
 const epilogue = `
-window.D2M_SAT = { release: ${JSON.stringify(release)}, slideTex: ${N.kN}, lang: ${N.vb}, newCanvas: () => ${N.iB}('d2m-canvas')(), defaultContent: ${N.VR}, newTable: ${N.Qb},
+const PARTS = ${JSON.stringify(PARTS)};
+${print}
+${changedIn}
+window.D2M_SAT = { changedIn, release: ${JSON.stringify(release)}, slideTex: ${N.kN}, lang: ${N.vb}, newCanvas: () => ${N.iB}('d2m-canvas')(), defaultContent: ${N.VR}, newTable: ${N.Qb},
   order: { column: ${N.eC}, twoFull: ${N.nC}, twoSide: ${N.tC}, multiEdges: ${N.OC}, multiColumn: ${N.EC}, sectionOne: ${N.PC}, sectionSide: ${N.FC}, sectionColumn: ${N.RC}, sectionColumns: ${N.IC}, numbered: ${N.LC} },
   table: { find: ${N.$R}, grid: ${N.Kw}, key: ${N.Pw} } };
 })();
