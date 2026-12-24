@@ -1,19 +1,20 @@
 // “Build on this PC” from the button to the saved package, in a small simulated Session tool, Questions tool and helper.
-//   node test-local-run.js ../extension [part of a scenario's name]
+//   node test-local-run.js ../extension [which scenarios: a pattern for their names]
 const fs = require('fs'), path = require('path');
 const ext = path.resolve(process.argv[2] || path.join(__dirname, '../extension')), only = process.argv[3] || '';
-const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom')), JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip')), { PDFDocument } = require(path.join(__dirname, '../mmt/node_modules/pdf-lib'));
-const FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'local-build.js', 'package-build.js', 'engine.js'].filter(f => fs.existsSync(path.join(ext, f))).map(f => fs.readFileSync(path.join(ext, f), 'utf8'));
+const { JSDOM } = require(path.join(__dirname, '../mmt/node_modules/jsdom')), JSZip = require(path.join(__dirname, '../mmt/node_modules/jszip')), { PDFDocument, PDFName, PDFString } = require(path.join(__dirname, '../mmt/node_modules/pdf-lib'));
+const FILES = ['mmt-validate.js', 'mtvalidate.js', 'sat-editor.js', 'layout-parts.js', 'question-parts.js', 'local-build.js', 'package-build.js', 'tutors-pdf.js', 'engine.js'].filter(f => fs.existsSync(path.join(ext, f))).map(f => fs.readFileSync(path.join(ext, f), 'utf8'));
 let fail = 0; const ok = (n, c, ...x) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) { fail++; if (x.length) console.log('     ', ...x.map(v => typeof v === 'string' ? v.slice(0, 1500) : v)); } };
 const SID = '111122223333', A = '444455556666', B = '555566667777', URL1 = 'https://docs.google.com/presentation/d/1TESTDECKxxxxxxxxxxxxxxxxxxxxxxx/edit';
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
 
 // One page. o: deck, one (one section), helper(job, k) → answer or undefined, off (helper not running), ids(count) → answer, comments false, exported (zip bytes),
-// meta, questions(qs), slidesMoved, storage. The returned object is kept between presses, as a page is.
+// meta, questions(qs), slidesMoved, storage, draw(question ID, s) and notes(tex, s) → answer or undefined, preview(question ID, question). The returned object is kept between presses, as a page is.
 function page(o = {}) {
   const w = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', { url: 'https://content-tools.nagwa.com/session-authoring-tool/', runScripts: 'outside-only', pretendToBeVisual: true }).window;
-  const s = { w, o, calls: [], jobs: [], asked: [], saved: [], opened: [], photos: [], looked: {}, open: 0, most: 0 };
+  const s = { w, o, calls: [], jobs: [], asked: [], saved: [], opened: [], photos: [], looked: {}, open: 0, most: 0, drawn: [], notesTex: [] };
   Object.assign(w, { Response, Blob, FormData, ArrayBuffer, Uint8Array, DecompressionStream, TextDecoder, TextEncoder, ReadableStream, AbortController });
   if (!w.crypto || !w.crypto.randomUUID || !w.crypto.subtle) Object.defineProperty(w, 'crypto', { value: globalThis.crypto, configurable: true });
   w.setTimeout = (f, ms, ...a) => setTimeout(f, ms >= 20000 ? ms : Math.min(ms || 0, 5), ...a);  // no real waiting; the long guards stay long
@@ -26,6 +27,7 @@ function page(o = {}) {
   const qs = {}; for (const [k, sec] of (o.one ? [[1, A]] : [[1, A], [2, B]])) for (let i = 1; i <= (o.one ? 24 : 19); i++) qs[`7${k}${String(i).padStart(10, '0')}`] = { sec, types: k === 1 && i === 4 ? ['string', 'string'] : [i % 2 ? 'mcq' : 'string'] };
   if (o.questions) o.questions(qs);
   const meta = { metasession_id: SID, metasession_number: '21', session_number: '21', metaclass_id: '768148626092', metasession_type: 'Full Curriculum', course_type: 'Full Curriculum', metasession_title: 'Session 21: Shapes Around Us', language: 'en', country: 'eg', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', term: '1', season: '2', academic_year: '26-27', ...o.meta };
+  const contentOf = q => ({ parts: q.types.map((type, i) => ({ n: i + 1, type, stem: q.stem || '<p>x</p>' })) });
   const route = async (method, url) => {
     if (/docs\.google\.com\/presentation/.test(url)) return { bytes: fs.readFileSync(path.join(__dirname, 'fixtures', s.o.deck || 'deck-package.pptx')) };
     if (/^https:\/\/script\.google/.test(url)) { if (s.o.comments === false) return [500]; const z = await JSZip.loadAsync(fs.readFileSync(path.join(__dirname, 'fixtures', s.o.deck || 'deck-package.pptx'))), n = Object.keys(z.files).filter(f => /^ppt\/slides\/slide\d+\.xml$/.test(f)).length;
@@ -34,7 +36,8 @@ function page(o = {}) {
     if (/\/auth\/session$/.test(p)) return { ok: true, user: { email: 'tester@nagwa.com' } };
     if (/\/session-tags$/.test(p)) return { tags: ['EG_G04_T1_English_S21_Regular'] };
     if (/\/session-metadata$/.test(p)) return { adminMetadata: meta };
-    if ((m = /\/fetch-parent-question\/(\d{12})$/.exec(p))) { s.looked[m[1]] = (s.looked[m[1]] || 0) + 1; if (s.o.look) s.o.look(m[1], s.looked[m[1]], qs); const q = qs[m[1]]; return q ? { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: q.sec, number_of_parts: q.types.length, content: { parts: q.types.map((type, i) => ({ n: i + 1, type, stem: '<p>x</p>' })) } } : [404]; }
+    if ((m = /\/api\/questions\/(\d{12})(?:\.(\d\d))?\/preview$/.exec(p))) { const q = qs[m[1]], k = +(m[2] || 1), c = q && contentOf(q), Q = q && { question_id: m[1], number_of_parts: 1, content: { ...c, parts: [{ ...c.parts[k - 1], n: 1 }] } }; if (Q && s.o.preview) s.o.preview(m[0].split('/')[3], Q); return q ? { bytes: `<html><script>\nconst QUESTION = ${JSON.stringify(Q)};\nrun();</script></html>` } : [404]; }
+    if ((m = /\/fetch-parent-question\/(\d{12})$/.exec(p))) { s.looked[m[1]] = (s.looked[m[1]] || 0) + 1; if (s.o.look) s.o.look(m[1], s.looked[m[1]], qs); const q = qs[m[1]]; return q ? { question_id: m[1], parent_id: m[1], language_code: 'en', language: 'English', country_code: 'eg', country: 'Egypt', subject: 'English', subject_id: '817120207197', grade: '4', grade_id: '923158968214', section_id: q.sec, number_of_parts: q.types.length, content: contentOf(q) } : [404]; }
     if ((m = /\/fetch-section\/(\d{12})$/.exec(p))) return { data: { section_id: m[1], section_title: m[1] === A ? 'Shapes & Colors' : 'Sizes', question_ids: [], section_type: 'regular', subject: 'English', subject_id: '817120207197', subject_name: 'English', subject_language_iso_code: 'en', grade_id: '923158968214', grade_url_text: '4', term_code: 't1', country_iso_code: 'eg', language_name: 'English' } };
     if (/\/content-assets\/resolve$/.test(p) && s.o.undecoded) return [422, 'The pictogram could not be decoded as an image.'];
     if (/\/content-assets\/resolve$/.test(p)) return { ok: true, asset: { contentHash: 'H1' } };
@@ -49,7 +52,7 @@ function page(o = {}) {
   w.document.documentElement.dataset.d2mBridge = '1';
   w.postMessage = data => setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data, origin: w.location.origin, source: w })), 0);
   let given = 0;
-  const onePage = PDFDocument.create().then(d => { d.addPage([600, 400]); return d.save(); });
+  const onePage = PDFDocument.create().then(d => { d.addPage([600, 400]).drawRectangle({ x: 1, y: 1, width: 5, height: 5 }); return d.save(); });
   const FINE = { pages: 1, width: 600, height: 400, letters: [['a', 10, 10, 20, 20]], pictures: 0, outside: { left: 0, right: 0, top: 0, below: 0 } };
   const bridge = {
     'skips-fetch': () => ({ ok: true, text: '"metasession_id","section_id","permission_tag"\n"486130751356","715191083653","free_worksheet_question_count"\n' }),
@@ -57,7 +60,10 @@ function page(o = {}) {
     'picture-file': d => { s.photos.push(d.picture); return s.o.photo ? s.o.photo(d.picture) : { ok: true, bytes: new Uint8Array([255, 216, 255, 1]).buffer, ext: 'jpg' }; },
     'new-ids': d => { s.asked.push(d.count); if (s.o.ids) return s.o.ids(d.count, s); return { ok: true, ids: Array.from({ length: d.count }, () => String(800000000000 + ++given)) }; },
     'helper-status': () => s.o.off ? { ok: false, error: 'The helper is not running on this PC.' } : { ok: true, helper: '1.0.0', tex: 'LuaHBTeX', classFiles: { date: '2026-12-13', sha256: 'x' }, slots: 4, ...s.o.status },
-    'helper-compile': async d => { s.jobs.push(d.job); await wait(5); const a = s.o.helper && await s.o.helper(d.job, s.jobs.length, s); return a || { ok: true, pdf: Buffer.from(await onePage).toString('base64'), boxes: FINE, warnings: [], ms: 5 }; },
+    'helper-question': async d => { const id = /questions\/([\d.]+)\/preview/.exec(d.job.url)[1]; s.drawn.push(id); await wait(3); const a = s.o.draw && await s.o.draw(id, s); return a || { ok: true, png: PNG1, width: 1472, height: 736 }; },
+    'helper-compile': async d => {
+      if (d.job.id === '000000000001') { s.notesTex.push(d.job.tex); await wait(3); const a = s.o.notes && await s.o.notes(d.job.tex, s); if (a && !a.ok && a.error) return a; const x = await PDFDocument.create(); for (const m of d.job.tex.split('\\begin{document}')[1].matchAll(/\\(note|label)\{(\d+)\}/g)) { const pg = x.addPage(m[1] === 'note' ? [800, 120] : [330, 55]); pg.drawRectangle({ x: 0, y: 0, width: 5, height: 5 }); pg.node.set(PDFName.of('D2M'), PDFString.of(`${m[1]}:${m[2]}`)); } return { ok: true, pdf: Buffer.from(await x.save()).toString('base64'), boxes: FINE, warnings: [], ms: 5, ...a }; }
+      s.jobs.push(d.job); await wait(5); const a = s.o.helper && await s.o.helper(d.job, s.jobs.length, s); return a || { ok: true, pdf: Buffer.from(await onePage).toString('base64'), boxes: FINE, warnings: [], ms: 5 }; },
   };
   w.addEventListener('message', async e => { const d = e.data, f = d && bridge[d.__d2m]; if (f) w.postMessage({ __d2m: d.__d2m + '-result', id: d.id, ...(await f(d)) }); });
   for (const f of FILES) w.eval(f);
@@ -67,14 +73,15 @@ function page(o = {}) {
   s.buttons = () => [...s.$('d2m-actions').querySelectorAll('button')]; s.press = re => { const b = s.buttons().find(x => re.test(s.text(x))); if (b) b.click(); return !!b; };
   // presses the button and answers every question with Continue (or with answer(text, s) → true when it pressed something itself), until the run has ended
   s.run = async (answer = () => false, button = 'd2m-local') => {
-    s.$('d2m-url').value = URL1; s.checks = []; s.calls.length = s.jobs.length = s.asked.length = 0; s.looked = {}; s.most = 0; if (!s.$(button)) return s; s.$(button).click();
+    s.$('d2m-url').value = URL1; s.checks = []; s.calls.length = s.jobs.length = s.asked.length = s.drawn.length = s.notesTex.length = 0; s.looked = {}; s.most = 0; if (!s.$(button)) return s; s.$(button).click();
     for (let t = Date.now(); Date.now() - t < 20000;) { await wait(10); if (!s.$('d2m-build').disabled) return s;
-      const go = s.$('d2m-actions').querySelector('.primary'); if (!go) continue;
+      const go = s.$('d2m-actions').querySelector('.primary'); if (!go || /^(Save|Preview)/.test(s.text(go))) continue;
       if (answer(s.text(go), s)) continue; if (/^Retry/.test(s.text(go))) { s.checks.push(s.text(go)); s.press(/^Stop$/); continue; }
       s.checks.push(s.text(go)); go.click(); }
     s.stuck = true; return s;
   };
   s.zip = async () => { s.press(/^Save/); const f = s.saved.pop(); return f && f.blob ? { name: f.name, bytes: new Uint8Array(await f.blob.arrayBuffer()), z: await JSZip.loadAsync(await f.blob.arrayBuffer()) } : null; };
+  s.pdf = async () => { if (!s.press(/^Save tutors' PDF/)) return null; const f = s.saved.pop(); return { name: f.name, bytes: new Uint8Array(await f.blob.arrayBuffer()), d: await PDFDocument.load(await f.blob.arrayBuffer()) }; };
   return s;
 }
 async function changed(file, name, edit, use) {
@@ -106,10 +113,15 @@ const SCENARIOS = {
     ok('each question is asked for once in the whole build, several at a time', times() === '1,1,38' && s.most >= 4 && s.most <= 6, times(), s.most);
     ok('passed the check, said so', s.said(/VALID/) && !s.said(/INVALID/), tail(s));
     s.press(/Preview slides/); ok('the slides can be looked at', s.opened.some(u => /^blob:/.test(u)), s.opened);
-    ok('the end says that the teacher notes and the tutors\' PDF are not in it', s.log().slice(-3).some(l => /teacher notes/i.test(l) && /tutors' PDF/.test(l) && /Build/.test(l)), tail(s));
+    const t = await s.pdf(), rows = (xml.match(/<(slide|question) /g) || []).length;
+    ok('… and the tutors\' PDF: a page for every slide and question part', t && t.name === `${SID}_slides_and_questions.pdf` && t.d.getPageCount() === rows && rows > 40, t && t.d.getPageCount(), rows, tail(s));
+    ok('each question part drawn once, by its ID (with its part only when it has several)', s.drawn.length === rows - 8 && new Set(s.drawn).size === s.drawn.length && s.drawn.includes('710000000004.01') && s.drawn.includes('710000000004.02') && s.drawn.includes('710000000001'), s.drawn);
+    ok('the end says what is in it, and that the notes are not in the package', s.said(new RegExp(`Tutors' PDF: ${rows} pages: 8 slides, ${rows - 8} questions, \\d+ notes?`)) && s.log().slice(-3).some(l => /notes are in the tutors' PDF, not in the package/.test(l)), tail(s));
+    ok('… and both can be looked at and saved', ['Preview slides', 'Save MT package', 'Preview tutors\' PDF', 'Save tutors\' PDF'].every(b => s.buttons().some(x => s.text(x) === b)), s.buttons().map(s.text));
     // the same deck again: same IDs, nothing asked, nothing made again
     await s.run(); const z2 = await s.zip();
     ok('again: the questions are asked for again (QMS may have changed)', times() === '1,1,38', times());
+    ok('again: no question is drawn again, the PDF is there', !s.drawn.length && !!await s.pdf(), s.drawn.length);
     ok('again: no new IDs, no slide made again, the same XML', !s.asked.length && !s.jobs.length && z2 && await xmlOf(z2) === xml, s.asked, s.jobs.length, tail(s));
     s.o.pages = a => { [a[3], a[4]] = [a[4], a[3]]; }; await s.run(); const z3 = await s.zip(), ids3 = z3 && presentation(await xmlOf(z3));
     ok('two slides changed places: each keeps its ID', ids3 && ids3[2] === ids[3] && ids3[3] === ids[2] && !s.asked.length, ids3);
@@ -216,13 +228,49 @@ const SCENARIOS = {
     ok('its first layout doesn\'t compile → the next one, and the log says so', z && times === 2 && s.said(/Slide 5\b.*(instead|usual way|one column)/), times, tail(s));
     const OUT = { pages: 1, width: 600, height: 400, letters: [['a', 10, 10, 20, 20], ['T', 10, -40, 20, -30], ['o', 21, -40, 28, -30]], pictures: 0, outside: { left: 0, right: 0, top: 0, below: 40 } }, pdf = Buffer.from('x').toString('base64');
     s = await page({ helper: bad(/Big and small|Shapes are everywhere/, { ok: true, pdf, boxes: OUT, warnings: [], ms: 1 }) }).run(); ok('text off the slide → an error with the lost words', s.said(/Slides 4, 27: text runs off the slide: “To”/) && !s.buttons().some(b => /^Save/.test(s.text(b))), tail(s));
-    const one = await PDFDocument.create(); one.addPage([600, 400]); const onePdf = Buffer.from(await one.save()).toString('base64');
+    const one = await PDFDocument.create(); one.addPage([600, 400]).drawRectangle({ x: 1, y: 1, width: 5, height: 5 }); const onePdf = Buffer.from(await one.save()).toString('base64');
     s = await page({ helper: bad(/\bcone\b/, { ok: true, pdf: onePdf, boxes: { ...OUT, letters: [['a', 10, 10, 20, 20]], outside: { left: 0, right: 0, top: 0, below: 0 } }, warnings: ['The font has no ☂'], ms: 1 }) }).run(); const w1 = s.log().filter(l => /Slide 5: The font has no ☂/.test(l)).length; await s.run(); const w2 = s.log().filter(l => /Slide 5: The font has no ☂/.test(l)).length;
     ok('a letter the font doesn\'t have → said once, and again when the package is built again', w1 === 1 && w2 === 1 && s.jobs.length === 0, w1, w2);
     s = await page({ helper: bad(/\bcone\b/, { ok: false, error: 'The helper is not running on this PC.' }) }).run(); ok('the helper stops → said once, not taken as a bad slide (no other layout tried)', s.said(/helper is not running/) && s.jobs.filter(j => /\bcone\b/.test(j.tex)).length === 1, s.jobs.length, tail(s));
     s = page(); s.o.helper = (j, k, p) => /\bcone\b/.test(j.tex) && !p.fixed ? { ok: false, error: 'The helper is not running on this PC.' } : undefined; let before = 0;
     await s.run((t, p) => { if (!/^Retry/.test(t) || p.fixed) return false; p.fixed = true; before = p.jobs.length; return p.press(/^Retry/); }); z = await s.zip();
     ok('Retry makes only the slide that is missing', z && s.jobs.length === before + 1, before, s.jobs.length, tail(s));
+  },
+  async 'tutors'() {
+    const Q = '710000000005', drawnTwice = s => s.drawn.length !== new Set(s.drawn).size, zipThere = async s => !!await s.zip();
+    // the zip doesn't wait for the PDF
+    let early = null, s = page(); s.o.draw = async (id, p) => { if (!early) early = p.buttons().map(p.text); }; await s.run();
+    ok('the package can be saved before the first question is drawn', early && early.includes('Save MT package') && !early.some(b => /tutors/.test(b)), early);
+    // one question can't be drawn
+    s = page({ draw: id => id === Q ? { ok: false, error: 'The question is wider than the page: its right side would be cut off.' } : undefined }); let seen = null;
+    await s.run((t, p) => { if (/^Retry/.test(t)) { seen = { buttons: p.buttons().map(p.text), n: p.drawn.length }; p.o.draw = null; return p.press(/^Retry/); } return false; });
+    ok('one question can\'t be drawn → its slide, ID and reason; the package can still be saved', seen && seen.buttons.includes('Save MT package') && s.said(/Slide 11: Question 710000000005: The question is wider/), seen, tail(s));
+    ok('… Retry draws only that one, then the PDF is there', seen && s.drawn.length === seen.n + 1 && s.drawn.at(-1) === Q && !!await s.pdf(), seen, s.drawn.length, tail(s));
+    s = await page({ draw: id => id === Q ? { ok: false, error: 'no' } : undefined }).run();
+    ok('… Stop instead: no PDF, said clearly, the package can be saved', !await s.pdf() && await zipThere(s) && s.said(/tutors' PDF was not made/i), s.buttons().map(s.text), tail(s));
+    // stopped while drawing
+    s = page(); s.o.draw = (id, p) => { if (p.drawn.length >= 6) p.$('d2m-stop').click(); }; await s.run();
+    ok('stopped while questions are drawn: no more are started, the package can be saved', s.drawn.length <= 10 && !await s.pdf() && await zipThere(s), s.drawn.length, s.buttons().map(s.text), tail(s));
+    const before = s.drawn.length; s.o.draw = null; await s.run(); ok('… built again: only the others are drawn', s.drawn.length > 20 && !drawnTwice(s) && !!await s.pdf() && s.drawn.length + before === 39, before, s.drawn.length, tail(s));
+    // QMS has other words when the question is drawn
+    s = await page({ preview: (id, q) => { if (id === Q) q.content.parts[0].stem = '<p>corrected</p>'; } }).run();
+    ok('a question changed in QMS during the build → said, not mixed: no PDF', s.said(/Question 710000000005 was changed in QMS/) && !await s.pdf() && await zipThere(s), tail(s));
+    // … and between two builds
+    let stem = ''; s = page({ look: (id, n, qs) => { if (id === Q) qs[Q].stem = stem; } }); await s.run(); stem = '<p>new words</p>'; await s.run();
+    ok('changed between two builds → only that one is drawn again', s.drawn.join() === Q && !!await s.pdf(), s.drawn, tail(s));
+    // notes
+    s = await page({ questions: q => { q[Q].stem = '<p>Listen <audio data-transcript="Say &amp; do"></audio></p>'; } }).run();
+    ok('what is said in a question\'s audio is its note', /\\note\{\d+\}\{Say \\& do\}/.test(s.notesTex[0] || '') && s.notesTex.length === 1, (s.notesTex[0] || '').split('begin{document}')[1]);
+    s = await page({ questions: q => { q[Q].stem = '<p><audio data-transcript="a ✗ b"></audio></p>'; }, notes: () => ({ warnings: ['The font has no ✗ (U+2717)'] }) }).run();
+    ok('a letter the font doesn\'t have → the slide, no PDF, nothing drawn; the package can be saved', s.said(/Slide 11: the teacher note has “✗”/) && !await s.pdf() && await zipThere(s) && !s.drawn.length, s.drawn.length, tail(s));
+    ok('… and where to change it: the deck, or QMS for what an audio says', s.said(/Change it in the deck.*audio.*in QMS/), tail(s));
+    const z0 = await JSZip.loadAsync(fs.readFileSync(path.join(__dirname, 'fixtures', 'deck-package.pptx'))), rel4 = await z0.file('ppt/slides/_rels/slide4.xml.rels').async('string');
+    await changed('ppt/slides/_rels/slide3.xml.rels', 'deck-package.pptx', () => rel4, async name => { const p = await page({ deck: name }).run(); ok('a note on a section\'s slide has no page to go on → said, with the slide', p.said(/Slide 3: the teacher note is not printed/) && !!await p.pdf(), tail(p)); });
+    let broken = true; s = page({ draw: id => id === Q && broken ? { ok: true, png: 'AQID', width: 1472, height: 736 } : undefined }); await s.run(); const none = !await s.pdf() && await zipThere(s) && s.said(/picture of question 710000000005.*can't be read/); broken = false; await s.run();
+    ok('a damaged picture → said, not kept: building again draws it', none && !!await s.pdf(), tail(s));
+    s = await page({ notes: () => ({ ok: false, error: 'The helper is not running on this PC.' }) }).run();
+    ok('the helper stops → its message and Retry, the package can be saved', s.said(/helper is not running/) && s.checks.some(c => /^Retry/.test(c)) && !await s.pdf() && await zipThere(s), s.checks, tail(s));
+    ok('nothing is written to the Session tool or QMS for the PDF', !writes(s).length, writes(s));
   },
   async 'check'() {
     // the online check can't run: the questions can't be read any more once the slides are made
@@ -238,6 +286,6 @@ const SCENARIOS = {
 (async () => {
   // each scenario has its own pages; they mostly wait, so they run together
   const out = console.log, run = async ([n, f]) => { try { await f(); } catch (e) { fail++; out(`FAIL ${n}: ${e.stack}`); } };
-  await Promise.all(Object.entries(SCENARIOS).filter(([n]) => n.includes(only)).map(run));
+  await Promise.all(Object.entries(SCENARIOS).filter(([n]) => new RegExp(only).test(n)).map(run));
   out(fail ? `${fail} failed` : 'all passed'); process.exit(fail ? 1 : 0);
 })();

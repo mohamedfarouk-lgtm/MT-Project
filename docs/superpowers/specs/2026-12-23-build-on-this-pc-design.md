@@ -1,6 +1,6 @@
 # Build on this PC: design
 
-Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Built: the helper (part 1, live-tested) and the zip (part 2, v1.42.0, live-tested 2026-12-24 with exported packages' IDs; not yet with new IDs). Not built: the tutors' PDF, Windows, the installer and guide.
+Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Built: the helper (part 1, live-tested) the zip (part 2, v1.42.0, live-tested 2026-12-24, with new IDs too) and the tutors' PDF (part 3, v1.43.0, live-tested 2026-12-24). Not built: Windows, the installer and guide, batch.
 
 ## Why
 
@@ -114,8 +114,10 @@ The helper stays as small as possible on purpose: almost every fix is then a nor
 8. **Session PDF**: all slides that have a PDF (title, contents, teaching slides, recap, thank you) joined in order. Questions are not in it, as in exported packages.
 9. **Check** with the same rules as after Export, plus: every slide's PDF has one page with all its text and pictures inside it, every picture named in a slide is in its folder, and the session PDF has one page for each slide of step 8. If the online part of the check can't run, the panel says “not fully checked” and the zip can only be saved with **Save anyway**.
 10. **Tutors' PDF**, in session order: title, contents, slides, each question or question part, recap, thank you.
-    - A slide's note goes in the yellow band under it when both fit, otherwise on its own page after it, as in the real PDFs.
-    - Question pages: the published question from the Session tool's preview address (one quick read per question), drawn by the helper, with the ID and role on top. If that address doesn't answer, Retry; no page is left out.
+    - A note of at most two lines goes in the yellow band under its page (the page at 80 %), a longer one on its own page after it (90 of 90 notes in 9 real PDFs, measured 2026-12-24).
+    - What is said in a question's audio is printed as a note too, as the Session tool does by itself; an audio shared by the parts of a question belongs to part 1. A writer's note on the same question comes first (Mohamed, 2026-12-24).
+    - A letter the fonts don't have stops the PDF, with the slide number.
+    - Question pages: the published question from the Session tool's preview address (one quick read per question), drawn by the helper, with the ID and role on top; its words must be the ones the package was checked with. If that address doesn't answer, Retry; no page is left out.
     - Check: every question part, slide and note of the session is in it, once.
 11. **Save** both files to Downloads, and note in this browser when they were built and a fingerprint of each. If one can't be made, the other can be saved, but the panel says clearly which one is missing.
 

@@ -94,7 +94,8 @@ FIX_LATE=1 run node $T/test-run.js $E   # v1.41.0: a fix that comes into the ses
 run node $T/test-question-parts.js $E   # v1.41.0: a question's texts and type read and written back
 run node $T/test-local-build.js $E   # the panel's side of the helper on this PC
 run node $T/test-package-build.js $E   # Build on this PC: the XML, the IDs, the fixed slides and the zip
-run node $T/test-local-run.js $E   # Build on this PC, from the button to the saved package
+run node $T/test-tutors-pdf.js $E   # Build on this PC: the tutors' PDF, its pages, notes and labels
+for o in tutors IDs 'refused|pictures' '^(?!.*(tutors|IDs|refused|pictures))'; do run node $T/test-local-run.js $E "$o"; done   # Build on this PC, from the button to the saved files
 if [ -d tools/deck-to-mt/helper/node_modules ]; then run node --test tools/deck-to-mt/helper/test/server.test.js tools/deck-to-mt/helper/test/status.test.js tools/deck-to-mt/helper/test/not-in-git.test.js; else echo "skipped: the helper's tests (cd tools/deck-to-mt/helper && npm ci)"; fi   # the helper, without TeX and Chrome
 run node $T/test-question-edit.js $E   # v1.41.0: questions in Check & edit slides
 run node $T/test-question-fix.js $E   # v1.41.0: a question fix saved, sent, published, then brought into the session

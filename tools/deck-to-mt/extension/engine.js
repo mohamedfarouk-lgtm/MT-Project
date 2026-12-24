@@ -164,6 +164,8 @@
  *   the question). A deck update that changes only the type or the answers is no longer taken as already published.
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
+ * v1.43.0: Build on this PC also makes the tutors' PDF ({sid}_slides_and_questions.pdf): the package's slides with their teacher notes,
+ *   every question part drawn with its answer, ID and role, and what is said in a question's audio as its note (tutors-pdf.js).
  * v1.42.1: Build on this PC asks QMS for each question once per build (was 7 to 12 times); its messages say what happens here, not in Export.
  * v1.42.0: Build on this PC: the MT package made on this computer with the helper (../helper), without the Session tool's build, compile
  *   or Export; its slide IDs come from the 12-digit service and are kept for the deck. Shown in the Tampermonkey version only.
@@ -279,7 +281,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.42.1';
+  const VERSION = 'v1.43.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -498,7 +500,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // Run a step; if it fails, show the error with Retry / Stop. Retry runs the same step again with everything
   // done so far kept (e.g. publish the questions in QMS, then press Retry). `fn` must be safe to repeat.
   class Stopped extends Error {}
-  async function attempt(label, fn, hint = '') {
+  async function attempt(label, fn, hint = '', stay = () => []) {  // stay: buttons that are there too while it waits
     for (;;) {
       try { return await fn(); }
       catch (e) {
@@ -506,7 +508,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         console.error(e);
         log(`<b>${esc(label)} failed:</b> ${esc(e.message)}${hint ? `<br><span style="opacity:.85">${hint}</span>` : ''}<br>Fix the problem, then press <b>Retry</b>: the work done so far is kept.`, 'err');
         // a link the person must open (opened from their click, so the browser doesn't block it)
-        const extra = e.openUrl ? [btn(e.openLabel || 'Open', () => window.open(e.openUrl, '_blank'))] : [];
+        const extra = [...stay(), ...(e.openUrl ? [btn(e.openLabel || 'Open', () => window.open(e.openUrl, '_blank'))] : [])];
         if (!await ask(`Retry: ${label}`, extra)) throw new Stopped(`Stopped at “${label}”. The work done before it is kept.`);
         log(`Retrying: ${esc(label)}…`);
       }
@@ -4560,8 +4562,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   /* ---------- Build on this PC ---------- */
   // The package made here instead of by the Session tool's server: the slides' LaTeX is ours already, the helper on this PC compiles it
   // (local-build.js), the XML comes from the quality team's builder (MMTValidate.buildXml), and package-build.js puts it together.
-  // Nothing is written to the Session tool. Kept while the page is open: downloaded pictures, and the slides of the last session.
-  const LOCAL = { pics: new Map(), made: new Map(), sid: '' };
+  // Nothing is written to the Session tool. Kept while the page is open: downloaded pictures, and the slides and drawn questions of the last session.
+  const LOCAL = { pics: new Map(), made: new Map(), drawn: new Map(), sid: '' };
   async function localHelper() {
     const h = await window.D2MLocal.status();
     if (!h.ok) throw new Error(h.error || 'The helper is not running on this PC.');
@@ -4780,7 +4782,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const info = { number: root.getAttribute('metasession_number'), title: textOf(root, 'metasession_title'), subject: root.getAttribute('subject'), sections: Object.values(titles) };
     const meta = { ...r.meta, subject: info.subject, grade: String(root.getAttribute('grade') || '').padStart(2, '0'), term: root.getAttribute('term'), title: `Session ${info.number}: ${info.title}` };
     if (!info.number || !info.title || sections.some(x => !titles[x.getAttribute('section_id')])) throw new Error('The session\'s number, its title or a section\'s title is missing in the package\'s XML.');
-    if (LOCAL.sid !== sid) { LOCAL.sid = sid; LOCAL.made.clear(); }
+    if (LOCAL.sid !== sid) { LOCAL.sid = sid; LOCAL.made.clear(); LOCAL.drawn.clear(); }
     LOCAL.cls = (r.helper.classFiles || {}).sha256 || '';
     ui.stage('slides'); RUN.what = 'make the slides';
     const build = (s, imgs) => buildSlide(s, s.sec ? titles[s.sec.sectionId] : '', meta, imgs);
@@ -4796,15 +4798,68 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const v = await validatePackage(pack.zip, sid); if (RUN.stop) throw stoppedHere();
     const count = [...root.getElementsByTagName('worksheet')].reduce((a, w) => a + w.getElementsByTagName('question').length, 0);
     log(`Package: ${root.getElementsByTagName('slide').length} slides, ${count} worksheet questions.`, 'h');
-    const url = (data, type) => URL.createObjectURL(new Blob([data], { type })), a = $('d2m-actions'); a.innerHTML = '';
-    const save = () => { const l = document.createElement('a'), u = url(pack.zip, 'application/zip'); l.href = u; l.download = `${sid}_mt.zip`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
-    a.appendChild(btn('Preview slides', () => window.open(url(pack.sessionPdf, 'application/pdf'), '_blank')));
-    window.__d2m = { pl, meta, validation: v };
-    if (!v || v.status !== 'valid') { log('The package has errors (above), so it can\'t be saved. Fix them, then build again: the slides keep their IDs.', 'err'); RUN.outcome = 'error'; return; }
-    log('The teacher notes and the tutors\' PDF are not in this package: they can\'t be made on this PC yet. For them, use <b>Build</b>.', 'warn');
+    const url = (data, type) => URL.createObjectURL(new Blob([data], { type })), show = data => window.open(url(data, 'application/pdf'), '_blank'), valid = v && v.status === 'valid';
+    const save = (data, type, name) => { const l = document.createElement('a'), u = url(data, type); l.href = u; l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+    // the package can be saved from here on, whatever happens with the tutors' PDF
+    const zipButtons = () => [btn('Preview slides', () => show(pack.sessionPdf)), ...(valid ? [btn(v.notChecked ? 'Save anyway' : 'Save MT package', () => save(pack.zip, 'application/zip', `${sid}_mt.zip`))] : [])];
+    const offer = (more = []) => { const all = [...zipButtons(), ...more], a = $('d2m-actions'); a.innerHTML = ''; if (valid && !v.notChecked) all[1].classList.add('primary'); a.append(...all); };
+    offer(); window.__d2m = { pl, meta, validation: v };
+    if (!valid) { log('The package has errors (above), so it can\'t be saved. Fix them, then build again: the slides keep their IDs.', 'err'); RUN.outcome = 'error'; return; }
     if (v.notChecked) log('The package was <b>not fully checked</b> (see above): the checks that need QMS could not run. Build again later, or save it anyway and check it with “Validate MT zip…” before you send it.', 'warn');
     else log(`The package is ready and passed the check. Look through the slides, then save it. Nothing was changed in the Session tool, which doesn't have this package.`, 'ok');
-    const b = btn(v.notChecked ? 'Save anyway' : 'Save MT package', save); if (!v.notChecked) b.classList.add('primary'); a.appendChild(b);
+    let tutors = null;
+    try { tutors = await tutorsPdf(r, xml, ids, made, zipButtons, offer); }
+    catch (e) {
+      if (!(e instanceof Stopped)) console.error(e);
+      log(`<b>The tutors' PDF was not made</b>: ${esc(e.message)}<br>The package is not affected: you can save it. Press <b>Build on this PC</b> again for the PDF; the slides and questions already made are kept.`, 'warn');
+      RUN.outcome = e instanceof Stopped ? 'stopped' : 'error'; offer(); return;
+    }
+    offer([btn('Preview tutors\' PDF', () => show(tutors)), btn('Save tutors\' PDF', () => save(tutors, 'application/pdf', `${sid}_slides_and_questions.pdf`))]);
+    log('The teacher notes are in the tutors\' PDF, not in the package.');
+  }
+
+  /* the tutors' PDF: the package's own XML and slides, every question drawn by the helper, the notes and labels in one LaTeX job (tutors-pdf.js) */
+  async function tutorsPdf(r, xml, ids, made, zipButtons, offer) {
+    const T = window.D2MTutors, { slides, pl, sl } = r, qs = pl.items.filter(i => i.kind === 'q'), t0 = Date.now(), again = fn => async () => { offer(); return fn(); };  // offer: the wait for Retry took the buttons away
+    RUN.what = 'make the tutors\' PDF'; if (RUN.stop) throw stoppedHere();
+    const entries = [...pl.fixed.map(f => ({ id: ids.slides[f.n], notes: '', n: f.n })), ...sl.map(s => ({ id: ids.slides[s.n], notes: s.notes, n: s.n })), ...qs.flatMap(q => qEntries(q).map((e, i) => ({ id: e.questionId, role: e.role, notes: e.notes, n: (q.partList && q.slides[i]) || q.n })))];
+    const printed = new Set([...sl.map(s => s.n), ...qs.flatMap(q => [q.n, ...(q.slides || [])])]), quiet = slides.filter(s => s.notes && !printed.has(s.n)).map(s => s.n);
+    if (quiet.length) log(`Slide${quiet.length > 1 ? 's' : ''} ${quiet.join(', ')}: the teacher note is not printed: only teaching slides, the recap and questions have a page for one.`, 'warn');
+    const contents = new Map(), stay = zipButtons, hint = 'The package above can be saved in the meantime.';
+    const list = await attempt('Read the questions for the tutors\' PDF', again(async () => {
+      for (const id of new Set(qs.map(q => String(q.id)))) { const j = await parentQuestion(id), q = isObj(j && j.data) ? j.data : j; contents.set(id, q && q.content); }
+      return T.pages(xml, entries, contents);
+    }), hint, stay);
+    const tex = T.notesTex(list); let notesPdf = null;
+    if (tex) notesPdf = await attempt('Make the teacher notes', again(async () => {
+      const c = await window.D2MLocal.compileSlide({ id: '000000000001', tex, files: [] }); if (RUN.stop) throw stoppedHere();
+      if (!c.ok) throw new Error(c.error || 'no answer from the helper');
+      const lost = T.missing(list, c.warnings); if (lost.length) throw new Error(`${lost.join(' ')} Change it in the deck (or, if it is in what a question's audio says, in QMS), then build again.`);
+      return c.pdf;
+    }), hint, stay);
+    // a question is drawn again only when its words in QMS changed since
+    const jobs = [...new Map(list.filter(p => p.kind === 'question').map(p => [p.key, p])).values()], words = p => JSON.stringify(contents.get(p.id)), done = p => { const d = LOCAL.drawn.get(p.key); return d && d.words === words(p); };
+    const left = () => jobs.filter(p => !done(p)); if (left().length) log(`Drawing ${left().length} question(s) for the tutors' PDF…`);
+    await attempt('Draw the questions', again(async () => {
+      const queue = left(), failed = [], bar = () => ui.progress(jobs.length - left().length, jobs.length, 'Drawing questions'); bar();
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let p; !RUN.stop && (p = queue.shift());) {
+          const d = await window.D2MLocal.drawQuestion(p.label); RUN.last = Date.now();
+          if (!d.ok) failed.push({ n: p.n, why: d.error }); else if (!d.question) failed.push({ n: p.n, why: `Question ${p.label}: its words could not be read from the Session tool` });
+          else if (!T.sameQuestion(contents.get(p.id), p.part, d.question)) failed.push({ n: p.n, why: `Question ${p.label} was changed in QMS during this build, or the Session tool still shows it as it was before. Wait a minute, then Retry; if that doesn't help, stop and build again` });
+          else LOCAL.drawn.set(p.key, { words: words(p), png: d.png, width: d.width, height: d.height });
+          bar();
+        }
+      }));
+      if (RUN.stop) throw stoppedHere();
+      if (failed.length) throw new Error(bySlide(failed).join(' '));
+    }), `The questions that worked are kept: Retry draws only the ones listed. ${hint}`, stay);
+    ui.progress(0, 0);
+    const a = await T.assemble({ pages: list, slides: made, drawn: LOCAL.drawn, notesPdf }); if (RUN.stop) throw stoppedHere();
+    if (!a.pdf) { LOCAL.drawn.clear(); throw new Error(a.problems.join(' ')); }  // one of them may be what is wrong: drawn again next time
+    const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    log(`Tutors' PDF: ${a.count.pages} pages: ${n(a.count.slides, 'slide')}, ${n(a.count.questions, 'question')}, ${n(a.count.notes, 'note')} (${Math.round((Date.now() - t0) / 1000)} s). Look through it, then save it.`, 'ok');
+    return a.pdf;
   }
 
   /* ---------- main flow ---------- */

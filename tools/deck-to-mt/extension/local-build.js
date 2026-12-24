@@ -2,7 +2,7 @@
 // engine.js uses it. In the extension (Load unpacked) nobody answers these calls.
 //   status() → versions        compileSlide({ id, tex, files: [{ name, bytes }] }) → { ok, pdf, boxes, warnings, ms } | { ok: false, error, log }
 //   photo(pictureId) → { ok, bytes, ext } | { ok: false, error }, a library photo from images.nagwa.com
-//   offPage(boxes) → { letters, text, sides } outside the page      drawQuestion(questionId) → { ok, png, width, height } | { ok: false, error }
+//   offPage(boxes) → { letters, text, sides } outside the page      drawQuestion(questionId) → { ok, png, width, height, question } | { ok: false, error }
 (() => {
   const ask = (type, data = {}, timeout = 16 * 60000) => new Promise(resolve => {
     const id = crypto.randomUUID(), end = r => { window.removeEventListener('message', on); clearTimeout(t); resolve(r); };
@@ -45,6 +45,8 @@
   }
 
   // One question as in the tutors' PDF. The helper says which files the page asks for; they are fetched and it is asked again.
+  // question: the words the page has, as the Session tool gave them (null when they can't be read)
+  const wordsIn = html => { try { return JSON.parse(/const QUESTION\s*=\s*(\{[^\n]*\})\s*;?\s*(?:\n|<\/script>)/.exec(html)[1]); } catch (e) { return null; } };
   const engine = new Map();  // the question engine's own files, the same for every question: downloaded once
   async function questionFile(url) {
     if (engine.has(url)) return engine.get(url);
@@ -61,7 +63,7 @@
       const url = location.origin + at, page = { url, type: 'text/html', b64: toB64(new TextEncoder().encode(html)) }; let more = [], a;
       for (let round = 0; round < 4; round++) {
         a = await ask('helper-question', { job: { url, files: [page, ...more] } });
-        if (a.ok) return { ok: true, png: fromB64(a.png), width: a.width, height: a.height };
+        if (a.ok) return { ok: true, png: fromB64(a.png), width: a.width, height: a.height, question: wordsIn(html) };
         if (!a.missing) { engine.clear(); return say(a.error); }  // the file at fault may be one of these
         if (round < 3) more = await Promise.all(a.missing.map(questionFile));
       }
