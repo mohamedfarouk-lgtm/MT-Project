@@ -31,6 +31,13 @@
     for (const id of want.worksheets) if (!isId(out.worksheets[id])) out.worksheets[id] = list[i++];
     return out;
   }
+  // what this browser has, and from a package made earlier only what is missing here; an ID that already belongs to another slide is left out
+  function merge(kept, more, want) {
+    const out = { slides: { ...kept.slides }, worksheets: { ...kept.worksheets } }, used = new Set([...Object.values(out.slides), ...Object.values(out.worksheets)]); let n = 0;
+    const add = (k, key) => { const id = more[k][key]; if (!isId(out[k][key]) && isId(id) && !used.has(id)) { out[k][key] = id; used.add(id); n++; } };
+    for (const s of want.slides) add('slides', s.key); for (const id of want.worksheets) add('worksheets', id);
+    return { kept: out, n };
+  }
   // a slide's text out of its LaTeX, without the section's title (the deck's slide doesn't have it)
   function texWords(tex) {
     const at = tex.indexOf('\\slidestandalone{'), body = tex.slice(at >= 0 ? at : Math.max(0, tex.indexOf('\\begin{document}')));
@@ -109,5 +116,5 @@
     return { zip: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), sessionPdf, problems };
   }
 
-  window.D2MPackage = { wanted, match, fill, fromZip, keep, kept, fixedTex, assemble };
+  window.D2MPackage = { wanted, match, fill, merge, fromZip, keep, kept, fixedTex, assemble };
 })();

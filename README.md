@@ -90,6 +90,7 @@ node tools/deck-to-mt/extension-tests/test-local-build.js tools/deck-to-mt/exten
 node tools/deck-to-mt/extension-tests/test-package-build.js tools/deck-to-mt/extension   # Build on this PC: the XML, the IDs, the fixed slides and the zip
 node tools/deck-to-mt/extension-tests/test-tutors-pdf.js tools/deck-to-mt/extension   # Build on this PC: the tutors' PDF: its pages, notes, labels and its check
 node tools/deck-to-mt/extension-tests/test-local-run.js tools/deck-to-mt/extension   # Build on this PC, from the button to the saved package and tutors' PDF
+node tools/deck-to-mt/extension-tests/test-build-local.js tools/deck-to-mt/extension   # Build all on this PC (Batch): one OK for the IDs, no draft touched, the files and the report
 node --test tools/deck-to-mt/helper/test/   # the helper itself (needs: cd tools/deck-to-mt/helper && npm ci; TeX, Nagwa's class files and Chrome on this computer)
 node tools/deck-to-mt/extension-tests/test-layout-edit.js tools/deck-to-mt/extension   # Check & edit slides: a layout slide's texts typed in place, its pictures resized together (v1.39.0)
 node tools/deck-to-mt/extension-tests/test-change-picture.js tools/deck-to-mt/extension   # Change picture on layout, block and free slides, against a server that renames files as the real one does (v1.39.0)

@@ -165,6 +165,8 @@
  * v1.41.1: the editing window's copy of the Session tool's code is from its release 826; the warning about another release works again
  *   (since release 820 the tool's file is main-….js, and the panel looked only for index-….js).
  * v1.43.2: the warning about another Session tool release comes only when code the editing window uses has changed, or it can't be checked
+ * v1.44.0: Build all on this PC: 2 to 5 decks at once on the Batch page, without the Session tool's build or Export: one OK for all
+ *       the new slide IDs, no draft touched, each deck's package and tutors' PDF saved from its row or with Save all
  * v1.43.1: the editing window's copy of the Session tool's code is from its release 833 (it no longer turns math arrows into chemistry arrows)
  * v1.43.0: Build on this PC also makes the tutors' PDF ({sid}_slides_and_questions.pdf): the package's slides with their teacher notes,
  *   every question part drawn with its answer, ID and role, and what is said in a question's audio as its note (tutors-pdf.js).
@@ -283,7 +285,7 @@
   }
 
   /* ---------- panel ---------- */
-  const VERSION = 'v1.43.2';
+  const VERSION = 'v1.44.0';
   // The panel lives in a shadow root: the page's styles and the panel's never mix, and the page's own lookups never see it.
   const HOSTEL = document.createElement('div');
   HOSTEL.id = 'd2m-host';
@@ -4573,15 +4575,18 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // (local-build.js), the XML comes from the quality team's builder (MMTValidate.buildXml), and package-build.js puts it together.
   // Nothing is written to the Session tool. Kept while the page is open: downloaded pictures, and the slides and drawn questions of the last session.
   const LOCAL = { pics: new Map(), made: new Map(), drawn: new Map(), sid: '' };
-  async function localHelper() {
-    const h = await window.D2MLocal.status();
-    if (!h.ok) throw new Error(h.error || 'The helper is not running on this PC.');
+  function helperProblem(h) {
+    if (!h.ok) return h.error || 'The helper is not running on this PC.';
     const none = [h.tex === null && 'TeX', h.classFiles === null && 'the Nagwa class files'].filter(Boolean);
-    if (none.length) throw new Error(`The helper did not find ${none.join(' or ')} on this PC.`);
+    return none.length ? `The helper did not find ${none.join(' or ')} on this PC.` : '';
+  }
+  async function localHelper() {
+    const h = await window.D2MLocal.status(), why = helperProblem(h);
+    if (why) throw new Error(why);
     log(`Helper: ready ✓${h.classFiles ? ` (class files of ${esc(h.classFiles.date)})` : ''}`, 'ok');
     return h;
   }
-  const localRefuse = why => log(`This session can't be built on this PC yet: it has ${why.map(esc).join('; ')}. Nothing was changed. Press <b>Build</b> to build it in the Session tool.`, 'err');
+  const localRefuse = why => log(`This session can't be built on this PC yet: it has ${why.map(esc).join('; ')}. Nothing was changed. ${BATCH_FRAME ? 'Build it in the Session tool.' : 'Press <b>Build</b> to build it in the Session tool.'}`, 'err');
   // What needs an ID, or null when the deck has something only the Session tool can build (said in the log)
   function localWants(slides, pl, meta) {
     const at = list => `slide${list.length > 1 ? 's' : ''} ${list.join(', ')}`;
@@ -4621,7 +4626,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     deckUpdates = new Map(r.qs.filter(q => q.update && q.text && q.id).map(q => [q.id, q]));
     let x; try { x = await localXml(r, names, r.moving); } finally { deckStandIns = new Map(); deckUpdates = new Map(); line.remove(); }
     if (x.xml) { log('The package\'s XML can be made ✓', 'ok'); return x.xml; }
-    log(`The quality team's builder refuses this deck, so no package can be made from it:<br>${x.errors.map(e => `• ${esc(e)}`).join('<br>')}<br>Nothing was changed. Fix the deck, then press <b>Build on this PC</b> again.`, 'err');
+    log(`The quality team's builder refuses this deck, so no package can be made from it:<br>${x.errors.map(e => `• ${esc(e)}`).join('<br>')}<br>Nothing was changed.${BATCH_FRAME ? '' : ' Fix the deck, then press <b>Build on this PC</b> again.'}`, 'err');
     x.errors.forEach(e => wr(slideOf(e), e));
     return null;
   }
@@ -4637,38 +4642,67 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     return xml.replace(HOLD, (m, h) => { if (!to.get(h)) throw new Error('A slide or worksheet has no ID.'); return `"${to.get(h)}"`; });
   }
 
+  // in a deck frame of the Batch page: what that page needs to know of this build ({ sid, need, from, note, zip, tutors, checked })
+  const tellBatch = o => { if (BATCH_FRAME) Object.assign(window.__d2mLocal ||= {}, o); };
+  const noteBatch = text => { if (BATCH_FRAME) ((window.__d2mLocal ||= {}).notes ||= []).push(text); };  // shown on the deck's row
   /* the IDs: this browser's for the same Google slides, else those of a package made earlier, else new ones */
   const packageUrl = sid => `${SAT}/session/download-mt?sessionId=${sid}&t=${Date.now()}`;
+  async function packageAt(sid, ms, read) {  // Stop and the limit end it, as api() does
+    const call = { ac: new AbortController(), critical: false }, t = setTimeout(() => call.ac.abort(), ms); inflight.add(call);
+    try { return await read(await fetch(packageUrl(sid), { credentials: 'include', signal: call.ac.signal })); } finally { clearTimeout(t); inflight.delete(call); call.ac.abort(); }
+  }
   async function packageThere(sid) {  // has the Session tool a package of this session? Only the answer's first line is read
-    const c = new AbortController();
-    try { return (await fetch(packageUrl(sid), { credentials: 'include', signal: c.signal })).status; } catch (e) { return 0; } finally { c.abort(); }
+    return packageAt(sid, 45000, a => a.status).catch(() => 0);
   }
   const pickZip = () => new Promise(res => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = '.zip';
     i.onchange = () => res(i.files[0] || null); i.addEventListener('cancel', () => res(null)); i.click();
   });
-  async function packageIds(sid, want, ms) {  // the IDs in the Session tool's package
-    const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
-    try { const a = await fetch(packageUrl(sid), { credentials: 'include', signal: c.signal }); if (!a.ok) throw new Error(`the Session tool answered HTTP ${a.status}`); return await window.D2MPackage.fromZip(new Uint8Array(await a.arrayBuffer()), want, sid); }
-    finally { clearTimeout(t); }
-  }
+  const packageIds = (sid, want, ms) => packageAt(sid, ms, async a => {  // the IDs in the Session tool's package
+    if (!a.ok) throw new Error(`the Session tool answered HTTP ${a.status}`);
+    return window.D2MPackage.fromZip(new Uint8Array(await a.arrayBuffer()), want, sid);
+  });
   async function localIds({ sid, deckId, want }) {
     const P = window.D2MPackage, all = want.slides.length + want.worksheets.length, stored = () => JSON.stringify(P.kept(sid, deckId));
     let kept = P.kept(sid, deckId), seen = stored(), clash = null;
-    const save = k => { try { P.keep(sid, deckId, k); } catch (e) { log(`This browser could not keep the IDs (${esc(e.message)}): the next build of this deck will get other ones.`, 'warn'); } seen = stored(); return k; };
+    const save = k => { try { P.keep(sid, deckId, k); } catch (e) { log(`This browser could not keep the IDs (${esc(e.message)}): the next build of this deck will get other ones.`, 'warn'); noteBatch('This browser could not keep the IDs: the next build of this deck gets other ones, unless you take them from the saved zip in the single-deck panel.'); } seen = stored(); return k; };
     // another tab may have built this deck while this one waited: its IDs count, or its package's IDs would be forgotten
     const otherTab = () => { if (stored() === seen) return false; kept = P.kept(sid, deckId) || kept; seen = stored(); return true; };
-    const there = await packageThere(sid);
-    if (kept && there === 200) {
+    const there = await packageThere(sid); if (RUN.stop) throw stoppedHere();
+    const inPanel = why => new Error(`${why} Build this deck in the single-deck panel, where you can choose the IDs. No IDs were used.`);
+    tellBatch({ from: kept ? 'browser' : 'new' });
+    // this browser's IDs, and a package in the Session tool that can't be read: said on the deck's row; but no new ID, the package may have it
+    const unchecked = () => {
+      if (!BATCH_FRAME) return;
+      if (P.match(kept, want).missing) throw inPanel('Some slides have no ID in this browser, and the package in the Session tool could not be read to see whether they have one there.');
+      noteBatch('Its IDs could not be compared with the package in the Session tool: check there whether that package has the same ones before you send this one.');
+    };
+    // a batch doesn't ask which IDs are right: it goes on only when that is clear
+    if (BATCH_FRAME && !kept && there === 200) {
+      log('The Session tool already has a package of this session: its IDs are used…');
+      let z; try { z = await packageIds(sid, want, 300000); } catch (e) { if (RUN.stop) throw stoppedHere(); throw inPanel(`The Session tool already has a package of this session, and its IDs could not be read (${e.message}).`); }
+      if (RUN.stop) throw stoppedHere();
+      if (P.match(z.kept, want).missing === all) throw inPanel('The Session tool already has a package of this session, but none of this deck\'s slides were found in it.');
+      if (!otherTab()) kept = save(z.kept);
+      log(`IDs taken from the package in the Session tool.${z.unsure.length ? ` Slide(s) ${z.unsure.join(', ')}: not found in that package (new, or the words changed a lot), so they get new IDs.` : ''}`, z.unsure.length ? 'warn' : 'ok');
+      tellBatch({ from: 'tool', unsure: z.unsure });
+    } else if (BATCH_FRAME && !kept && there !== 404) throw inPanel('It could not be checked whether the Session tool already has a package of this session, and this browser has no IDs for this deck.');
+    else if (kept && there === 200) {
+      let unread = '';
       const line = log('Comparing this browser\'s IDs with the package in the Session tool…');
-      try { const z = await packageIds(sid, want, 60000), differs = k => Object.entries(z.kept[k]).some(([key, id]) => kept[k][key] && kept[k][key] !== id); if (differs('slides') || differs('worksheets')) clash = z; }
-      catch (e) { log(`The Session tool has a package of this session, and its IDs could not be compared with this browser's (${esc(e.message)}). This browser's IDs are used.`, 'warn'); }
+      try { const z = await packageIds(sid, want, 60000), differs = k => Object.entries(z.kept[k]).some(([key, id]) => kept[k][key] && kept[k][key] !== id); if (differs('slides') || differs('worksheets')) clash = z;
+        // a slide without an ID here may have one in that package
+        else { const more = P.merge(kept, z.kept, want); if (more.n) { kept = save(more.kept); log(`${more.n} ID(s) this browser didn't have taken from the package in the Session tool.`, 'ok'); } } }
+      catch (e) { unread = e.message; log(`The Session tool has a package of this session, and its IDs could not be compared with this browser's (${esc(e.message)}). This browser's IDs are used.`, 'warn'); }
       line.remove(); if (RUN.stop) throw stoppedHere();
+      if (unread) unchecked();
+      if (clash && BATCH_FRAME) throw inPanel('The Session tool has a package of this session with other IDs than the ones this browser keeps for this deck.');
       if (clash) log('The Session tool has a package of this session with <b>other IDs</b> than the ones this browser keeps for this deck. Use the IDs of the package that is in use: with the other ones, the slides are new slides for whoever has it.', 'warn');
     } else if (there === 200) log('The Session tool already has a package of this session, and this browser has no IDs for this deck. If that package is in use, use its IDs: with new ones, the slides are new slides for whoever has the old package.', 'warn');
     else if (there !== 404) log(`It could not be checked whether the Session tool already has a package of this session. ${kept ? 'This browser\'s IDs are used.' : 'If there is one in use, choose its zip below, so its IDs are kept.'}`, 'warn');
+    if (kept && there !== 200 && there !== 404) unchecked();
     for (;;) {
-      const { ids, missing } = P.match(kept, want);
+      const { ids, missing } = P.match(kept, want); tellBatch({ need: missing });
       if (!missing && !clash) return ids;
       let from = null;
       const go = () => { const b = $('d2m-actions').querySelector('.primary'); if (b) b.click(); };
@@ -4813,6 +4847,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const zipButtons = () => [btn('Preview slides', () => show(pack.sessionPdf)), ...(valid ? [btn(v.notChecked ? 'Save anyway' : 'Save MT package', () => save(pack.zip, 'application/zip', `${sid}_mt.zip`))] : [])];
     const offer = (more = []) => { const all = [...zipButtons(), ...more], a = $('d2m-actions'); a.innerHTML = ''; if (valid && !v.notChecked) all[1].classList.add('primary'); a.append(...all); };
     offer(); window.__d2m = { pl, meta, validation: v };
+    if (valid) tellBatch({ zip: { name: `${sid}_mt.zip`, bytes: pack.zip }, checked: v.notChecked ? 'VALID, API checks not run' : 'VALID' });
     if (!valid) { log('The package has errors (above), so it can\'t be saved. Fix them, then build again: the slides keep their IDs.', 'err'); RUN.outcome = 'error'; return; }
     if (v.notChecked) log('The package was <b>not fully checked</b> (see above): the checks that need QMS could not run. Build again later, or save it anyway and check it with “Validate MT zip…” before you send it.', 'warn');
     else log(`The package is ready and passed the check. Look through the slides, then save it. Nothing was changed in the Session tool, which doesn't have this package.`, 'ok');
@@ -4820,9 +4855,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     try { tutors = await tutorsPdf(r, xml, ids, made, zipButtons, offer); }
     catch (e) {
       if (!(e instanceof Stopped)) console.error(e);
-      log(`<b>The tutors' PDF was not made</b>: ${esc(e.message)}<br>The package is not affected: you can save it. Press <b>Build on this PC</b> again for the PDF; the slides and questions already made are kept.`, 'warn');
+      log(`<b>The tutors' PDF was not made</b>: ${esc(e.message)}<br>The package is not affected: you can save it.${BATCH_FRAME ? '' : ' Press <b>Build on this PC</b> again for the PDF; the slides and questions already made are kept.'}`, 'warn');
       RUN.outcome = e instanceof Stopped ? 'stopped' : 'error'; offer(); return;
     }
+    tellBatch({ tutors: { name: `${sid}_slides_and_questions.pdf`, bytes: tutors } });
     offer([btn('Preview tutors\' PDF', () => show(tutors)), btn('Save tutors\' PDF', () => save(tutors, 'application/pdf', `${sid}_slides_and_questions.pdf`))]);
     log('The teacher notes are in the tutors\' PDF, not in the package.');
   }
@@ -4877,6 +4913,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (RUN.active) return;
     Object.assign(RUN, { active: true, stop: false, critical: 0, what: '', lastCall: '', last: Date.now(), outcome: '', sid: null, dry });
     if (!BATCH_FRAME) try { localStorage.setItem('d2m-last-url', $('d2m-url').value.trim()); } catch (e) {}  // D-21
+    if (BATCH_FRAME) window.__d2mLocal = local ? {} : null;  // the last build's files are not this one's
     ui.busy(true); ui.stage(null); ui.progress(0, 0); ui.status('running', dry ? 'Dry run' : 'Building');
     try { await run(dry, local); }
     catch (e) {
@@ -4893,7 +4930,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   $('d2m-dryrun').onclick = () => start(true);
   $('d2m-build').onclick = () => start(false);
   $('d2m-local').onclick = () => start(false, true);
-  $('d2m-local').hidden = !(window.D2MLocal && window.D2MPackage);  // the helper is reached through the Tampermonkey script only
+  const canLocal = () => !!(window.D2MLocal && window.D2MPackage);
+  $('d2m-local').hidden = !canLocal();  // the helper is reached through the Tampermonkey script only
   $('d2m-stop').onclick = () => {
     RUN.stop = true; ui.status('stopped', RUN.critical ? 'Stopping after this step…' : 'Stopping…');
     if (!RUN.critical) for (const z of [...sleepers]) if (!z.critical) z.stop(stoppedHere());
@@ -5028,7 +5066,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
 #d2m-bt .top .seg{min-width:190px}
 #d2m-bt .main{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;min-height:0}
 #d2m-bt textarea{width:100%;min-height:110px;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
-#d2m-bt #bt-report[hidden]{display:none}
+#d2m-bt #bt-report[hidden],#d2m-bt #bt-files[hidden]{display:none}
 #d2m-bt .row{display:flex;gap:10px;align-items:center}
 #d2m-bt .msg{font-size:12px;color:var(--muted)}
 #d2m-bt table{border-collapse:collapse;width:100%;font-size:12.5px}
@@ -5148,7 +5186,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   function continueSelected() {
     const selected = waiting();
-    if (!selected.length || selected.length > 5 || BATCH.checking || BATCH.reading || BATCH.building) return;
+    if (!selected.length || selected.length > 5 || BATCH.checking || BATCH.reading || BATCH.building || !dropFiles()) return;
     dropFrames();
     BATCH.contTable = true; BATCH.sel = 1;
     BATCH.rows = selected.map((r,i) => ({
@@ -5383,6 +5421,25 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const choices = CHOICES[r.draft?.kind];
     return r.waiting && choices ? choices.filter(c => c !== 'continue') : choices;
   }
+  // Build all on this PC: the finished files live here, in the batch page, not in the deck's frame. They stay after a Save (a click
+  // doesn't prove that Chrome saved the file); whatever would drop unsaved ones asks first.
+  const notSaved = rows => rows.flatMap(r => Object.values(r.b?.files || {})).filter(f => !f.saved);
+  const nFiles = n => `${n} file${n === 1 ? '' : 's'}`;
+  const dropFiles = (rows = BATCH.rows) => { const n = notSaved(rows).length; return !n || confirm(`${nFiles(n)} made on this PC ${n === 1 ? 'is' : 'are'} not saved yet. Go on without saving?`); };
+  const fileUrl = f => { const u = URL.createObjectURL(new Blob([f.bytes], { type: f.type })); setTimeout(() => URL.revokeObjectURL(u), 10 * 60000); return u; };
+  function saveFile(f) {
+    const a = document.createElement('a'); a.href = fileUrl(f); a.download = f.name; a.click();
+    f.saved = true; render();
+  }
+  async function saveAll() { for (const f of notSaved(BATCH.rows)) if (!f.unchecked && !f.saved) { saveFile(f); await btWait(400); } }  // Chrome drops downloads that start at the same moment
+  function renderFiles() {
+    const bar = BATCH.el.querySelector('#bt-files'), list = notSaved(BATCH.rows), n = list.filter(f => !f.unchecked).length, un = list.length - n;
+    const text = [n && `${nFiles(n)} made on this PC ${n === 1 ? 'is' : 'are'} not saved yet.`, un && `${un} package${un === 1 ? ' was' : 's were'} not fully checked: save ${un === 1 ? 'it' : 'them'} from the deck itself.`].filter(Boolean).join(' ');
+    bar.hidden = !text; if (bar.dataset.text === text) return;
+    bar.dataset.text = text; bar.textContent = text;
+    if (n) { const go = document.createElement('button'); go.className = 'b build'; go.id = 'bt-save-all'; go.textContent = 'Save all'; go.title = 'If Chrome asks whether this page may download several files, allow it.'; go.onclick = saveAll; bar.append(' ', go); }
+  }
+  if (!BATCH_FRAME) window.addEventListener('beforeunload', e => { if (notSaved(BATCH.rows).length) { e.preventDefault(); e.returnValue = ''; } });
   function openBatch() {
     if (RUN.active) return;
     RUN.stop = false;  // a Stop pressed earlier in this tab would make every read below fail (api() refuses while RUN.stop is set)
@@ -5394,9 +5451,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     el.innerHTML = `<div class="win"><div class="top"><b>Deck → MT</b><div class="seg" role="group" aria-label="Deck mode"><button class="sg" id="bt-back" aria-pressed="false">Single deck</button><button class="sg on" aria-pressed="true">Batch</button></div></div>
       <div class="main">
         <details id="bt-linkbox" open><summary>Deck links</summary><textarea id="bt-links" aria-label="Deck links" placeholder="Paste 2 to 5 deck links, one per line. They are read as soon as you paste."></textarea><div class="msg">Checking reads the decks without changing them.</div></details>
-        <div class="row bt-tools"><button class="b dry" id="bt-check" title="Dry run every deck that can be built, all at once, each in its own hidden frame. Nothing is created, sent or changed.">Check all</button><button class="b build" id="bt-build" disabled>Build all</button><button class="b val" id="bt-read" title="Read the same links again (a deck changed since)">Read decks again</button><button class="b stop" id="bt-stopall" title="Stop every deck that is still building or waiting." hidden>Stop all</button><div class="msg" id="bt-msg" role="status"></div></div>
+        <div class="row bt-tools"><button class="b dry" id="bt-check" title="Dry run every deck that can be built, all at once, each in its own hidden frame. Nothing is created, sent or changed.">Check all</button><button class="b build" id="bt-build" disabled>Build all</button><button class="b build" id="bt-build-local" disabled hidden>Build all on this PC</button><button class="b val" id="bt-read" title="Read the same links again (a deck changed since)">Read decks again</button><button class="b stop" id="bt-stopall" title="Stop every deck that is still building or waiting." hidden>Stop all</button><div class="msg" id="bt-msg" role="status"></div></div>
         <div class="bt-keep" id="bt-keep" hidden>Keep this tab visible while the batch runs (its own window is fine). Chrome slows down hidden tabs.</div>
         <div class="row" id="bt-report" role="status" hidden></div>
+        <div class="row" id="bt-files" role="status" hidden></div>
         <div id="bt-cols" hidden><nav id="bt-list" aria-label="Decks"></nav><div id="bt-table"></div></div>
         <section id="bt-gfx" class="cf">
           <b id="bt-gfx-heading">Waiting for Graphic</b>
@@ -5413,6 +5471,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#bt-links').value = BATCH.text; q('#bt-linkbox').open = !BATCH.rows.length;
     q('#bt-back').onclick = closeBatch;
     q('#bt-build').onclick = () => { buildAll(); };
+    q('#bt-build-local').hidden = !canLocal(); q('#bt-build-local').onclick = buildAllLocal;
     q('#bt-stopall').onclick = () => {
       if (!BATCH.building) return;
       if (BATCH.cancelConfirm) BATCH.cancelConfirm();  // an open Clear confirm counts as Cancel: nothing is cleared
@@ -5473,6 +5532,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (b.classList.contains('bt-stop') && canStop(r.b)) stopDeck(r, currentStep(r), 'stopped by you');
       if (b.classList.contains('bt-recheck')) recheck(r);
       if (b.classList.contains('bt-join')) joinBatch(r);
+      const file = b.dataset.file && r.b?.files?.[b.dataset.file];
+      if (file) { if (b.dataset.do === 'show') window.open(fileUrl(file), '_blank'); else saveFile(file); }
       if (r.b?.state === 'parked' && r.b.type === 'export') {
         if (b.classList.contains('bt-edit') && !REVIEW.el) editRow(r);
         if (b.classList.contains('bt-preview')) {
@@ -5503,6 +5564,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (BATCH.checking) { msg.textContent = 'Wait until the check ends, then read the decks again.'; return; }
     if (BATCH.building) { msg.textContent = 'Wait until the build ends, then read the decks again.'; return; }
     if (BATCH.reading) { BATCH.again = { force: !!(force || (BATCH.again && BATCH.again.force)) }; return; }  // read again once this read ends
+    if (!dropFiles()) { box.value = BATCH.text; return; }
     showBatchReport();
     BATCH.contTable = false;
     dropFrames();  // the rows are replaced: their frames go too (frame numbers start again; a later Check all makes new ones, WR-01)
@@ -5591,7 +5653,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         ${r.draft ? `<span class="bt-draft">${esc(draftText(r.draft))}</span>` : ''}${/^https:\/\/docs\.google\.com\//.test(r.url) ? `<a href="${gfxAttr(r.url)}" target="_blank" rel="noopener">Open deck</a>` : `<span class="mono">${esc(r.url)}</span>`}</div>
       ${r.waiting ? '<div class="bt-amber">Waiting for Graphic. Finish it with Continue batch below.</div>' : ''}
       ${stepsBar(r)}<div class="bt-build">${buildCell(r)}</div>
-      ${r.choice ? `<label class="bt-choice-cell">When building: <select class="bt-choice"${BATCH.building && !r.rechecked ? ' disabled' : ''}>${draftChoices(r).map(c => `<option value="${c}"${c === r.choice ? ' selected' : ''}>${CHOICE_LABEL[c]}</option>`).join('')}</select></label>` : ''}
+      ${r.choice ? `<label class="bt-choice-cell">${canLocal() ? 'Build all in the Session tool:' : 'When building:'} <select class="bt-choice"${BATCH.building && !r.rechecked ? ' disabled' : ''}>${draftChoices(r).map(c => `<option value="${c}"${c === r.choice ? ' selected' : ''}>${CHOICE_LABEL[c]}</option>`).join('')}</select></label>` : ''}
       <div class="bt-check">${checkCell(r)}</div></section>`).join('');
     for (const r of rows) if (r.folds?.log) fillLog(r);
     renderList();
@@ -5603,6 +5665,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     q('#bt-back').title = BATCH.building ? 'Wait until the build ends.' : BACK_TIP;
     q('#bt-read').disabled = any || BATCH.reading || BATCH.building;
     const g = buildGate(); q('#bt-build').disabled = !g.ok; q('#bt-build').title = g.why;
+    const gl = buildGate(true); q('#bt-build-local').disabled = !gl.ok; q('#bt-build-local').title = gl.why;
+    renderFiles();
     q('#bt-stopall').hidden = !BATCH.building; q('#bt-keep').hidden = !BATCH.building;
     q('#bt-links').readOnly = BATCH.building;
     renderAttn();
@@ -5616,7 +5680,8 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const n = issueRows(r).length;  // the same count as the deck's own list
     return r.status === 'Issues' ? [n ? `${n} issue${n === 1 ? '' : 's'}` : 'Issues', 'wait'] : [r.status || 'Not checked', /^Ready/.test(r.status || '') ? 'done' : 'off'];
   }
-  const stageAt = r => !r.b || r.b.end === 'done' ? (r.b ? STAGES.length : 0) : STAGES.findIndex(([k]) => k === r.b.stage);
+  const stagesOf = r => r.b?.local ? STAGES.filter(([k]) => ['read', 'check', 'qms', 'slides', 'validate'].includes(k)) : STAGES;
+  const stageAt = r => !r.b || ['done', 'local'].includes(r.b.end) ? (r.b ? stagesOf(r).length : 0) : stagesOf(r).findIndex(([k]) => k === r.b.stage);
   function renderList() {
     const nav = BATCH.el && BATCH.el.querySelector('#bt-list'); if (!nav) return;
     const rows = BATCH.rows, sel = (rows.find(r => r.k === BATCH.sel) || rows[0] || {}).k;
@@ -5625,7 +5690,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     rows.forEach((r, i) => {
       const [text, cls] = cardState(r), el = nav.children[i], at = stageAt(r), d = r.b && r.b.state !== 'ended' ? String(r.b.detail || '') : '';
       const html = `<span class="bt-ch"><b>${esc(shortName(r))}</b><span class="bt-cs ${cls}">${esc(text)}</span></span><span class="bt-small">${esc(r.name || r.url)}</span>${d ? `<span class="bt-small">${esc(d)}</span>` : ''}`
-        + (r.b && r.b.facts && at > 0 ? `<span class="bt-pr"><i style="width:${Math.round(at / STAGES.length * 100)}%"></i></span>` : '');
+        + (r.b && r.b.facts && at > 0 ? `<span class="bt-pr"><i style="width:${Math.round(at / stagesOf(r).length * 100)}%"></i></span>` : '');
       if (el._html !== html) { el._html = html; el.innerHTML = html; }
       el.dataset.pick = r.k;
       if (r.k === sel) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
@@ -5633,7 +5698,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   function stepsBar(r) {
     const at = stageAt(r);
-    return !r.b || !r.b.facts ? '' : `<ol class="bt-steps">${STAGES.map(([, t], i) => `<li class="${i < at ? 'd' : i === at ? 'o' : ''}">${t}</li>`).join('')}</ol>`;
+    return !r.b || !r.b.facts ? '' : `<ol class="bt-steps">${stagesOf(r).map(([, t], i) => `<li class="${i < at ? 'd' : i === at ? 'o' : ''}">${t}</li>`).join('')}</ol>`;
   }
   // the deck's own log, read from its frame while it is folded open
   function fillLog(r) {
@@ -5859,11 +5924,11 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // D-09: read that deck again, flag duplicates again over every row, then Dry run only that deck
   // v1.38.0: Check all does the same for every row. It used to run the Dry run only and keep the draft as first read, so a session
   // changed since then (built in the single-deck panel) was “not started” on every Build all (EG G9 T2 S03). The choice is kept.
-  const canRecheck = r => !r.checking && !BATCH.reading && (!BATCH.building || (BATCH.build?.kind === 'build' && r.b?.state === 'ended' && r.b.end !== 'done'));
+  const canRecheck = r => !r.checking && !BATCH.reading && (!BATCH.building || (BATCH.build?.kind === 'build' && r.b?.state === 'ended' && !['done', 'local'].includes(r.b.end)));
   const recheck = r => refreshRows([r]);
   async function refreshRows(list) {
     list = list.filter(canRecheck);
-    if (!list.length) return;
+    if (!list.length || !dropFiles(list)) return;
     if (!BATCH.building) showBatchReport();
     for (const r of list) Object.assign(r, { flags: [], reading: true, draft: null, wanted: r.choice, choice: null, buildable: false, status: '', issues: [], notes: [], anyway: false, checking: true, rechecked: false });
     BATCH.checking += list.length; render();
@@ -5915,6 +5980,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     [/^Continue: reserve IDs$/, 'ok', 'send'], [/^Continue: send \d+ to QMS$/, 'ok', 'send'],
     [/^Continue: move \d+ question\(s\)$/, 'ok', 'send'], [/^Continue: send \d+ update\(s\)$/, 'ok', 'send'],
     [/^Continue: publish it for me$/, 'ok', 'publish'], [/^Continue: send to Graphic$/, 'ok', 'graphic'], [/^Continue: export MT package$/, 'ok', 'export'],
+    [/^Continue: make the package$/, 'ok', 'ids'],  // Build all on this PC
     [/^I published them, continue$/, 'wait', 'new'], [/^Check again$/, 'wait', 'new-again'],
     [/^I published the move, continue$/, 'wait', 'move'], [/^I published the updates, continue$/, 'wait', 'updates'],
     [/^Continue: fetch images$/, 'stop', 'sent to Graphic earlier: finish it with Continue batch.'],
@@ -5924,22 +5990,24 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (const [re, cls, x] of PROMPTS) { const m = re.exec(label); if (m) return { cls, x, m, label }; }
     return { cls: 'unknown', label };
   }
-  const OK_TYPES = ['send', 'publish', 'graphic', 'export'];  // pipeline order
-  const OK_NAME = { send: 'Send to QMS', publish: 'Publish', graphic: 'Send to Graphic', export: 'Export' };
-  const OK_BTN = { send: 'Send to QMS', publish: 'Publish the jobs', graphic: 'Send to Graphic', export: 'Export MT packages' };
+  const OK_TYPES = ['send', 'publish', 'ids', 'graphic', 'export'];  // pipeline order
+  const OK_NAME = { send: 'Send to QMS', publish: 'Publish', ids: 'New slide IDs', graphic: 'Send to Graphic', export: 'Export' };
+  const OK_BTN = { send: 'Send to QMS', publish: 'Publish the jobs', ids: 'Take the IDs', graphic: 'Send to Graphic', export: 'Export MT packages' };
   const DONE_LINE = 'Export finished and published.';
   const GFX_LINE = /^Stopped before Export because some (images|questions) are waiting for Graphic\.$/;
   const BACK_TIP = 'Close the batch page and go back to the single-deck panel (the rows are kept)';
   // D-15: Build all needs every row to build to have a Check all / Re-check result: Ready, Ready – n notes, or Issues with build
   // anyway ticked. A row built in an earlier batch needs a new check first (its draft no longer matches its check).
   const checkedOk = r => !r.stale && (/^Ready/.test(r.status || '') || (r.status === 'Issues' && !!r.anyway));
-  function buildGate() {
+  const builtHere = r => r.b?.end === 'local';  // built on this PC: it keeps its files until it is checked again
+  function buildGate(local = false) {
     if (BATCH.contTable) return {ok:false, why:BATCH.building ? 'The batch is running.' : CONT_TABLE};
     if (BATCH.building) return { ok: false, why: 'The batch is building.' };
     if (BATCH.checking || BATCH.reading) return { ok: false, why: 'Wait until the check ends.' };
-    const sel = selection().filter(e => e.buildable && e.choice !== 'skip');
-    if (!sel.length) return { ok: false, why: 'No deck to build: every row is on Skip or can\'t be built.' };
-    if (!sel.every(e => checkedOk(BATCH.rows.find(r => r.k === e.k)))) return { ok: false, why: 'Check all first: every deck to build needs a Ready result, or Issues with build anyway ticked.' };
+    const sel = selection().filter(e => e.buildable && (local ? !builtHere(BATCH.rows.find(r => r.k === e.k)) : e.choice !== 'skip'));
+    if (!sel.length) return { ok: false, why: local ? BATCH.rows.some(builtHere) ? 'These decks are built. Re-check one to build it again.' : 'None of these decks can be built.' : 'No deck to build: every row is on Skip or can\'t be built.' };
+    if (!sel.every(e => checkedOk(BATCH.rows.find(r => r.k === e.k)))) return { ok: false, why: local && sel.some(e => BATCH.rows.find(r => r.k === e.k).b) ? 'Re-check the deck(s) that stopped first.' : 'Check all first: every deck to build needs a Ready result, or Issues with build anyway ticked.' };
+    if (local) return { ok: true, why: 'Make every deck\'s MT package and tutors\' PDF on this PC, all at once. No draft in the Session tool is opened, cleared or changed. Decks already built keep their files. To leave a deck out, stop it before you OK its IDs.' };
     return { ok: true, why: 'Build every deck that is not on Skip, all at once, each on its own session. Live steps wait for one OK per step type.' };
   }
   const nDecks = n => `${n} deck${n === 1 ? '' : 's'}`;
@@ -5949,19 +6017,19 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   const CLEAR_SETTLE_MS = 5000;  // D-18: the short wait after the clears, before each cleared session is checked again
   const REPORT_KEY = 'd2m-batch-report';
   const REPORT_FIELDS = 'deck deck_link session_id grade_term status stopped_at reason graphic_done package_validation issues issue_text date_time'.split(' ');
-  const REPORT_STATES = ['Exported', 'Waiting for Graphic', 'Stopped', 'Skipped'];
+  const REPORT_STATES = ['Exported', 'Built on this PC', 'Waiting for Graphic', 'Stopped', 'Skipped'], REPORT_MADE = ['Exported', 'Built on this PC'];
   function localMinute(time) {
     const d = new Date(time), pad = x => String(x).padStart(2, '0');
     return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
   function reportRow(r) {
     const b = r.b, grade = /^([^?]+) \/ ([^?]+)$/.exec(r.gradeTerm);
-    const status = ({done:'Exported', graphic:'Waiting for Graphic', skipped:'Skipped'})[b.end] || 'Stopped';
+    const status = ({done:'Exported', local:'Built on this PC', graphic:'Waiting for Graphic', skipped:'Skipped'})[b.end] || 'Stopped';
     return {
       deck:r.name || '', deck_link:r.url, session_id:/^\d{12}$/.test(r.sid) ? r.sid : '',
       grade_term:grade ? 'Grade ' + grade[1] + ', Term ' + grade[2] : 'unknown', status,
       stopped_at:status === 'Stopped' ? b.status.replace(/^Stopped(?: at |: )/, '') : '',
-      reason:b.reason || (status === 'Exported' ? '' : b.detail || ''), graphic_done:b.graphicDone || '',
+      reason:b.reason || (REPORT_MADE.includes(status) ? '' : b.detail || ''), graphic_done:b.graphicDone || '',
       package_validation:b.validation || 'not exported', issues:b.count || '', issue_text:(b.issues || []).join(' | '),
       date_time:localMinute(b.endedAt)
     };
@@ -5973,7 +6041,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
           !Number.isFinite(new Date(p.endedAt).getTime()) || !Array.isArray(p.rows) || !p.rows.length) return;
       if (p.rows.every(r => r && REPORT_FIELDS.every(k => typeof r[k] === 'string') && REPORT_STATES.includes(r.status) &&
           /^(\d{12})?$/.test(r.session_id) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(r.date_time) &&
-          (r.status === 'Exported' ? ['VALID','VALID, API checks not run','INVALID','not checked'].includes(r.package_validation) :
+          (REPORT_MADE.includes(r.status) ? ['VALID','VALID, API checks not run','INVALID','not checked'].includes(r.package_validation) :
            r.package_validation === 'not exported') &&
           (r.package_validation === 'INVALID' ? /^\d+$/.test(r.issues) : r.issues === (r.package_validation.startsWith('VALID') ? '0' : '')))) return p;
     } catch (_) { /* Storage may be unavailable. */ }
@@ -5985,7 +6053,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     return REPORT_STATES.map(status => {
       const n = rows.filter(r => r.status === status).length;
       const name = status[0].toLowerCase() + status.slice(1);
-      return n ? n + ' ' + name + (status === 'Exported' && notes.length ? ' (' + notes.join(', ') + ')' : '') : '';
+      return n ? n + ' ' + name + (REPORT_MADE.includes(status) && notes.length ? ' (' + notes.join(', ') + ')' : '') : '';
     }).filter(Boolean).join(', ') + '.';
   }
   function reportCsv(rows) {
@@ -6020,18 +6088,28 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   // Press Build all (UI-SPEC Interaction Contract): D-15 gate → D-16 re-read of every selected draft → Pitfall 6 guard → the one
   // Clear confirm (Cancel: nothing starts) → the Clear rows cleared one after another (D-17) → a short wait and the 404 check of
   // every cleared session (D-18) → every remaining deck starts together. The page's only POST is the confirmed delete.
-  async function buildAll(continuing = false) {
-    if (!BATCH.el || BATCH.building || (!continuing && !buildGate().ok)) return;
+  // Build all on this PC: the helper is asked once, before any deck starts
+  async function buildAllLocal() {
+    if (BATCH.asking || !buildGate(true).ok) return;
+    BATCH.asking = true;
+    const why = await window.D2MLocal.status().then(helperProblem, e => String((e && e.message) || e)).finally(() => { BATCH.asking = false; });
+    if (!BATCH.el) return;
+    if (why) BATCH.el.querySelector('#bt-msg').textContent = `${why} Nothing was started. Start the helper, then press the button again.`;
+    else buildAll(false, true);
+  }
+  async function buildAll(continuing = false, local = false) {
+    if (!BATCH.el || BATCH.building || (!continuing && !buildGate(local).ok)) return;
+    const stay = r => local && builtHere(r); if (!dropFiles(BATCH.rows.filter(r => !stay(r)))) return;
     RUN.stop = false;  // as openBatch: a Stop pressed earlier in this tab would make the page's reads fail
-    const todo = BATCH.rows.filter(r => r.buildable && r.choice !== 'skip'), skipped = BATCH.rows.filter(r => r.buildable && r.choice === 'skip');
+    const skip = r => !local && r.choice === 'skip', todo = BATCH.rows.filter(r => r.buildable && !skip(r) && !stay(r)), skipped = BATCH.rows.filter(r => r.buildable && skip(r));
     showBatchReport();
-    BATCH.building = true; BATCH.build = { kind: continuing ? 'continue' : 'build', grants: new Map(), okd: {}, open: {}, releasing: {}, titleWas: document.title, alerts: [], waitList: [], joined: [] };
+    BATCH.building = true; BATCH.build = { kind: continuing ? 'continue' : 'build', local, grants: new Map(), okd: {}, open: {}, releasing: {}, titleWas: document.title, alerts: [], waitList: [], joined: [] };
     const Audio = window.AudioContext || window.webkitAudioContext;
     try { if (Audio) BATCH.build.audio = new Audio(); } catch (_) { /* sound is optional */ }
-    for (const r of BATCH.rows) r.b = null;
+    for (const r of BATCH.rows) if (!stay(r)) r.b = null;
     for (const r of skipped) r.b = { state: 'ended', end: 'skipped', endedAt:Date.now(), status: 'Skipped', cls: 'off', detail: '' };
-    for (const r of todo) r.b = { facts: checkFacts(r), state: 'starting', status: 'Starting…', cls: 'run', detail: '' };
-    BATCH.el.querySelector('#bt-msg').textContent = 'Checking the drafts again…';
+    for (const r of todo) r.b = { local, facts: checkFacts(r), state: 'starting', status: 'Starting…', cls: 'run', detail: '' };
+    BATCH.el.querySelector('#bt-msg').textContent = local ? 'Starting…' : 'Checking the drafts again…';
     render();
     let cancelled = false;
     try {
@@ -6068,7 +6146,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
   }
   // Build all's start for the rows given (also one deck put back with Build now). False: the Clear confirm was cancelled.
+  const driveAll = rows => Promise.all(rows.map(r => driveDeck(r).catch(e => endDeck(r, { end: 'stopped', status: `Stopped at ${r.b.step || 'start'}`, cls: 'stopped', detail: String((e && e.message) || e) }))));
   async function startRows(todo) {
+      if (BATCH.build.local) { barrier(); await driveAll(todo); return true; }  // no draft is touched: nothing to compare or clear
       // D-16: GETs only; a row whose draft is not the one its check saw is not started (the others go ahead)
       await Promise.all(todo.map(async r => {
         const d = await draftMatch(r.sid, r.pl, r.url).catch(e => ({ kind: 'unknown', error: e.message }));
@@ -6111,10 +6191,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       }
       const go = todo.filter(r => canStop(r.b));
       barrier();
-      await Promise.all(go.map(r => driveDeck(r).catch(e => endDeck(r, { end: 'stopped', status: `Stopped at ${r.b.step || 'start'}`, cls: 'stopped', detail: String((e && e.message) || e) }))));
+      await driveAll(go);
       return true;
   }
-  const canJoin = r => BATCH.building && !!r.rechecked && !r.checking && r.b?.state === 'ended' && r.buildable && r.choice !== 'skip' && checkedOk(r);
+  const canJoin = r => BATCH.building && !!r.rechecked && !r.checking && r.b?.state === 'ended' && r.buildable && (BATCH.build.local || r.choice !== 'skip') && checkedOk(r);
   function joinBatch(r) {
     const B = BATCH.build;
     if (!canJoin(r)) return;
@@ -6122,7 +6202,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     r.rechecked = false;
     B.grants.delete(r.k);  // an OK given before it stopped doesn't cover this run
     for (const t of OK_TYPES) B.okd[t]?.delete(r.k);
-    r.b = { facts: checkFacts(r), state: 'starting', status: 'Starting…', cls: 'run', detail: '' };
+    r.b = { local: B.local, facts: checkFacts(r), state: 'starting', status: 'Starting…', cls: 'run', detail: '' };
     barrier();
     B.joined.push(startRows([r]).then(started => {
       if (!started && canStop(r.b)) { r.b = before; r.rechecked = true; barrier(); }  // Clear cancelled: nothing changed
@@ -6155,7 +6235,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (primaryOf(b.R) === p) p.click();
   }
   const hasGrant = (r, t) => { const g = BATCH.build && BATCH.build.grants.get(r.k); return !!(g && g.has(t)); };
-  const primaryOf = R => [...R.querySelectorAll('#d2m-actions .d2m-btn.primary')].pop() || null;  // ask() appends it last
+  const primaryOf = R => [...R.querySelectorAll('#d2m-actions .d2m-btn.primary')].filter(x => !/^Save /.test(x.textContent)).pop() || null;  // ask() appends it last; a Save button is no question
+  const localOf = b => { try { return b.f?.contentWindow?.__d2mLocal || null; } catch (e) { return null; } };  // what a build on this PC says of itself (tellBatch)
+  const AGAIN = 'Fix the cause, then Re-check and build it again: the IDs it already has stay the same.';
   // one deck: its frame's Build, then every prompt answered, parked or stopped until the frame's run ends
   async function driveDeck(r) {
     const b = r.b;
@@ -6164,8 +6246,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const R = await waitEngine(f);
     if (!canStop(b)) return;
     if (!R) return endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: `the tool did not start in its frame${r.injectError ? ` (${r.injectError})` : ''}` });
-    const go = R.getElementById('d2m-build'), stop = R.getElementById('d2m-stop');
-    if (go.disabled || !stop.disabled) return endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: 'the frame was busy with another run' });
+    const go = R.getElementById(b.local ? 'd2m-local' : 'd2m-build'), stop = R.getElementById('d2m-stop');
+    if (b.local && go.hidden) return endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: 'the helper can\'t be reached from this deck\'s frame: reload the page' });
+    if (R.getElementById('d2m-build').disabled || !stop.disabled) return endDeck(r, { end: 'stopped', status: 'Stopped at start', cls: 'stopped', detail: 'the frame was busy with another run' });
     // UI-SPEC safety rule: while the batch drives the frame, its own action row is hidden, so Show is read-only
     const st = f.contentDocument.createElement('style'); st.id = 'd2m-batch-drive'; st.textContent = '#d2m-actions{display:none!important}'; R.appendChild(st);
     Object.assign(b, { f, R, stop, seen: null, at: null, ran: false });
@@ -6190,6 +6273,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (!b.stop.disabled) b.ran = true; else if (b.ran) return finishDeck(r);  // the run has ended
     const p = primaryOf(R);
     if (b.stopping) { if (p && p !== b.seen) { b.seen = p; clickStop(R); } return; }
+    // the deck may name another session since its check: known before any ID is taken or question sent
+    const mine = b.local && localOf(b)?.sid;
+    if (mine && mine !== r.sid) return stopDeck(r, 'start', otherSession(r, mine));
     const stage = R.querySelector('#d2m-steps .step.on')?.dataset.k;
     if (stage !== b.stage) { b.stage = stage; barrier(); }
     // the frame's current prompt decides the state: a prompt answered elsewhere un-parks the deck
@@ -6201,6 +6287,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     }
     showRow(r);
   }
+  const otherSession = (r, sid) => `the deck now names session ${sid ? '…' + sid.slice(-4) : '?'}, not …${String(r.sid).slice(-4)} from the check – Re-check`;
   function onPrompt(r, c, p) {
     const b = r.b, name = c.cls === 'ok' ? OK_NAME[c.x] : c.label.replace(/^(Continue|Retry): /, '');
     if (r.continuing) {
@@ -6212,22 +6299,23 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     if (c.cls === 'auto') {
       // D-10: the MMT checkpoint goes on for a Ready row or an Issues row with build anyway ticked
       if (c.x === 'anyway' && !(/^Ready/.test(r.status || '') || (r.status === 'Issues' && r.anyway))) return stopDeck(r, 'build anyway', 'MMT issues found: Re-check and tick build anyway.');
-      if (c.x === 'start' || c.x === 'continue') {
+      if (!b.local && (c.x === 'start' || c.x === 'continue')) {
         // WR-04: the frame reads the session from the deck at build time; it must be the row's session (the one Check all read,
         // cleared, checked for duplicates and D-18), else the deck Stops before it opens anything
         const box = [...b.R.querySelectorAll('#d2m-log .d2m-cp')].pop()?.textContent || '';
         const m = (c.x === 'start' ? /open session (\d{12})\b/ : /found session (\d{12})\b/).exec(box);
-        if (!m || m[1] !== r.sid) return stopDeck(r, name, `the deck now names session ${m ? '…' + m[1].slice(-4) : '?'}, not …${String(r.sid).slice(-4)} from the check – Re-check`);
+        if (!m || m[1] !== r.sid) return stopDeck(r, name, otherSession(r, m && m[1]));
       }
       if (b.cleared && (c.x === 'start' || c.x === 'sections')) { b.step = name; clearedCheck(r, c.x, p); return; }  // D-18
       if (c.x === 'continue' && b.cleared) return stopDeck(r, 'continue this session', CAME_BACK);
       if (c.x === 'continue' && !r.continuing && r.choice !== 'continue') return stopDeck(r, 'continue this session', DRIFT);
-      if (c.x === 'needs:send' && !hasGrant(r, 'send')) return stopDeck(r, 'write IDs into the deck', 'the new IDs came back without a Send to QMS OK: finish it with Continue….');  // D-04
+      if (c.x === 'needs:send' && !hasGrant(r, 'send')) return stopDeck(r, 'write IDs into the deck', 'the new IDs came back without a Send to QMS OK' + (b.local ? '.' : ': finish it with Continue….'));  // D-04
       b.step = name; p.click(); return;
     }
     if (c.cls === 'ok') {
       b.step = name;
       if (c.x === 'export') { if (b.askedExport) BATCH.build.grants.get(r.k)?.delete('export'); b.askedExport = true; }  // asked again: a question fix is not finished; wait for a new OK
+      if (c.x === 'ids' && b.approvedIds !== localOf(b)?.need) BATCH.build.grants.get(r.k)?.delete('ids');  // an OK is for the number it showed
       if (c.x === 'send') {
         const live = sendPrompt(b, c.label);
         if (!live || !live.n) return stopDeck(r, name, 'Cannot verify the Send count. Re-check the deck.');
@@ -6257,15 +6345,17 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       }
       const why = (err?.textContent.trim() || `${c.m[1]} failed`).replace(/[.:]$/, '');
       if (c.m[1].startsWith('Preview the new questions')) return stopDeck(r, 'Preview', `${why}. Fix the questions in the deck, then Re-check.`);
-      return stopDeck(r, c.m[1], `${why}. Finish it with Continue… after fixing the cause.`);
+      return stopDeck(r, c.m[1], b.local ? why + '.' : `${why}. Finish it with Continue… after fixing the cause.`);
     }
-    return stopDeck(r, 'an unknown checkpoint', `${c.label}. This version of the batch doesn't know this step; finish the deck with Continue….`, `stopped at an unknown checkpoint: ${c.label}`);  // D-13
+    return stopDeck(r, 'an unknown checkpoint', `${c.label}. This version of the batch doesn't know this step${b.local ? ': build this deck in the single-deck panel' : '; finish the deck with Continue…'}.`, `stopped at an unknown checkpoint: ${c.label}`);  // D-13
   }
   const canStop = b => !!b && !['ended', 'stopping'].includes(b.state);
+  const localStep = (b, stage) => stage === 'slides' ? 'Slides' : localOf(b)?.zip ? 'the tutors\' PDF' : 'the package check';
   function currentStep(r) {
     const b = r.b;
     if (b.state === 'wait') return 'Publish in QMS';
     if (b.type) return b.type === 'graphic' ? 'Graphic' : OK_NAME[b.type];
+    if (b.local && ['slides', 'validate'].includes(b.stage)) return localStep(b, b.stage);
     if (b.stage === 'qms') {
       if (/^Preparing .*new question/.test(b.detail || '')) return 'Preview';
       return b.step === 'Publish' ? 'Publish' : 'Send to QMS';
@@ -6297,6 +6387,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     return text.map(t => /^Validation of (\d{12}|package): (VALID|INVALID, (\d+) issue\(s\)) · PDF pages /.exec(t))
       .find(m => m && (m[1] === r.sid || m[1] === 'package'));
   }
+  function packageIssues(r, result) {
+    const V = r.b.f.contentWindow.MTValidate, rows = V ? V.issueRows(result) : result.errors.map(message => ({ message }));
+    return rows.map(x => x.stage ? x.stage + ': ' + x.message : String(x.message));
+  }
   function packageEvidence(r, lines) {
     const b = r.b, text = lines.map(l => l.text), start = text.lastIndexOf(DONE_LINE);
     if (start < 0) return null;
@@ -6314,8 +6408,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
         validation = 'INVALID'; count = verdict[3]; cls = 'invalid';
         const w = b.f.contentWindow, result = w?.__d2m?.validation;
         if (result && result !== b.previousValidation && result.status === 'invalid' && (!result.session_id || result.session_id === r.sid)) {
-          const rows = w.MTValidate ? w.MTValidate.issueRows(result) : result.errors.map(message => ({ message }));
-          issues = rows.map(x => x.stage ? x.stage + ': ' + x.message : String(x.message));
+          issues = packageIssues(r, result);
         }
       }
     } else {
@@ -6341,6 +6434,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function finishDeck(r) {
     const b = r.b; if (!b || b.state === 'ended') return;
     const lines = b.R ? readResult(r, b.R).lines : [], s = b.stopping;
+    if (b.local) return finishLocal(r);
     const exported = packageEvidence(r, lines);
     if (exported) return endDeck(r, exported);
     if (lines.some(l => GFX_LINE.test(l.text))) return endDeck(r, { end:'graphic', status:'Waiting for Graphic', cls:'wait', detail:'Finish it later with Continue batch.' });
@@ -6359,6 +6453,25 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     // is logged as a warning); checkpoint boxes are not reasons
     const why = lines.filter(l => (l.kind === 'err' || l.kind === 'warn') && !l.box).pop(), on = b.R && b.R.querySelector('#d2m-steps .step.on');
     endDeck(r, { end: 'stopped', status: `Stopped at ${s ? s.step : b.step || (on ? STAGE_NAME(on.dataset.k) : 'start')}`, cls: 'stopped', detail: s ? s.detail : why ? why.text : 'the run ended before Export', reason: s ? s.reason : '' });
+  }
+  // a build on this PC has ended: its files if there is a package, else why not
+  function finishLocal(r) {
+    const b = r.b, s = b.stopping, L = localOf(b);
+    // the last thing the run said is why; its line breaks become spaces
+    const last = b.R && [...b.R.querySelectorAll('#d2m-log .d2m-line.err, #d2m-log .d2m-line.warn')].filter(x => !x.querySelector('.d2m-cp')).pop()?.cloneNode(true);
+    if (last) last.querySelectorAll('br').forEach(x => x.replaceWith(' '));
+    const why = (s ? s.detail : last ? last.textContent.replace(/\s+/g, ' ').trim() : 'the run ended before the package was made').replace(/[.\s]+$/, '') + '.';
+    if (L?.zip && L.sid === r.sid) {
+      const part = !L.tutors, full = L.checked === 'VALID', un = L.unsure || [], file = (f, type, unchecked) => ({ name: f.name, type, bytes: new Uint8Array(f.bytes), unchecked, saved: false });
+      b.files = { zip: file(L.zip, 'application/zip', !full), ...(part ? {} : { tutors: file(L.tutors, 'application/pdf', false) }) };
+      const notes = [part && (/^The tutors' PDF was not made/.test(why) ? why : `The tutors' PDF was not made: ${why}`), !full && 'The package was not fully checked: build it again later, or save it anyway and check it with “Validate an MT zip…” before you send it.',
+        L.from === 'tool' && `Its slide IDs are those of the package in the Session tool${un.length ? `, but slide${un.length > 1 ? 's' : ''} ${un.join(', ')} ${un.length > 1 ? 'were not found there and got new IDs' : 'was not found there and got a new one'}` : ''}.`, ...(L.notes || [])].filter(Boolean).join(' ');
+      return endDeck(r, { end: 'local', status: part ? 'Package ready, tutors\' PDF missing' : `Built on this PC – package ${full ? 'VALID' : 'not fully checked'}`, cls: part || !full || L.notes ? 'wait' : 'done', detail: notes, validation: L.checked, count: '0', reason: notes });
+    }
+    const on = b.R && b.R.querySelector('#d2m-steps .step.on')?.dataset.k, result = b.f?.contentWindow?.__d2m?.validation;
+    const issues = !s && on === 'validate' && result && result !== b.previousValidation && result.status === 'invalid' ? packageIssues(r, result) : [];
+    const next = /may (already|or may not) be in QMS/.test(why) ? 'Check that before you build this deck again.' : /can't be built on this PC yet|Re-check|single-deck panel/.test(why) ? '' : s?.detail === 'stopped by you' ? 'The IDs it already has stay the same.' : AGAIN;
+    endDeck(r, { end: 'stopped', status: `Stopped at ${s ? s.step : ['slides', 'validate'].includes(on) ? localStep(b, on) : b.step || (on ? STAGE_NAME(on) : 'start')}`, cls: 'stopped', issues, detail: [why, next].filter(Boolean).join(' '), reason: s ? s.reason : why });
   }
   // the batch lets go of the frame: no more watching, and its own action row shows again
   function undrive(b) {
@@ -6424,6 +6537,9 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   }
   function mayReach(r, t) {
     const b = r.b, i = STAGES.findIndex(([k]) => k === b.stage);
+    // a deck with questions to send first doesn't hold up the others' IDs: it gets an OK of its own later
+    if (t === 'ids') return b.local && !b.send && !['parked', 'wait'].includes(b.state) && !(b.facts.fresh || b.facts.moves || b.facts.updates) && i < STAGES.findIndex(([k]) => k === 'slides');
+    if (b.local && (t === 'graphic' || t === 'export')) return false;
     if (b.preflight) return t === 'export';
     if (i < 0) return true;
     const f = b.facts;
@@ -6505,6 +6621,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       if (!B.grants.has(r.k)) B.grants.set(r.k, new Set());
       B.grants.get(r.k).add(t);
       if (t === 'send') r.b.approvedSends = sendOffer(r.b).counts;
+      if (t === 'ids') r.b.approvedIds = localOf(r.b)?.need;
     }
     B.okd[t] = new Set([...(B.okd[t] || []), ...rows.map(r => r.k)]);
     if (serialOK(t)) B.releasing[t] = { rows, manual, lines: new Map(rows.map(r => [r.k, okLine(r)])) };
@@ -6521,7 +6638,10 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function okLine(r) {
     const t = r.b.type;
     let what = 'export MT package' + (r.b.noRecord ? ' (no Graphic record in this browser: check its pictures first)' : '');
-    if (t === 'send') {
+    if (t === 'ids') {
+      const L = localOf(r.b) || {};
+      what = `${L.need} new ID${L.need === 1 ? '' : 's'}` + (L.from === 'new' ? '' : L.from === 'tool' ? (L.unsure?.length ? ` (slide${L.unsure.length > 1 ? 's' : ''} ${L.unsure.join(', ')}: not in the package in the Session tool; the others get its IDs)` : ' (the others are those of the package in the Session tool)') : ' (its other slides keep theirs)');
+    } else if (t === 'send') {
       what = sendOffer(r.b).text;
     } else if (t === 'publish') {
       // The current checkpoint includes earlier pending jobs too. A send log only covers this run.
@@ -6630,7 +6750,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
       else if (open[t]) {
         // after an earlier OK of this type: “Another deck reached …”, or (CR-01) the deck(s) of that OK reached another one
         const again = B.okd[t] && open[t].every(k => B.okd[t].has(k));
-        blocks.push({ t, lines: open[t].map(k => okLine(BATCH.rows.find(x => x.k === k))),
+        blocks.push({ t, note: t === 'ids' && open[t].some(k => localOf(BATCH.rows.find(x => x.k === k).b)?.from === 'new') ? 'This browser has no IDs yet for a deck that needs one for every slide. If it was already built on another computer, stop it here and build it in the single-deck panel, where you can choose its zip.' : '', lines: open[t].map(k => okLine(BATCH.rows.find(x => x.k === k))),
           late: !B.okd[t] || !B.okd[t].size ? '' : again ? `${open[t].map(k => shortName(BATCH.rows.find(x => x.k === k))).join(', ')} reached another ${OK_NAME[t]} after your last OK.` : `Another deck reached ${OK_NAME[t]} after your last OK.` });
       }
     }
@@ -6648,6 +6768,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     for (const x of blocks) {
       const box = document.createElement('div'); box.className = 'cf bt-ok'; box.dataset.type = x.t;
       box.innerHTML = `<div class="bt-okt">OK needed: ${esc(OK_NAME[x.t])}</div>${serialOK(x.t) ? '<div class="bt-oknote">Released one deck at a time; the next starts when the previous one is past this step.</div>' : ''}${x.lines.map(l => `<div class="bt-okline">${esc(l)}</div>`).join('')}`;
+      if (x.note) box.insertAdjacentHTML('beforeend', `<div class="bt-oknote">${esc(x.note)}</div>`);
       if (x.late) box.insertAdjacentHTML('beforeend', `<div class="bt-oknote">${esc(x.late)}</div>`);
       const acts = document.createElement('div'); acts.className = 'acts';
       const go = document.createElement('button'); go.className = 'b build'; go.id = 'bt-ok-' + x.t;
@@ -6671,14 +6792,16 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
   function buildCell(r) {
     const b = r.b; if (!b) return '';
     const d = String(b.detail || '');
-    const stop = hasRowStop(b) ? '<button class="bt-stop" title="Stop this deck. The others carry on. Finish it later with Continue….">Stop</button>' : '';
+    const stop = hasRowStop(b) ? '<button class="bt-stop" title="Stop this deck. The others carry on.' + (b.local ? '' : ' Finish it later with Continue….') + '">Stop</button>' : '';
     const review = b.state === 'parked' && b.type === 'export' ?
       '<div class="bt-acts"><button class="bt-edit">Edit slides</button><button class="bt-preview">Preview all slides</button></div>' : '';
     const preview = (b.issues || []).map(t => '<div class="bt-bd" title="' + esc(t).replace(/"/g, '&quot;') + '">' + esc(t) + '</div>').join('');
     // v1.37.0: an exported deck's MT package, the same download as the single-deck panel gives after Export (v1.37.3: and its PDF)
     const dl = b.end === 'done' && /^\d{12}$/.test(r.sid || '') ?
       `<div class="bt-acts"><a class="bt-dl" href="${SAT}/session/download-mt?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}_mt.zip" title="Download this deck's exported MT package">Download MT package</a> · <a class="bt-dl bt-pdf" href="${SAT}/session/download-pdf?sessionId=${r.sid}&t=${b.endedAt || Date.now()}" download="${r.sid}.pdf" title="Download this deck's exported session PDF">Download PDF</a></div>` : '';
-    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(d)}</div>` : ''}${preview}${dl}${review}${stop}`;
+    const file = (k, act, text) => `<button data-file="${k}" data-do="${act}">${text}${act === 'save' && b.files[k].saved ? ' ✓' : ''}</button>`;
+    const files = !b.files ? '' : `<div class="bt-acts">${file('zip', 'save', b.files.zip.unchecked ? 'Save anyway' : 'Save MT package')}${b.files.tutors ? file('tutors', 'show', 'Preview tutors\' PDF') + file('tutors', 'save', 'Save tutors\' PDF') : ''}</div>`;
+    return `<div class="bt-bs ${b.cls || 'off'}">${esc(b.status || '')}</div>${d ? `<div class="bt-bd" title="${esc(d).replace(/"/g, '&quot;')}">${esc(d)}</div>` : ''}${preview}${dl}${files}${review}${stop}`;
   }
   // WR-02: while a deck builds, its frame caption changes several times a second. A change of the detail only is written into
   // the row's Build cell in place, so the row's buttons (Stop, Show, Re-check) stay the same elements under the pointer; a
@@ -6732,6 +6855,7 @@ button.b:active:not(:disabled),.d2m-btn:active,.sg:active:not(:disabled){transfo
     const pl = plan(slides);
     const sid = pl.metasessionId;
     if (!/^\d{12}$/.test(sid || '')) throw new Error('No 12-digit metasession_id found on the title slide.');
+    if (local) tellBatch({ sid });
     const admin = (await api(`/session-metadata?session_id=${sid}`)).adminMetadata || {};
     const meta = { id: sid, country: admin.country, subject: admin.subject, language: admin.language, grade: admin.grade, term: admin.term ?? '', title: admin.metasession_title };
     const needIds = local ? localWants(slides, pl, meta) : null;

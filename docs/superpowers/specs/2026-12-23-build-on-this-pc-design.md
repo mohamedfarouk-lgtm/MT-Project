@@ -1,6 +1,6 @@
 # Build on this PC: design
 
-Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Built: the helper (part 1, live-tested) the zip (part 2, v1.42.0, live-tested 2026-12-24, with new IDs too) and the tutors' PDF (part 3, v1.43.0, live-tested 2026-12-24). Not built: Windows, the installer and guide, batch.
+Date: 2026-12-23. Asked by Mohamed. Status: **approved by Mohamed 2026-12-23**. Built: the helper (part 1, live-tested) the zip (part 2, v1.42.0, live-tested 2026-12-24, with new IDs too) and the tutors' PDF (part 3, v1.43.0, live-tested 2026-12-24) and Batch (part 4, v1.44.0, live-tested 2026-12-24, decks side by side: Mohamed's choice for Batch). Not built: Windows, the installer and guide.
 
 ## Why
 
@@ -99,7 +99,7 @@ The helper stays as small as possible on purpose: almost every fix is then a nor
 - A slide that fails: its deck slide number and LaTeX's own message in plain view, **Retry** for that slide only. No zip until all compile.
 - A deck this version doesn't cover: the panel says why (for example "2 pictures are waiting for Graphic: slides 7, 12") and offers Build in the Session tool.
 - The OKs before Send to QMS, Publish and moves stay exactly as they are.
-- Batch: after the single deck works. Same step, decks one after another, since each already uses the whole computer.
+- Batch: the same step for 2 to 5 decks side by side; the helper's own queue keeps the computer from being overloaded. One OK for all the new IDs. A deck whose IDs aren't clear stops and is built in the single-deck panel.
 
 ### Steps
 

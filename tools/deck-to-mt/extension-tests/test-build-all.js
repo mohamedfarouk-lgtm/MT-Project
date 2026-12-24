@@ -306,7 +306,9 @@ function engineLabels(src) {
   const ap = src.slice(src.indexOf('async function askPublish('), src.indexOf('  // "Deck writer"'));
   const apAt = ap.search(/(?<![\w.])checkpoint\(/), apArgs = apAt >= 0 ? callArgs(ap, apAt + 'checkpoint('.length) : [];
   const pub = [{ src: apArgs[2], text: literal(apArgs[2] || '') }];
-  return { cps, asks, pub, shown: [...cps.map(c => c.text === null ? null : `Continue: ${c.text}`), ...asks.map(a => a.text), ...pub.map(p => p.text === null ? null : `Continue: ${p.text}`)] };
+  // Build on this PC asks for its IDs in localIds, before run()
+  const li = src.slice(src.indexOf('  async function localIds('), src.indexOf('  /* the slides */')), lids = [...li.matchAll(/(?<![\w.])checkpoint\(/g)].map(m => { const a = callArgs(li, m.index + m[0].length); return { src: a[2], text: literal(a[2] || '') }; });
+  return { cps, asks, pub, lids, shown: [...[...cps, ...lids].map(c => c.text === null ? null : `Continue: ${c.text}`), ...asks.map(a => a.text), ...pub.map(p => p.text === null ? null : `Continue: ${p.text}`)] };
 }
 
 (async () => {
@@ -325,8 +327,8 @@ function engineLabels(src) {
   await step('label table', async () => {
     const L = engineLabels(ENGINE_SRC);
     console.log(`label scanner: ${L.cps.length} checkpoint labels, ${L.asks.length} ask labels, ${L.pub.length} askPublish label`);
-    ok(L.cps.length === 20 && L.asks.length === 4 && L.pub.length === 1, 'the scanner finds the label of every prompt in run(): 20 checkpoint( (Build on this PC has its own start), 4 ask(, 1 askPublish (25 in all)', { cp: L.cps.map(c => c.line), ask: L.asks.map(a => a.line) });
-    ok(L.shown.every(t => typeof t === 'string' && t.length > 0), 'every label is a string or template literal', [...L.cps, ...L.asks, ...L.pub].filter(x => x.text === null).map(x => x.src));
+    ok(L.cps.length === 20 && L.asks.length === 4 && L.pub.length === 1 && L.lids.length === 1, 'the scanner finds the label of every prompt in run(): 20 checkpoint( (Build on this PC has its own start), 4 ask(, 1 askPublish, 1 for the IDs of Build on this PC (26 in all)', { cp: L.cps.map(c => c.line), ask: L.asks.map(a => a.line) });
+    ok(L.shown.every(t => typeof t === 'string' && t.length > 0), 'every label is a string or template literal', [...L.cps, ...L.asks, ...L.pub, ...L.lids].filter(x => x.text === null).map(x => x.src));
     const sim = makeSim(), pg = page({}, sim);
     pg.R.getElementById('d2m-batch').click();
     const B = pg.w.__d2mBatch || {};

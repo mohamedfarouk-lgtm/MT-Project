@@ -120,6 +120,9 @@ async function idTests() {
   for (const [name, ids] of [['too few', fresh(8)], ['too many', fresh(10)], ['a repeated one', [...fresh(8), fresh(1)[0]]], ['a bad one', [...fresh(8), '12']]]) {
     let t = ''; try { P.fill(null, want, ids); } catch (e) { t = e.message; } ok(`IDs: ${name} → refused, nothing filled in`, !!t); }
   let t = ''; try { P.fill(kept, w2, [first.slides[4]]); } catch (e) { t = e.message; } ok('IDs: one that is already in use → refused', !!t);
+  { const [a, b] = want.slides, half = { slides: { ...kept.slides }, worksheets: { ...kept.worksheets } }; delete half.slides[a.key]; delete half.slides[b.key]; half.slides.gone = kept.slides[b.key];
+    const r = P.merge(half, { slides: { ...kept.slides, [want.slides[2].key]: '599999999999' }, worksheets: {} }, want);
+    ok('IDs of an earlier package: only what is missing here, never one that belongs to another slide', r.n === 1 && r.kept.slides[a.key] === kept.slides[a.key] && !r.kept.slides[b.key] && r.kept.slides[want.slides[2].key] === kept.slides[want.slides[2].key], r.n); }
 
   P.keep('111122223333', 'deckX', kept);
   ok('kept in the browser by session and deck', JSON.stringify(P.kept('111122223333', 'deckX')) === JSON.stringify(kept) && P.kept('111122223333', 'other') === null && P.kept('999999999999', 'deckX') === null);
